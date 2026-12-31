@@ -12,6 +12,42 @@ import { environment } from "../env";
 import { proposeFilmDeletion } from "../pipeline/filmTrash";
 import { chromeForJourney, startEditor, StudioPage } from "../testSupport/studioDriver";
 
+/** Writes down, in the page, what it asks about films, what it is told and what the live channel says, in order. Read only when a step fails. */
+const TRAIL = `(() => {
+  const trail = (window.__trail = []);
+  const note = (line) => { trail.push(Math.round(performance.now()) + " " + line); if (trail.length > 80) trail.shift(); };
+  const realFetch = window.fetch;
+  window.fetch = async (...args) => {
+    const url = String(args[0]), method = args[1]?.method || "GET";
+    if (!url.startsWith("/api/films")) return realFetch(...args);
+    note("> " + method + " " + url);
+    try {
+      const res = await realFetch(...args);
+      const body = url === "/api/films" || method !== "GET" ? " " + (await res.clone().text()).slice(0, 200) : "";
+      note("< " + res.status + " " + method + " " + url + body);
+      return res;
+    } catch (error) {
+      note("failed " + method + " " + url + " " + error);
+      throw error;
+    }
+  };
+  const RealWorker = window.SharedWorker;
+  window.SharedWorker = class extends RealWorker {
+    constructor(...args) {
+      super(...args);
+      this.port.addEventListener("message", ({ data }) => {
+        if (data.type === "ping" || data.type === "alive") return;
+        note("live " + data.type + " " + (data.event || "") + (data.event === "films_changed" ? " " + data.data : ""));
+      });
+    }
+  };
+})();`;
+
+// The names in a folder of the scratch videos, or that there is none.
+function listed(folder: string): string {
+  return fs.existsSync(folder) ? fs.readdirSync(folder).join(", ") : "no folder";
+}
+
 // Copies a demo film into the scratch videos directory with a given slug and title.
 function seedDemoFilm(workDir: string, slug: string, title: string): void {
   const dest = path.join(workDir, slug);
@@ -37,6 +73,7 @@ journey("Your films cross deletes safely with Undo, hides built-in examples, syn
 
   try {
     page1 = await StudioPage.open(chrome);
+    await page1.send("Page.addScriptToEvaluateOnNewDocument", { source: TRAIL });
     await page1.goto(`${server.url}#films`);
     await page1.waitFor(
       `document.querySelector('[data-delete-film="alpha-demo"]')?.getAttribute('aria-label') === 'Delete Alpha Demo' && document.querySelector('[data-delete-film="hello-scene"]')`,
@@ -151,11 +188,13 @@ journey("Your films cross deletes safely with Undo, hides built-in examples, syn
     try {
       await page1.waitFor(`Boolean(document.querySelector('[data-film="alpha-demo"]'))`, "Alpha Demo restored");
     } catch (error) {
-      // Say what Undo met: the notices it raised and what is on disk now.
+      // Say what Undo met: the notices it raised, what the page asked and was told, and what is on disk now.
       const notices = await page1.eval<string>(`[...document.querySelectorAll('[data-toast-id]')].map((el) => el.innerText).join(" | ")`);
-      const folder = path.join(workDir, "alpha-demo");
-      const onDisk = fs.existsSync(folder) ? fs.readdirSync(folder).join(", ") : "no folder";
-      throw new Error(`${(error as Error).message}; notices: ${notices || "none"}; videos/alpha-demo: ${onDisk}`, { cause: error });
+      const trail = await page1.eval<string>(`(window.__trail || []).join("\\n")`);
+      throw new Error(
+        `${(error as Error).message}\nnotices: ${notices || "none"}\nvideos/alpha-demo: ${listed(path.join(workDir, "alpha-demo"))}\nvideos/.deleted: ${listed(path.join(workDir, ".deleted"))}\nwhat the page saw:\n${trail}`,
+        { cause: error },
+      );
     }
 
     // 7. Agent deletion proposal: shows confirmation card on Your films; Keep dismisses without deleting, Delete removes with Undo.
