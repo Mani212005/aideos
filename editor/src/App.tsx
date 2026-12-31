@@ -40,6 +40,8 @@ import { useStudioMakers } from "./state/useStudioMakers";
 import { openFrontPage, useStudioView, type View } from "./state/useStudioNavigation";
 import { useStudioPlayback } from "./state/useStudioPlayback";
 import { useStudioShortcuts } from "./state/useStudioShortcuts";
+import { ChatEdge } from "./components/chat/ChatEdge";
+import { ChatOpener } from "./components/chat/ChatOpener";
 import { useShownScript } from "./state/useShownScript";
 import { WordsPage } from "./components/team/WordsPage";
 import { FilmProcessingScreen } from "./components/film/FilmProcessingScreen";
@@ -420,6 +422,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
       <fieldset disabled={project.isLoading} className="contents">
         <div inert={project.isLoading} className="flex h-screen flex-col overflow-hidden bg-paper text-ink">
           <StudioHeader
+            chatAside={Boolean(chatFilmId) && inFilm}
             project={project}
             undo={undo}
             scriptUndo={scriptUndo}
@@ -472,6 +475,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
           ) : null}
 
           <div className="relative flex min-h-0 flex-1 flex-col md:flex-row">
+            {chatFilmId && inFilm && chatHidden ? <ChatOpener name={name} state={maker.word} tone={maker.chatTone} onOpen={() => showChat(true)} /> : null}
             {chatShown ? (
               <div inert={settingsOpen} aria-hidden={settingsOpen || undefined} className="contents">
                 <FilmChat
@@ -501,6 +505,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                   onRecord={openRecord}
                   onClose={() => showChat(false)}
                 />
+                <ChatEdge />
               </div>
             ) : null}
             <div inert={settingsOpen} aria-hidden={settingsOpen || undefined} className="flex min-h-0 min-w-0 flex-1 flex-col">

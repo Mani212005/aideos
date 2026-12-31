@@ -42,6 +42,8 @@ export interface StudioHeaderProps {
   onFormat: (format: Format) => void;
   /** Who works in the chat, shown where the chat itself is not on screen; null while it is. */
   talk: { name: string; tone: string; title: string; onOpen: () => void } | null;
+  /** The chat has its own button on the left of this screen; only a phone keeps the one up here. */
+  chatAside?: boolean;
   swimSnapshot: TestSwimSnapshot | null;
   swimActive: boolean;
   swimOpen: boolean;
@@ -69,6 +71,7 @@ export function StudioHeader({
   hasShape,
   onFormat,
   talk,
+  chatAside,
   swimSnapshot,
   swimActive,
   swimOpen,
@@ -148,7 +151,7 @@ export function StudioHeader({
 
       <div tabIndex={-1} className="flex items-center justify-end gap-0.5 outline-hidden max-sm:ml-auto max-sm:flex-wrap sm:flex-1 sm:gap-1">
         {talk ? (
-          <Button size="md" tone="ghost" className="px-2.5" onClick={talk.onOpen} title={talk.title}>
+          <Button size="md" tone="ghost" className={cn("px-2.5", chatAside && "md:hidden")} onClick={talk.onOpen} title={talk.title}>
             <MessageSquare aria-hidden className="h-4 w-4 max-sm:hidden" />
             <span>{talk.name}</span>
             <span aria-hidden className={cn("h-2 w-2 rounded-full", talk.tone)} />

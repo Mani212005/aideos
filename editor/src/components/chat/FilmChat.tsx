@@ -352,10 +352,17 @@ export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport
   };
 
   return (
-    <aside aria-label={`Talk to ${name}`} data-testid="film-chat" className="flex min-h-0 w-full shrink-0 flex-col border-line bg-paper-2 max-md:order-last max-md:min-h-[260px] max-md:flex-1 max-md:border-t md:w-[clamp(320px,28vw,420px)] md:border-r">
+    <aside aria-label={`Talk to ${name}`} data-testid="film-chat" data-maker-state={word} className="flex min-h-0 w-full shrink-0 flex-col border-line bg-paper-2 max-md:order-last max-md:min-h-[260px] max-md:flex-1 max-md:border-t md:w-[clamp(280px,var(--chat-width,clamp(320px,28vw,420px)),max(280px,min(720px,50vw)))] md:border-r">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line pl-4 pr-2">
-        <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", chatTone)} />
-        <h2 className="min-w-0 flex-1 truncate font-sans text-sm text-ink-soft"><strong className="font-semibold text-ink">{open ? "Your team" : name}</strong>, {word}</h2>
+        {/* Ready needs no words: the model stands beside the send button. Anything else is said here. */}
+        <div role="status" className="flex min-w-0 flex-1 items-center gap-2 font-sans text-sm text-ink-soft">
+          {word === "ready" ? null : (
+            <>
+              <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", chatTone)} />
+              <span className="truncate first-letter:uppercase" title={word}>{open ? `Your team ${word}` : word}</span>
+            </>
+          )}
+        </div>
         {chat.messages.length > 0 ? (
           <Button tone="ghost" size="sm" iconOnly disabled={busy} onClick={() => void run(chat.clear())} title="Start a new conversation" aria-label="Start a new conversation"><Plus className="h-4 w-4" aria-hidden /></Button>
         ) : null}
