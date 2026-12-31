@@ -11,6 +11,7 @@ export type LiveEventName =
   | "film_updated"
   | "films_changed"
   | "team_work"
+  | "versions_changed"
   | "test_swim";
 
 export type LiveEventListener = (data: string) => void;
@@ -42,6 +43,7 @@ const FALLBACK_SERVER_EVENTS: readonly Exclude<LiveEventName, "reconnected">[] =
   "film_updated",
   "films_changed",
   "team_work",
+  "versions_changed",
   "test_swim",
 ];
 
