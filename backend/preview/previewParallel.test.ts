@@ -433,3 +433,36 @@ test("previewEngine: an older engine binary refusing aideos.render/15 shows one 
     else process.env.AIDEOS_VIDEOS_DIR = prevVideosDir;
   }
 });
+
+test("previewEngine: a change that cannot be drawn keeps the last picture and says why apart from it", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-preview-held-"));
+  const prevVideosDir = process.env.AIDEOS_VIDEOS_DIR;
+  process.env.AIDEOS_VIDEOS_DIR = tmpDir;
+  const wavPath = path.join(tmpDir, "held-film", "voiceover.wav");
+  writeSineWav(wavPath, 1);
+  let broken = false;
+  const engine = createPreviewEngine({
+    binary: makeExecutableScript(tmpDir, "fake-render", "exit 0"),
+    worker: { request: async () => ({ header: { formats: { long: [1920, 1080] }, fps: 30, durationFrames: 120 }, body: Buffer.alloc(0) }), close() {} },
+    emit: () => {
+      if (broken) throw new Error("the emitted Render IR is invalid");
+      return mockEmitResult(wavPath);
+    },
+  });
+  try {
+    const good = await engine.openSession(sampleFilm("held-film"), "long");
+    assert.ok(good.supported && !good.held);
+    broken = true;
+    const after = await engine.openSession({ ...sampleFilm("held-film"), title: "Changed" }, "long");
+    assert.ok(after.supported);
+    assert.equal(after.session, good.session);
+    assert.equal(after.held, "the emitted Render IR is invalid");
+    // A film with no picture yet has nothing to hold.
+    await assert.rejects(engine.openSession(sampleFilm("new-film"), "long"), /Render IR is invalid/);
+  } finally {
+    engine.close();
+    if (prevVideosDir === undefined) delete process.env.AIDEOS_VIDEOS_DIR;
+    else process.env.AIDEOS_VIDEOS_DIR = prevVideosDir;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

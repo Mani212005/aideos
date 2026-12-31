@@ -7,7 +7,7 @@ import type { Scene, EnvironmentAsset } from "../../src/dl/scene/types";
 import { validateSvgTimeline } from "../../src/dl/scene/svgAnimation";
 import { compileCameraTrack } from "../../src/dl/scene/cameraTrack";
 import { compileScene } from "../../src/dl/scene/compile";
-import { parseSvgDocument, collectSvgElementIds } from "../../src/dl/scene/svgDocument";
+import { parseSvgDocument, collectSvgElementIds, dropRepeatedSvgIds } from "../../src/dl/scene/svgDocument";
 import { adjustStageCameraForFormat } from "../../src/dl/fullScreenHeroLayout";
 import { RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_5, RENDER_IR_VERSION_10, type Node, type RenderIr, type Asset } from "./schema";
 import { rasterElementIds } from "../../src/dl/scene/raster";
@@ -125,8 +125,10 @@ export function sceneStagePart(input: EmitInput, scene: Scene, frozen: (f: numbe
       if (!files.some((f) => f.path === path)) files.push({ path, from: input.resolvePath(a.raster.src) });
       continue;
     }
-    const source = a.svgSource ? input.svgSources[a.svgSource] : undefined;
-    if (source === undefined) throw new NativeUnsupportedError([`asset ${a.assetId} has no SVG source`]);
+    const written = a.svgSource ? input.svgSources[a.svgSource] : undefined;
+    if (written === undefined) throw new NativeUnsupportedError([`asset ${a.assetId} has no SVG source`]);
+    // A drawing saved with a part name used twice is still shown: the renderer is given each name once.
+    const source = dropRepeatedSvgIds(written);
     svgIds[a.assetId] = collectSvgElementIds(parseSvgDocument(source));
     assets.push({ kind: "svg", id: `svg-${a.assetId}`, path: `visuals/${a.assetId}.svg`, elementIds: svgIds[a.assetId] });
     files.push({ path: `visuals/${a.assetId}.svg`, text: source });

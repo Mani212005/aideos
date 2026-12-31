@@ -1215,3 +1215,17 @@ test("emitRenderIr pins real sha256 for svg, font, audio and mesh assets matchin
     }
   }
 });
+
+test("a drawing that uses a part name twice is still emitted, with the name on its first part only", () => {
+  const film = nativeSceneFilm();
+  const [source, drawing] = Object.entries(NATIVE_SVG_SOURCES)[0];
+  const svgSources = { ...NATIVE_SVG_SOURCES, [source]: drawing.replace("</svg>", '<g id="bar"/><g id="bar"><circle id="dot" r="1"/></g></svg>') };
+  const emitted = emitRenderIr({ film, format: "long", svgSources, measure: fakeMeasurer(), resolvePath: (p) => `/repo/${p}` });
+  const asset = emitted.ir.assets.find((a) => a.kind === "svg" && a.id === "svg-probe");
+  assert.ok(asset && asset.kind === "svg");
+  assert.equal(new Set(asset.elementIds).size, asset.elementIds.length);
+  const shipped = emitted.files.find((f) => f.path === asset.path);
+  assert.ok(shipped && "text" in shipped);
+  assert.equal(shipped.text.match(/id="bar"/g)?.length, 1);
+  assert.equal(shipped.text.match(/id="dot"/g)?.length, 1);
+});

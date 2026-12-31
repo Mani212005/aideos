@@ -57,6 +57,9 @@ function asciiJsonHeader(value: unknown): string {
   return JSON.stringify(value).replace(/[\u007f-\uffff]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
+/** What the owner reads when the film cannot be drawn and no older picture of it is at hand. */
+const CANNOT_SHOW = "This film cannot be shown right now.";
+
 /** Answers an engine failure with the status that tells the editor what to do. */
 function sendFailure(res: ServerResponse, deps: PreviewRouteDeps, error: unknown): void {
   if (res.headersSent) {
@@ -68,8 +71,9 @@ function sendFailure(res: ServerResponse, deps: PreviewRouteDeps, error: unknown
   }
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof PreviewSessionGone) deps.sendJson(res, 410, { error: message, code: "session_gone" });
-  else if (error instanceof PreviewRequestError || error instanceof PreviewWorkerRefusal) deps.sendJson(res, 400, { error: message });
-  else deps.sendJson(res, 500, { error: message });
+  else if (error instanceof PreviewRequestError) deps.sendJson(res, 400, { error: message });
+  // The renderer's and the engine's own words are not for the owner: they travel apart, for "Copy details".
+  else deps.sendJson(res, error instanceof PreviewWorkerRefusal ? 400 : 500, { error: CANNOT_SHOW, details: message });
 }
 
 /** Reads a whole-number query parameter, or null when it is absent or not one. */
@@ -99,7 +103,8 @@ export function handlePreviewRoute(req: IncomingMessage, res: ServerResponse, ur
         try {
           film = parseFilm(parsed.data.film);
         } catch (error) {
-          deps.sendJson(res, 400, { error: whyNotShown(parsed.data.film) ?? (error instanceof Error ? error.message : String(error)) });
+          const why = whyNotShown(parsed.data.film);
+          deps.sendJson(res, 400, why ? { error: why } : { error: CANNOT_SHOW, details: error instanceof Error ? error.message : String(error) });
           return;
         }
         const cinemaApi = cinema();
