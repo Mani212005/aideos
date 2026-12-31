@@ -1,7 +1,7 @@
 /**
  * File Description: Check five structurally listed /14 image controls that neither old reader allowed.
  * Inputs and outputs: A frozen image fixture with one invalid control -> exact diagnostic from each reader.
- * Used by: backend/proof/coverage.ts.
+ * Used by: backend/journeys/formatReaders.journey.ts.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";

@@ -1,7 +1,7 @@
 /**
  * File Description: Exercise the channel rule conflict decision made when a film starts.
  * Inputs and outputs: Stored channel rules and a conflicting request -> enforced setting, named decision and proof keys.
- * Used by: backend/proof/pictures.ts.
+ * Used by: backend/journeys/formatReaders.journey.ts.
  */
 import assert from "node:assert/strict";
 import { ruleSettingsShape } from "../../src/dl/productionControls";

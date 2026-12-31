@@ -1,5 +1,5 @@
 /**
- * File Description: Require evidence for channel decisions, Cinema cues and recorded beat edits.
+ * File Description: Require evidence for channel decisions, Cinema cues, claims, finishes and recorded beat edits.
  * Inputs and outputs: Isolated fixture packages and historical documents -> named missing or stale proofs.
  * Used by: The sharded journeys job.
  */
@@ -11,6 +11,8 @@ import { REPO_ROOT } from "../paths";
 import { packageDir } from "../pipeline/filmStore";
 import { checkBeatReport } from "../proof/beatReport";
 import { checkRules } from "../proof/channel";
+import { checkCinema } from "../proof/cinema";
+import { checkClaims } from "../proof/claims";
 import { checkCues } from "../proof/cues";
 import { inventory } from "../proof/inventory";
 import { checkLegacy } from "../proof/legacy";
@@ -21,6 +23,7 @@ import { journey } from "./harness";
 function readerSetting(key: string) {
   return /^channel\.(audio|format|identityMode|displayName|description|qualityRubric|rules|schema|slug)/.test(key)
     || /^channel\.visual($|\.(allowedLenses|cadence|defaultDirection|defaultLens|visualBibleDir))/.test(key)
+    || /^(channel\.visual\.darkroomPreset|cinema\.(darkroom|claims))/.test(key)
     || /^(film|cinema)\.beatTiming/.test(key)
     || /^cinema\.(.*\.(cue|startCue|endCue))/.test(key);
 }
@@ -39,7 +42,10 @@ journey("Format readers require evidence for each decision and timing choice", a
     fs.cpSync(path.join(REPO_ROOT, "backend/testSupport/fixtures/packages/code-cards"), target, { recursive: true });
     const { inputs, engine, retired } = inventory();
     const pending = new Set(inputs.filter(readerSetting));
-    const observed = [...checkRules(), ...checkUndo(workDir), ...await checkBeatReport(), ...checkCues(workDir)];
+    const observed = [
+      ...await checkClaims(), ...await checkCinema(workDir), ...checkRules(),
+      ...checkUndo(workDir), ...await checkBeatReport(), ...checkCues(workDir),
+    ];
     for (const key of observed) assert(pending.delete(key), "Duplicate or stale proof: " + key);
     assert.deepEqual([...pending], [], "Missing reader proofs: " + [...pending].join(", "));
     console.log("Reader proofs", observed.length);
