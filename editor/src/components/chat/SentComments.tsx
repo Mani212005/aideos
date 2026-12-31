@@ -21,7 +21,7 @@ export function SentComments({ message, comments }: { message: ChatMessage; comm
           <li key={sent.id}>
             <button type="button" disabled={!now} onClick={() => now && comments.show(now)} title={now ? "Go to this comment" : undefined} className="grid w-full grid-cols-[24px_minmax(0,1fr)_auto] gap-2 rounded-lg p-1.5 text-left font-sans text-sm text-ink enabled:hover:bg-select/10">
               <Pin number={sent.number} state={now && mine ? now.state : "open"} />
-              <span className="self-center break-words">{sent.text}</span>
+              <span className="select-text self-center break-words">{sent.text}</span>
               <span className="text-xs leading-6 tabular-nums text-ink-soft">{whenOf(sent)}</span>
             </button>
           </li>
