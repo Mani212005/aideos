@@ -197,7 +197,9 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     if (words.startsWith("broke") && !model.startsWith("opencode/")) return say({ id, error: { code: -32603, message: "Internal error: Insufficient Balance (request_id: aa71adb0-e058-4f44-8501-05d7e6c74b76)" } });
     if (words.startsWith("region")) return say({ id, error: { code: -32603, message: "Internal error: This model is not available in your region" } });
     if (words.startsWith("busy")) return say({ id, error: { code: -32603, message: "Internal error: 503 Service unavailable - server is busy" } });
-    if (words.startsWith("ratelimit")) return say({ id, error: { code: -32603, message: "Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models." } });
+    if (words.startsWith("ratelimit")) return say({ id, error: { code: -32603, message: "Internal error: 429 Too Many Requests - rate limit exceeded" } });
+    if (words.startsWith("freelimit-notime")) return say({ id, error: { code: -32603, message: "Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.", data: { service: "session", errorName: "provider.free-limit", status: 429 } } });
+    if (words.startsWith("freelimit")) return say({ id, error: { code: -32603, message: "Internal error", data: { service: "session", errorName: "provider.free-limit", status: 429, retryAfterMs: 3788000 } } });
     if (words.startsWith("notools")) return say({ id, error: { code: -32603, message: "Internal error: This model does not support tool calling" } });
     if (words.startsWith("hang")) { pending = id; return chunk("working"); }
     const finish = (text = "OpenCode heard: " + words) => { chunk(text); say({ id, result: { stopReason: "end_turn" } }); };

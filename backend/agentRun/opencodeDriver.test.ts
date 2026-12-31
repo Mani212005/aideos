@@ -158,13 +158,21 @@ test("a free OpenCode model that is gone, busy, rate limited, region-blocked or 
   for (const [prompt, expected] of [
     ["region check", /not offered in your region/i],
     ["busy check", /busy right now/i],
-    ["ratelimit check", /free usage limit/i],
+    ["ratelimit check", /rate limit right now/i],
   ] as const) {
     const failed = await say(film, runner, prompt);
     assert.equal(failed.state, "failed", prompt);
     assert.match(failed.error ?? "", expected, prompt);
     assert.equal(failed.alternatives?.[0]?.id, "opencode", prompt);
     assert.ok(failed.alternatives?.[0]?.model && failed.alternatives[0].model !== "opencode/deepseek-v4.1-flash-free", `offers another free model for ${prompt}`);
+  }
+
+  // The second request reaches ACP again even though the first included a retry delay.
+  for (const prompt of ["freelimit check", "freelimit-notime check"]) {
+    const shared = await say(film, runner, prompt);
+    assert.equal(shared.state, "failed");
+    assert.equal(shared.error, "OpenCode's free models are used up for now. OpenCode does not say when they open again. Use another maker or try later.");
+    assert.ok(!shared.alternatives?.some((a) => a.id === "opencode"));
   }
 
   // A model that cannot use tools says so plainly and offers another working free model.
