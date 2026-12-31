@@ -6,7 +6,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { PanelLeftClose, Play, Plus, Settings2, Square, Undo2 } from "lucide-react";
-import type { ChatMessage, SpokenProposal } from "../../../../backend/studioChat/types";
+import type { ChatMessage, ScriptOffer, SpokenProposal } from "../../../../backend/studioChat/types";
 import type { AgentId, Connection } from "../../../../backend/agentRun/connectionTypes";
 import type { Work } from "../../../../backend/team/types";
 import type { MakerAndWish } from "../../state/useMakerAndWish";
@@ -80,6 +80,25 @@ function SpokenLine({ spoken, busy, onSay, onLeave, onRecord, onSee }: { spoken:
   );
 }
 
+// A script shown without being written: its words, and the button that puts in exactly those.
+function OfferedScript({ offered, put, busy, onPut }: { offered: ScriptOffer; put: boolean; busy: boolean; onPut: () => void }) {
+  const name = offered.part === "short" ? "Short" : "script";
+  return (
+    <div data-testid="chat-offered-script" className="flex flex-col gap-2 rounded-lg border border-line p-3 font-sans text-sm">
+      <p className="font-semibold text-ink">{offered.part === "short" ? "A script for the Short" : "A script for the full film"}</p>
+      <div className="flex max-h-64 flex-col gap-2 overflow-y-auto text-ink">
+        {offered.lines.map((line, index) => <p key={index} className="break-words">{line}</p>)}
+      </div>
+      {put ? null : (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" tone="primary" disabled={busy} onClick={onPut}>Put it in the {name}</Button>
+          {offered.was.trim() ? <span className="text-xs text-ink-soft">It takes the place of the words there now.</span> : null}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface MessageProps {
   /** The name of who answers from here on, when somebody else answered before. */
   takesOver: string | null;
@@ -102,6 +121,9 @@ interface MessageProps {
   onInstead: (agent: AgentId, model?: string) => void;
   onSay: () => void;
   onLeave: () => void;
+  /** Whether the shown script of this message is in. */
+  offerIn: boolean;
+  onPut: () => void;
   onRecord: () => void;
 }
 
@@ -115,7 +137,7 @@ function takesOver(messages: ChatMessage[], index: number): string | null {
 }
 
 // What the owner wrote, and what came of it.
-function Message({ takesOver: newcomer, message, comments, filmId, name, last, busy, onStop, onUndo, onSee, onOpenScript, onWatch, onAnswer, onAgain, onInstead, onSay, onLeave, onRecord }: MessageProps) {
+function Message({ takesOver: newcomer, message, comments, filmId, name, last, busy, onStop, onUndo, onSee, onOpenScript, onWatch, onAnswer, onAgain, onInstead, onSay, onLeave, onRecord, offerIn, onPut }: MessageProps) {
   const working = message.state === "working";
   const elapsed = useElapsed(message.startedAt, working);
   const { change, moment } = message;
@@ -159,6 +181,7 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
       ) : null}
 
       {message.spoken && !working ? <SpokenLine spoken={message.spoken} busy={busy} onSay={onSay} onLeave={onLeave} onRecord={onRecord} onSee={onSee} /> : null}
+      {message.offered && !working ? <OfferedScript offered={message.offered} put={offerIn} busy={busy} onPut={onPut} /> : null}
       {change ? (
         <div data-testid="chat-change" tabIndex={-1} className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-2 pl-3 outline-hidden">
           <div className="min-w-0 flex-1">
@@ -312,6 +335,8 @@ export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport
       onAgain={() => void run(chat.again(message.id))}
       onInstead={(agent, model) => void run(onSeat(model ? { agent, model } : { agent }).then((refusal) => refusal ?? chat.again(message.id)))}
       onSay={() => void sayLine(message)}
+      offerIn={Boolean(message.offered?.putBy) && !chat.messages.find((one) => one.id === message.offered?.putBy)?.change?.undone}
+      onPut={() => void run(chat.putScript(message.id))}
       onLeave={() => void run(chat.leaveLine(message.id))}
       onRecord={onRecord}
     />

@@ -53,7 +53,7 @@ ${pictureRule}
 - Keep everything they did not ask about as it is.
 - They can pin comments to a spot of the picture at a moment, or mark a part of the film from one moment to another. A message with comments lists the place of each one, and aideos_get_pictures shows each with its pin. Do every comment, each at its own moment or part and at its own spot only, and say in one sentence per comment what is different or why not. Before that answer, call aideos_comments_done with the numbers of the ones you really carried out; the others stay open for the owner. A comment you prepared new spoken words for counts as carried out. The Studio decides from the change in the film which are done, so never write that you marked or closed one.
 - A film has a script for the full (wide) film and one for the Short, each with its own tab on the Script page. "The script" means the one whose tab they have open; "the short script" and "the Short" mean the Short's, never a scene and never the full one.
-- A script nobody has spoken yet: read it with aideos_read_file (script.md for the full film, reel/script.md for the Short; an empty Short has no file yet and needs no reading), then put the whole script in with aideos_write_script, with part "full" or "short". A Short can be written from the full film's script, also when the full film has a voice and the Short does not. When they ask you to make, write, update or put a script, do that. Then answer in one sentence what you put where, and do not repeat the script. When they only ask to SEE a script or ideas for one ("show it to me here"), write it out in your answer, change nothing, and end by offering to put it in. A script in your answer may be longer than three sentences: give the spoken words in short paragraphs. The words change only when a tool said "Written".
+- A script nobody has spoken yet: read it with aideos_read_file (script.md for the full film, reel/script.md for the Short; an empty Short has no file yet and needs no reading), then put the whole script in with aideos_write_script, with part "full" or "short". A Short can be written from the full film's script, also when the full film has a voice and the Short does not. When they ask you to make, write, update or put a script, do that. Then answer in one sentence what you put where, and do not repeat the script. When they only ask to SEE a script or ideas for one ("show it to me here"), give it to aideos_offer_script: they read it in the chat with a button that puts it in. Then say in one sentence what it is, and do not repeat it. Only when that tool refuses or for loose ideas, write the words in your answer, which may then be longer than three sentences. The words change only when a tool said "Written".
 - Other spoken words (the film has a voice): aideos_change_spoken_line, one line for each message. It changes nothing by itself. It shows the owner the old and the new words with a button, and only that button changes the film. So never say the line is changed; ask them to read it and decide. When they gave you the exact words, use exactly those. When a picture in that scene shows a word or a number of the old line, say so and offer to change it too.`;
 }
 
@@ -104,7 +104,8 @@ function describeMoment(film: Film, moment: ChatMoment, lead = "They are at", ha
 // One earlier message with its outcome, for an agent that does not remember it.
 function recall(message: ChatMessage): string {
   const outcome = message.change ? `\n(${message.change.title} changed${message.change.undone ? ", and the owner undid it" : ""}.)` : "";
-  return `OWNER: ${message.text}\nYOU: ${message.answer?.trim() || "(no answer)"}${outcome}${message.spoken ? `\n(${spokenOutcome(message.spoken)})` : ""}`;
+  const shown = message.offered ? `\n(You showed this script for the ${message.offered.part === "short" ? "Short" : "full film"}:\n${message.offered.script})` : "";
+  return `OWNER: ${message.text}${shown}\nYOU: ${message.answer?.trim() || "(no answer)"}${outcome}${message.spoken ? `\n(${spokenOutcome(message.spoken)})` : ""}`;
 }
 
 // What became of a spoken line the agent prepared: the owner decides that without the agent.
@@ -146,6 +147,7 @@ export function chatPrompt(film: Film, message: ChatMessage, earlier: ChatMessag
     ...ruleBlock,
     ...(!continued && answered.length ? [`THE CONVERSATION SO FAR\n${answered.slice(-HISTORY_KEPT).map(recall).join("\n\n")}`] : []),
     ...(continued && last?.change?.undone ? ["The owner undid your last change: the film and its files are as they were before it."] : []),
+    ...(continued && last?.id.startsWith("m-put-") && !last.change?.undone ? [`The owner pressed the button: the script you showed is now in ${last.change?.scriptParts?.includes("short") ? "the Short" : "the full film's script"}.`] : []),
     ...(continued && last?.spoken ? [spokenOutcome(last.spoken)] : []),
     ...(message.moment ? [`WHERE THEY ARE\n${describeMoment(film, message.moment, undefined, options.hasWords)}`] : []),
     ...(message.comments ? [`THEIR COMMENTS ON THE FILM\n${message.comments.map((comment) => describeComment(film, comment)).join("\n\n")}`] : []),

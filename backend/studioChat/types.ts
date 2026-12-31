@@ -87,6 +87,18 @@ export interface ChatChange {
 /** One of a film's two scripts: the full (wide) film's or the Short's. */
 export type ScriptPart = "full" | "short";
 
+/** A script the agent showed only. */
+export interface ScriptOffer {
+  part: ScriptPart;
+  script: string;
+  /** The spoken lines, as the owner reads them in the chat. */
+  lines: string[];
+  /** The script as it was when this was shown; the button is refused when it differs. */
+  was: string;
+  /** The message that put it in. */
+  putBy?: string;
+}
+
 /** What changing a line would do, for the owner to read before it happens. */
 export interface SpokenLinePlan {
   /** The scene that says the line, as the timeline counts. */
@@ -150,6 +162,8 @@ export interface ChatMessage {
   clashes?: string[];
   change?: ChatChange;
   spoken?: SpokenProposal;
+  /** A script shown without being written, which the owner can put in with a button. */
+  offered?: ScriptOffer;
   /** Why it failed, and what to do about it. */
   error?: string;
   /** Who could answer it instead, when its maker cannot work now. */

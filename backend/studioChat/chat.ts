@@ -26,14 +26,15 @@ import { designChangedSince } from "../voiceVersions";
 import { getVideosDir } from "../videoPackageLoader";
 import { dropLegacyFilmBlocks, parseFilm, type Film } from "../../src/dl/schema";
 import { shortScriptNow } from "../shortScript";
-import { putScriptBack, readScriptText, type ScriptCopy } from "../narrationLog";
+import { copyScript, putScriptBack, readScriptText, writeScriptWithLog, type ScriptCopy } from "../narrationLog";
+import { openWords } from "../newWords";
 import { describeChange } from "./changes";
 import { commentsToSend, markSent, settleComments, showComments } from "./comments";
 import { chatPrompt, chatRulesHash } from "./prompt";
 import { speaking } from "./speaking";
 import { ChatRefusal } from "./refusal";
 import { forgetChat, noteAfter, readAfter, readConversation, readScriptNote, readSnapshot, noteScriptWrite, savePicture, sendCommentPicture, takeSnapshot, unbuiltOfChat, writeConversation } from "./store";
-import type { ChatChange, ChatMessage, ChatMoment, ChatPicture, ChatView, ScriptPart, SentComment, SpokenLinePlan, SpokenProposal } from "./types";
+import type { ChatChange, ChatMessage, ChatMoment, ChatPicture, ChatView, ScriptOffer, ScriptPart, SentComment, SpokenLinePlan, SpokenProposal } from "./types";
 import { sha256Hex } from "../sha256";
 
 /** What the owner sends. */
@@ -69,6 +70,7 @@ const DOING: Record<string, string> = {
   aideos_comments_done: "Going through your comments",
   aideos_change_spoken_line: "Preparing the new words",
   aideos_write_script: "Writing the script",
+  aideos_offer_script: "Writing the script",
 };
 
 /** What the running message has said and done so far; written to the stored message when it ends. */
@@ -348,6 +350,33 @@ export function mayChangeOwnerWords(filmId: string): boolean {
 export function offerSpokenLine(filmId: string, plan: SpokenLinePlan): void {
   const message = currentMessage(filmId);
   if (message) update(filmId, message.id, { spoken: { ...plan, state: "offered" } });
+}
+
+/** Keeps a script the agent only showed, with the words the file held then. */
+export function offerScript(filmId: string, offered: Pick<ScriptOffer, "part" | "script" | "lines">): void {
+  const message = currentMessage(filmId), open = openWords(filmId, offered.part);
+  if (message && "now" in open) update(filmId, message.id, { offered: { ...offered, was: open.now } });
+}
+
+/** Puts a shown script in, exactly as shown. It is a change of its own, so one Undo takes it back. */
+export function putOffered(filmId: string, messageId: string): void {
+  const { messages } = readConversation(filmId);
+  const message = messages.find((one) => one.id === messageId), offered = message?.offered;
+  if (!offered) throw new ChatRefusal(404, "There is no script to put in here.");
+  if (offered.putBy && !messages.find((one) => one.id === offered.putBy)?.change?.undone) throw new ChatRefusal(409, "This script is in already.");
+  if (live?.filmId === filmId) throw new ChatRefusal(409, "Claude is changing the film right now. Press it again when it is ready, or stop it first.");
+  leaveToTeam(filmId);
+  const open = openWords(filmId, offered.part);
+  if ("closed" in open) throw new ChatRefusal(409, "This script takes no new words any more. Ask in the chat what to change.");
+  if (open.now !== offered.was) throw new ChatRefusal(409, "The script has changed since this was shown, so putting it in would lose that. Ask for it again.");
+  const id = `m-put-${crypto.randomUUID()}`, now = new Date().toISOString(), dir = wordsDir(filmId, offered.part);
+  takeSnapshot(filmId, id);
+  const before = copyScript(dir);
+  writeScriptWithLog(dir, offered.script, "agent");
+  noteScriptWrite(filmId, id, offered.part, { before, after: offered.script });
+  const put: ChatMessage = { id, at: now, endedAt: now, text: `Put it in the ${offered.part === "short" ? "Short" : "script"}.`, pictures: [], state: "answered", change: withScript(filmId, id, undefined) };
+  const conversation = readConversation(filmId);
+  writeConversation(filmId, { ...conversation, messages: [...conversation.messages.map((one) => (one.id === messageId ? { ...one, offered: { ...offered, putBy: id } } : one)), put] });
 }
 
 /** Shows the owner new words the team prepared, as a message of the team with the same buttons. Another offer of the same work for the same line takes the place of the first. */

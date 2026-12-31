@@ -9,7 +9,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { DesignBuildStatus } from "../designSpec/build";
 import { copyScript, readScriptText } from "../narrationLog";
-import { askedAbout, currentMessage, mayChangeOwnerWords, noteCarriedOut, noteClashes, noteKeptWords, noteScriptRead, noteScriptWritten, offerChoices, offerSpokenLine, scriptRead, watchFilm, wordsDir } from "../studioChat/chat";
+import { askedAbout, currentMessage, mayChangeOwnerWords, noteCarriedOut, noteClashes, noteKeptWords, noteScriptRead, noteScriptWritten, offerChoices, offerScript, offerSpokenLine, scriptRead, watchFilm, wordsDir } from "../studioChat/chat";
 import { picturePath, pictureType } from "../studioChat/store";
 import { MAX_COMMENTS_SENT } from "../studioChat/types";
 import { registerDesignTools } from "./designTools";
@@ -17,7 +17,7 @@ import { registerEditTools } from "./editTools";
 import { afterFailedBuild, MAX_FIND_BYTES, registerFilmFileTools } from "./filmFileTools";
 import { type Content, guarded, reply } from "./reply";
 import { registerTakeTools } from "./takeTools";
-import { registerScriptTool, registerSpokenLineTool, SCRIPT, SHORT_SCRIPT } from "./wordTools";
+import { registerScriptOfferTool, registerScriptTool, registerSpokenLineTool, SCRIPT, SHORT_SCRIPT } from "./wordTools";
 import type { ScriptPart } from "../studioChat/types";
 
 /** The arguments by which a tool can name the film it works on. */
@@ -88,6 +88,7 @@ export function createChatMcpServer(film: string, options: { handoverDirs?: read
   );
 
   registerSpokenLineTool(server, offerSpokenLine);
+  registerScriptOfferTool(server, offerScript);
   registerScriptTool(server, { lastRead: (part) => scriptRead(film, part), ownerApproved: () => mayChangeOwnerWords(film), keptWords: () => noteKeptWords(film), writesShort: true });
 
   server.registerTool(

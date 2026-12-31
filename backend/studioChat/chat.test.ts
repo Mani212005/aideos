@@ -13,7 +13,7 @@ import { AgentRunner } from "../agentRun/runner";
 import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { installFakeClaude } from "../testSupport/fakeClaude";
 import { chatDesk as desk } from "../testSupport/chatDesk";
-import { clearChat, resendMessage, sendComments, sendMessage, undoMessage, viewChat } from "./chat";
+import { clearChat, resendMessage, sendComments, sendMessage, undoMessage, viewChat, putOffered } from "./chat";
 import { describeChange } from "./changes";
 import { addComment, closeComment, deleteComment, editComment, reopenComment } from "./comments";
 
@@ -465,4 +465,24 @@ test("a Short with a voice or the owner's words is left alone, and talk to the o
   const voiced = await say(tools(writeShort()));
   assert.match(voiced.answer ?? "", /the Short has a voice already/);
   assert.equal(fs.readFileSync(short, "utf8"), ownWords);
+});
+
+test("a script that was only shown is written by its button, exactly as shown, and one Undo takes it back", async (t) => {
+  const { film, pkg, say, last } = await desk(t);
+  for (const [part, file] of [["full", path.join(pkg, "script.md")], ["short", path.join(pkg, "reel", "script.md")]] as const) {
+    const shown = await say(tools(["aideos_offer_script", { content: NEW_SCRIPT, part }]));
+    assert.equal(fs.existsSync(file), false, "showing writes nothing");
+    assert.deepEqual(shown.offered?.lines, ["The sky is not blue by itself.", "Sunlight scatters in the air."]);
+    putOffered(film, shown.id);
+    assert.equal(fs.readFileSync(file, "utf8"), shown.offered?.script);
+    assert.deepEqual(last().change?.scriptParts, [part]);
+    assert.throws(() => putOffered(film, shown.id), /in already/);
+    undoMessage(film, last().id);
+    assert.equal(fs.existsSync(file), false);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, ownWords);
+    assert.throws(() => putOffered(film, shown.id), /changed since this was shown/);
+    assert.equal(fs.readFileSync(file, "utf8"), ownWords);
+    fs.rmSync(file);
+  }
 });
