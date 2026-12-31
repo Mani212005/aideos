@@ -81,7 +81,8 @@ function studioSoundtrackSpec(film: Film, previous?: SpecSoundtrack): SpecSoundt
       role: section.role, item: section.item,
       start: cueAt(previous?.sections[index]?.start, section.from),
       end: cueAt(previous?.sections[index]?.end, section.to),
-      offsetSec: section.offsetSec, volume: section.volume ?? 1,
+      // The engine's own ending of the last section is not a choice and stays out of the design.
+      ...(section.startChosen || index < film.soundtrack!.sections.length - 1 ? { offsetSec: section.offsetSec } : {}), volume: section.volume ?? 1,
     })),
     sfx: film.soundtrack.sfx.map((effect, index) => ({
       item: effect.item, at: cueAt(previous?.sfx[index]?.at, effect.timeSec),
@@ -104,7 +105,7 @@ function isUntouchedDefault(film: Film): boolean {
 // Whether the design already gives the film exactly this music, so there is nothing to write into it.
 function alreadyInDesign(film: Film, spec: SpecSoundtrack): boolean {
   const heard = ({ sections, sfx, quiet }: NonNullable<Film["soundtrack"]>) => JSON.stringify([
-    sections.map((s) => [s.role, s.item, s.from, s.to, s.offsetSec, s.volume ?? 1]), sfx.map((e) => [e.item, e.timeSec, e.gainDb, e.event, e.volume ?? 1]), quiet ?? null]);
+    sections.map((s) => [s.role, s.item, s.from, s.to, s.offsetSec, s.startChosen ?? false, s.volume ?? 1]), sfx.map((e) => [e.item, e.timeSec, e.gainDb, e.event, e.volume ?? 1]), quiet ?? null]);
   try {
     return heard(resolveSoundtrack(spec, studioCues(film), film)) === heard(film.soundtrack!);
   } catch {
