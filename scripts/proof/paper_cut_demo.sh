@@ -77,7 +77,8 @@ for (let i=0;i<24;i++) {
   await sharp(Buffer.from(svg)).png().toFile(process.env.HOME + '/face' + i + '.png');
 }
 JS
-ffmpeg -v error -y -stream_loop -1 -framerate 12 -i "$HOME/face%d.png" -f lavfi -i "anullsrc=r=48000:cl=mono" -t 68 -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac "$DEMO_CLIP"
+ffmpeg -v error -y -framerate 12 -i "$HOME/face%d.png" -c:v libx264 -preset veryfast -pix_fmt yuv420p "$HOME/mouth.mp4"
+ffmpeg -v error -y -stream_loop -1 -i "$HOME/mouth.mp4" -f lavfi -i "anullsrc=r=48000:cl=mono" -t 68 -c:v copy -c:a aac "$DEMO_CLIP"
 
 # Use the same upload route with the supplied transcript only on this disposable Studio.
 cat > .paper-demo.ts <<'TS'
@@ -112,6 +113,7 @@ trap 'tail -20 /tmp/studio-proof.log; cleanup' EXIT
 "$CHROME_BIN" \
   --no-sandbox \
   --mute-audio \
+  --disable-infobars \
   --disable-gpu \
   --disable-dev-shm-usage \
   --disable-extensions \
@@ -238,12 +240,12 @@ await evalJs(`document.querySelector('[data-testid="pp-open-film"]')?.click()`);
 await waitFor('[data-testid="film-processing-screen"]', 10000);
 await sleep(1600);
 await evalJs(`document.querySelector('[data-testid="watch-rough-draft"]')?.click()`);
-await sleep(1800);
-await evalJs(`document.querySelector('[aria-label="Tall, for Reels and Shorts"]')?.click()`);
-await sleep(500);
-await evalJs(`document.querySelector('[data-testid="watch-rough-draft"]')?.click()`);
-await sleep(1800);
-await evalJs(`document.querySelector('[aria-label="Wide"]')?.click()`);
-await sleep(1200);
+await waitFor('[data-film-preview][data-preview-state="ready"]');
+await sleep(1900);
+await evalJs(`document.querySelector('[aria-label="Tall, for Reels and Shorts"]').click()`);
+await waitFor('[data-testid="watch-rough-draft"]');
+await evalJs(`document.querySelector('[data-testid="watch-rough-draft"]').click()`);
+await waitFor('[data-film-preview][data-preview-state="ready"]');
+await sleep(2100);
 ws.close();
 EOF
