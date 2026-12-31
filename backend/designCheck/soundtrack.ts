@@ -6,7 +6,7 @@
 
 import { loadAudioLibrary } from "../audioLibrary/library";
 import { deliveryTimeline } from "../../src/dl/delivery";
-import { lastSectionHeadroomFrames, lastSectionTrimFrames, sectionSpan, soundtrackItemSrc } from "../../src/dl/audio/sectionMixer";
+import { isLibrarySource, lastSectionHeadroomFrames, lastSectionTrimFrames, sectionSpan, soundtrackItemSrc } from "../../src/dl/audio/sectionMixer";
 import { FPS } from "../sceneKit";
 import type { Film } from "../../src/dl/schema";
 import type { DesignCheckContext, DesignFinding } from "./types";
@@ -35,6 +35,8 @@ export function checkSoundtrack(film: Film, findings: DesignFinding[], context: 
   }
 
   for (const section of film.soundtrack.sections) {
+    // The film's own track file is not a library item.
+    if (!isLibrarySource(section)) continue;
     const item = library.items.find((candidate) => candidate.id === section.item);
 
     // Rule: Item exists in library
