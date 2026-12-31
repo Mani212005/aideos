@@ -103,7 +103,8 @@ export function useStudioMakers({
       step: request.step ?? defaultStep,
       ...(request.mode ? { mode: request.mode } : {}),
       canSwitchMode: request.canSwitchMode ?? true,
-      ...(request.onMode ? { onMode: request.onMode } : {}),
+      // Choosing the team in a window opened from anywhere is a pick too.
+      onMode: request.onMode ?? setStartWho,
     });
   }, [makers.connections, maker.seat, startMode, team.team]);
 

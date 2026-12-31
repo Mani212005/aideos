@@ -250,7 +250,10 @@ journey("Fish tank: same window and 0 px size change from top right, Start box a
 
     // 1. Open from TOP RIGHT header button: verify 0 px size change across Team -> Fish -> Subscriptions -> Team.
     await page.eval(`[...document.querySelectorAll('header button')].find((b) => b.innerText.includes("Claude")).click()`);
-    await page.waitFor(`${dialog}?.querySelector('[data-fish-job="script"]')`, "Fish Tank from top right");
+    // Nothing picked yet, so the picked model does every job; the owner picks the team in the window.
+    await page.waitFor(`${dialog}?.querySelector('[data-fish-job="orchestrator"][aria-label^="All jobs:"]')`, "Fish Tank from top right");
+    await press(page, '[role="dialog"]', "Team");
+    await page.waitFor(`${dialog}?.querySelector('[data-fish-job="script"]')`, "the team in the Fish Tank");
     const sizeTeam = await rect();
     assert.equal(await page.eval(`${dialog}.innerText.includes("Usual")`), false, "saved usual seat must not show Usual");
 
