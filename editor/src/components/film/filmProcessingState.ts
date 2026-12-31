@@ -227,7 +227,7 @@ function mapJobStep(
 
 /** Builds the ordered, honest step list from the real film state and team work items. */
 export function buildProcessingSteps(input: {
-  activeFilm: Pick<Film, "scene" | "design" | "shots">;
+  activeFilm: Pick<Film, "scene" | "design" | "shots" | "production">;
   formatReady: boolean;
   linesToRecordCount: number;
   wish: Wish | null;
@@ -277,7 +277,9 @@ export function buildProcessingSteps(input: {
   }
 
   let voiceStep: ProcessingStep;
-  if (linesToRecordCount > 0) {
+  if (activeFilm.production?.voice === "off") {
+    voiceStep = { id: "voice", label: "Voice", state: "done", detail: "No voice" };
+  } else if (linesToRecordCount > 0) {
     voiceStep = {
       id: "voice",
       label: "Voice",
@@ -563,8 +565,8 @@ export function deriveFilmScreen(input: FilmProcessingInput): FilmScreenState {
         kind: diskFull ? "disk_full" : "failed",
         headline: diskFull ? "Your disk is full" : "Could not finish the film",
         detail: diskFull
-          ? "Free up disk space on this computer, then try again. Your script and voice are saved."
-          : "Your script and voice are saved. Try again to finish designing the film.",
+          ? "Free up disk space on this computer, then try again. Your work is saved."
+          : "Your work is saved. Try again to finish designing the film.",
         errorDetail: diskFull ? undefined : firstLine(latestWish.lead.result) || "Your team stopped with an error.",
         steps,
         canWatchRoughDraft: true,
@@ -618,7 +620,7 @@ export function deriveFilmScreen(input: FilmProcessingInput): FilmScreenState {
         headline: "Connect a maker to finish your film",
         detail:
           teamRefused ||
-          "Your script and voice are saved. Sign in to a maker so your team can design the scenes and movement.",
+          "Your work is saved. Sign in to a maker so your team can design the scenes and movement.",
         steps,
         canWatchRoughDraft: true,
         wish: latestWish,
@@ -674,8 +676,8 @@ export function deriveFilmScreen(input: FilmProcessingInput): FilmScreenState {
       kind: "ready_to_make",
       headline: makerConnecting ? "Checking your makers" : "Ready to make your film",
       detail: makerConnecting
-        ? "Your script and voice are timed and saved. Waiting for your makers to connect."
-        : "Your script and voice are timed and saved. Start your team to design the scenes, movement, and final check.",
+        ? "Your script is saved. Waiting for your makers to connect."
+        : "Your script is saved. Start your team to design the scenes, movement, and final check.",
       steps,
       canWatchRoughDraft: true,
       connecting: makerConnecting,
