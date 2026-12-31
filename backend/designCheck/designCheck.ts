@@ -51,7 +51,7 @@ import { FPS, CAPTION_SAFE_SQUARE, cuesOfFilm } from "../sceneKit";
 import { resolveCue } from "../designSpec/cues";
 import { checkSoundtrack } from "./soundtrack";
 import { SERIF, TYPEFACES } from "../../src/dl/tokens";
-import { checkGround, checkPictures } from "./pictures";
+import { checkGround, checkOverlayResolution, checkPictures } from "./pictures";
 import { styleValue } from "./svgBounds";
 import { checkPictureComposition } from "./pictureComposition";
 import { chosenVoiceFinding, otherVoiceOverrideActive, voiceOfChoiceFinding } from "../voiceOfChoice";
@@ -570,6 +570,7 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
       for (const f of checkInsetRegions(film, scene, compiled, formats)) findings.push({ rule: "inset", severity: "error", ...f });
     }
   }
+  findings.push(...checkOverlayResolution(film, formats));
   checkAudioLock(film, findings);
   checkHonestData(film, findings);
   checkSoundtrack(film, findings, context);

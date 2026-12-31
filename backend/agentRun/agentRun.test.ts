@@ -376,8 +376,14 @@ test("AgentRun: every agent command is confined to the aideos MCP tools", () => 
   assert.deepEqual(acpLaunchFor("agy")?.args, ["acp", "--sandbox"], "Antigravity starts inside its own sandbox and never skips permission prompts");
   assert.deepEqual(
     acpLaunchFor("opencode")?.config?.content,
-    { permissions: [{ action: "*", resource: "*", effect: "deny" }, { action: "aideos_*", resource: "*", effect: "allow" }] },
-    "OpenCode allows everything it is not told to refuse, so its file refuses every action and then allows only the aideos tools",
+    {
+      permissions: [
+        { action: "*", resource: "*", effect: "deny" },
+        { action: "execute", resource: "*", effect: "allow" },
+        { action: "aideos_*", resource: "*", effect: "allow" },
+      ],
+    },
+    "OpenCode allows everything it is not told to refuse, so its file refuses every action and then allows only Code Mode, which free models need, and the aideos tools",
   );
   assert.ok(!agentCommand("claude", "x", opts).args.includes("--model"), "no model flag without a model");
   fs.rmSync(scratch, { recursive: true, force: true });
@@ -387,6 +393,7 @@ test("AgentRun: balance, region, busy and usage limits are explained, an unrelat
   assert.match(runFailureHint("opencode", "Internal error: Insufficient Balance", "deepseek/deepseek-flash")!, /costs money.*free model/i);
   assert.match(runFailureHint("opencode", "not available in your region", "opencode/crux-alpha-free")!, /not offered in your region/i);
   assert.match(runFailureHint("opencode", "503 Service unavailable", "opencode/big-pickle")!, /busy right now/i);
+  assert.match(runFailureHint("opencode", "Internal error: Free usage limit reached.", "opencode/big-pickle")!, /free models are used up for now/i);
   assert.match(runFailureHint("codex", "ERROR: You've hit your usage limit. Upgrade to Pro", undefined)!, /Codex hit its account's usage limit/);
   assert.equal(runFailureHint("opencode", "some unrelated crash", undefined), null);
 });

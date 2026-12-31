@@ -29,9 +29,13 @@ import { handleTestSwimRoute } from "./routes/testSwim";
 import { handleMediaRoute } from "./routes/media";
 import { handleFilmsRoute, handleProjectsRoute } from "./routes/projects";
 import { handleBrandRoute } from "../channels/routes";
+import { handleRawClipRoute } from "./routes/rawClip";
 import { handleScriptsRoute } from "./routes/scripts";
+import { handleVersionsRoute } from "./routes/versions";
 import { handleVoiceoverRoute } from "./routes/voiceover";
 import { startFilmWatcher } from "./studioFilms";
+import { recoverInterruptedRestore } from "../filmVersions/store";
+import { listVideoPackages } from "../videoPackageLoader";
 
 /** What the Studio needs of a Vite dev or preview server: its middleware stack and, once listening, its address. */
 interface StudioServer {
@@ -42,6 +46,13 @@ interface StudioServer {
 // Registers all API routes, static video package streaming, audio retiming, and CORS middlewares.
 export function setupApiMiddlewares(server: StudioServer): void {
   closeLeftWork();
+  for (const slug of listVideoPackages()) {
+    try {
+      recoverInterruptedRestore(slug);
+    } catch (error) {
+      console.warn(`[Studio] Could not recover interrupted version restore for "${slug}":`, error);
+    }
+  }
   startFilmWatcher();
   server.middlewares.use((req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const url = (req.url ?? '').split('?')[0];
@@ -70,6 +81,7 @@ export function setupApiMiddlewares(server: StudioServer): void {
 
     // Voice Booth routes (script split, audio upload + adaptive polish up to 48 MB, and WAV streaming).
     if (handleVoiceBoothRoute(req, res, url, { sendJson, serveFile: serveFileWithRange })) return;
+    if (handleRawClipRoute(req, res, url, { sendJson, serveFile: serveFileWithRange })) return;
     if (handleYoutubeRoute(req, res, url, sendJson)) return;
 
     // Refuse a body that announces more than its route accepts before reading a byte of it.
@@ -151,6 +163,9 @@ export function setupApiMiddlewares(server: StudioServer): void {
 
         // The soundtrack rebuild route (backend/server/routes/design.ts).
         if (handleDesignRoute(req, res, url)) return;
+
+        // Saved versions of a film (backend/server/routes/versions.ts).
+        if (handleVersionsRoute(req, res, url)) return;
 
         // The films list, reading and saving a film (backend/server/routes/projects.ts); anything else goes to the next middleware.
         if (handleFilmsRoute(req, res, url)) return;

@@ -16,6 +16,7 @@ import type { checkFilm, CheckOutcome, Sheet } from "../filmCheck/studioCheck";
 import { filmMark } from "../filmCheck/studioCheck";
 import { AgentWrites, takeBackAfterKill } from "../filmWatch/agentWrites";
 import { VOICED, WorkRecord } from "../filmWatch/workRecord";
+import { autoCheckpointFilm } from "../filmVersions/store";
 import { readPackageFilm } from "../pipeline/filmStore";
 import { readReelFilm } from "../reelCut/store";
 import { isDesigned } from "../scriptToFilm";
@@ -125,6 +126,8 @@ interface Task {
   seen: Map<string, string>;
   /** What the whole work changed, to take it back. */
   record?: WorkRecord;
+  /** True once this wish saved an automatic checkpoint before touching the film. */
+  checkpointed?: boolean;
 }
 
 /** A check as the agent that asked for it sees it. */
@@ -538,6 +541,12 @@ export class TeamRunner {
     try {
       if (!task.abort || task.abort.signal.aborted) throw new Error("this work is over");
       if (!task.writes) throw new Error("there is no film here yet that could be changed");
+      const wish = this.wishOf(task);
+      if (!wish.checkpointed) {
+        wish.checkpointed = true;
+        const shortWhat = wish.work.what.trim().slice(0, 36);
+        autoCheckpointFilm(task.film, shortWhat ? `Before team: ${shortWhat}` : "Before team rebuild");
+      }
       const { writes } = task, holders = this.holdersOf(task);
       for (const one of holders) (one.record ??= this.recordOf(one)).before();
       writes.before();

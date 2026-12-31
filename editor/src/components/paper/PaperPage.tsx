@@ -25,13 +25,19 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import type { ShownScript } from "../../state/useShownScript";
 import type { Film } from "../../../../src/dl/schema";
 import type { LineToRecord } from "../../../../backend/ownVoice";
 import type { VoiceBoothAttachResult } from "../../../../backend/audio/voiceBooth/boothTypes";
+import { revisionOfFilm } from "../../../../backend/filmRevision";
+import type { RawClipCutlist } from "../../../../backend/rawClip/cutlist";
+import { getRawClipCutlist, toggleRawClipCutRequest } from "../../state/rawClipRequests";
 import { useStudioReadOnly } from "../../state/studioAccess";
 import { useBoothVoiceFollowing } from "../useBoothVoiceFollowing";
 import { useBoothTakes } from "../useBoothTakes";
-import { Button, SkeletonRows, Spinner } from "../ui";
+import { Button, SegmentedTabs, SkeletonRows, Spinner } from "../ui";
+import { madeVoiceName } from "./voiceChoice";
+import { useNoClonedVoice, useVoiceChoice } from "./useVoiceChoice";
 import {
   flattenPaperLines,
   formatClock,
@@ -49,6 +55,8 @@ import {
 } from "./paperModel";
 import { usePaperScripts, type PaperScriptUndo, type ScriptShape } from "./usePaperScripts";
 import { PaperNotesPane, type NarrationSummary } from "./PaperNotesPane";
+import { PaperCutBar } from "./PaperCutBar";
+import { PaperCutView } from "./PaperCutView";
 import { PaperSettingsPopover } from "./PaperSettingsPopover";
 import { PaperTakeBar } from "./PaperTakeBar";
 import "./paperPage.css";
@@ -73,6 +81,11 @@ export interface PaperPageProps {
   onAskForDesign: (shape?: ScriptShape) => void;
   onNotify: (tone: "success" | "warn" | "danger" | "info", message: string) => void;
   onUndoHandle?: (handle: PaperScriptUndo | null) => void;
+  /** Told which tab is open. */
+  onShape?: (shape: ScriptShape) => void;
+  /** A tab to open and read again, asked for from outside the page. */
+  wanted?: ShownScript | null;
+  onShown?: () => void;
 }
 
 interface PaperLineRowProps {
@@ -187,6 +200,9 @@ export function PaperPage({
   onAskForDesign,
   onNotify,
   onUndoHandle,
+  onShape,
+  wanted,
+  onShown,
 }: PaperPageProps) {
   const readOnly = useStudioReadOnly();
   const [activeShape, setActiveShape] = useState<ScriptShape>(() => (bothShapes && initialShape === "reel" ? "reel" : "long"));
@@ -201,6 +217,10 @@ export function PaperPage({
   const [savedLabelByShape, setSavedLabelByShape] = useState<Record<ScriptShape, string | null>>({ long: null, reel: null });
   const [lastAttachByShape, setLastAttachByShape] = useState<Record<ScriptShape, VoiceBoothAttachResult | null>>({ long: null, reel: null });
   const [voicedByShape, setVoicedByShape] = useState<Record<ScriptShape, boolean>>({ long: false, reel: false });
+  const [rawCutlist, setRawCutlist] = useState<RawClipCutlist | null>(null);
+  const [selectedCutId, setSelectedCutId] = useState<string | null>(null);
+  const [cutError, setCutError] = useState<string | null>(null);
+  const [togglingCut, setTogglingCut] = useState(false);
 
   const frameRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -224,12 +244,15 @@ export function PaperPage({
     return () => mq.removeEventListener("change", update);
   }, []);
 
-  // Load voice existence & lines still needing the owner's voice when film changes.
+  // Load voice existence, lines needing the owner's voice, and any raw-clip Paper Cut list when film changes.
   useEffect(() => {
     let alive = true;
     setSavedLabelByShape({ long: null, reel: null });
     setLastAttachByShape({ long: null, reel: null });
     setTakeSerialByShape({ long: 0, reel: 0 });
+    setRawCutlist(null);
+    setCutError(null);
+    setSelectedCutId(null);
     void fetch(`/api/voice-booth/lines?filmId=${encodeURIComponent(film.id)}`)
       .then((r) => (r.ok ? (r.json() as Promise<{ linesToRecord?: LineToRecord[]; voiced?: boolean; shortVoiced?: boolean }>) : null))
       .then((data) => {
@@ -242,7 +265,45 @@ export function PaperPage({
       .catch(() => {});
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [film.id]);
+  }, [film.id, readOnly]);
+
+  // Film updates from another tab also carry a new voice version.
+  useEffect(() => {
+    let alive = true;
+    if (!readOnly) {
+      void getRawClipCutlist(film.id)
+        .then((reply) => {
+          if (!alive) return;
+          setRawCutlist(reply.cutlist);
+          const first = reply.cutlist?.cuts.find((c) => c.flagged) ?? reply.cutlist?.cuts[0] ?? null;
+          setSelectedCutId(id => id ?? first?.id ?? null);
+        })
+        .catch(() => {});
+    }
+    return () => { alive = false; };
+  }, [film.id, film.voiceover?.version, readOnly]);
+
+  const handleToggleRawCut = useCallback(async (cutId: string) => {
+    if (!rawCutlist || togglingCut) return;
+    setCutError(null);
+    setTogglingCut(true);
+    try {
+      onBeforeAttach?.();
+      const res = await toggleRawClipCutRequest(film.id, cutId, revisionOfFilm(film));
+      setRawCutlist(res.cutlist);
+      await onRefreshFilm();
+    } catch (err) {
+      setCutError(err instanceof Error ? err.message : String(err));
+      scrollRef.current?.scrollTo({ top: 0 });
+    } finally {
+      setTogglingCut(false);
+    }
+  }, [film, onBeforeAttach, onRefreshFilm, rawCutlist, togglingCut]);
+
+  const selectedRawCut = useMemo(
+    () => rawCutlist?.cuts.find((c) => c.id === selectedCutId) ?? null,
+    [rawCutlist, selectedCutId],
+  );
 
   const scripts = usePaperScripts({
     film,
@@ -347,6 +408,23 @@ export function PaperPage({
   });
 
   const activeTake = activeShape === "reel" ? takes.shortTake : takes.longTake;
+  const [voiceChoice, setVoiceChoice] = useVoiceChoice(film.id, activeShape, film.production?.narrator);
+  const voiceName = madeVoiceName(scripts.selectedVoice, scripts.selectedVoiceLabel);
+  const speaker = voiceName.speaks ?? voiceName.side;
+  const noClonedVoice = useNoClonedVoice(!readOnly && voiceChoice === "voice" && scripts.selectedVoice.startsWith("vcd-"));
+  const madeTake = voiceChoice === "voice" && scripts.madeVoice
+    ? { takeId: scripts.madeVoice.id, rawUrl: scripts.madeVoice.url, masterUrl: scripts.madeVoice.url, metrics: { rawDurationSec: scripts.madeVoice.durationSec, masterDurationSec: scripts.madeVoice.durationSec } }
+    : null;
+
+  // Uses the voice the owner listened to; the film then goes on as after a recording.
+  const takeMadeVoice = async (replaceOwn: boolean) => {
+    onBeforeAttach?.();
+    const used = await scripts.handleSpeakScript(replaceOwn);
+    if (!used) return;
+    if (used.teamRefused) onNotify("warn", used.teamRefused);
+    onSelectFormat(activeShape);
+    onGoToCut();
+  };
   const activeCursor = Math.min(cursorByShape[activeShape] ?? 0, Math.max(0, flatLines.length - 1));
   const trackedGlobalIndex = nonEmptyGlobalIndices[trackedDeckIndex] ?? activeCursor;
   const highlightedLineIndex = isRecording
@@ -519,9 +597,21 @@ export function PaperPage({
     });
   }, [activeShape, isRecording, scripts]);
 
+  useEffect(() => { onShape?.(activeShape); }, [activeShape, onShape]);
+  // The chat wrote or took back a script: open its tab and read it at once.
+  useEffect(() => {
+    if (!wanted) return;
+    if (wanted.shape === "long" || bothShapes) switchShape(wanted.shape);
+    // Read the file itself: a tab that was never polled would otherwise keep what it showed. Unsaved typing stays, with the usual "changed on disk".
+    void (scripts.dirty[wanted.shape] ? scripts.refreshNarration(wanted.shape) : scripts.reloadShapeFromDisk(wanted.shape));
+    onShown?.();
+    // Only a new request moves the page; the other values are read as they are then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wanted]);
+
   // Start or stop recording directly on the page.
   const beginRecording = useCallback(() => {
-    if (readOnly || stats.wordCount === 0 || takes.processing) return;
+    if (readOnly || stats.wordCount === 0 || takes.processing || voiceChoice === "voice") return;
     if (scripts.dirty[activeShape]) {
       void scripts.saveShapeNow(activeShape);
     }
@@ -550,6 +640,7 @@ export function PaperPage({
     stats.wordCount,
     takes,
     trackingMode,
+    voiceChoice,
   ]);
 
   const handleRetake = useCallback(() => {
@@ -681,7 +772,7 @@ export function PaperPage({
     <div className="pp-shell" data-testid="paper-page">
       <div
         ref={frameRef}
-        className={`pp-frame${isRecording ? " pp-live pp-reading" : ""}${activeTake ? " pp-review" : ""}`}
+        className={`pp-frame${isRecording ? " pp-live pp-reading" : ""}${activeTake || madeTake ? " pp-review" : ""}`}
         aria-label="Script and voice"
         data-testid="paper-frame"
       >
@@ -709,7 +800,7 @@ export function PaperPage({
             ) : null}
           </div>
 
-          {bothShapes ? (
+          {bothShapes && !rawCutlist ? (
             <div className="pp-selector" role="group" aria-label="Script" data-testid="pp-shape-switch">
               <button
                 type="button"
@@ -769,93 +860,105 @@ export function PaperPage({
 
         {/* Main scrolling manuscript + optional Notes side pane */}
         <div className="pp-work">
-          {/* Non-shifting floating notices */}
-          {scripts.diskChanged[activeShape] && (
-            <div className="pp-banner" role="status">
-              <span>Your script changed on disk while you had edits here.</span>
-              <Button size="xs" onClick={() => void scripts.reloadShapeFromDisk(activeShape)}>Reload</Button>
-            </div>
-          )}
-
-          {!scripts.diskChanged[activeShape] && takes.linesToRecord.length > 0 && !isRecording && (
-            <div className="pp-banner" data-testid="vb-lines-to-record" role="status">
-              <span>
-                {takes.linesToRecord.length === 1
-                  ? "One line still needs your voice."
-                  : `${takes.linesToRecord.length} lines still need your voice.`}
-              </span>
-              <Button size="xs" tone="primary" onClick={beginRecording}>Record</Button>
-            </div>
-          )}
-
-          {!scripts.diskChanged[activeShape] && (micError || followError) && (
-            <div className="pp-banner" role="alert" data-testid="pp-mic-error">
-              <span className="min-w-0 flex-1">{micError || followError}</span>
-              {micError && !readOnly && (
-                <Button size="xs" onClick={() => fileInputRef.current?.click()}>Upload audio</Button>
+          {!rawCutlist && (
+            <>
+              {/* Non-shifting floating notices */}
+              {scripts.diskChanged[activeShape] && (
+                <div className="pp-banner" role="status">
+                  <span>Your script changed on disk while you had edits here.</span>
+                  <Button size="xs" onClick={() => void scripts.reloadShapeFromDisk(activeShape)}>Reload</Button>
+                </div>
               )}
-              <button
-                type="button"
-                className="pp-btn pp-btn-icon"
-                aria-label="Dismiss message"
-                onClick={() => setMicError(null)}
-              >
-                <X className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            </div>
-          )}
 
-          {!micError && !scripts.diskChanged[activeShape] && lastAttach && (
-            <div className="pp-banner" role="status" data-testid="vb-attached">
-              <span className="min-w-0 flex-1">
-                {lastAttach.keptPreviousPath ? "Earlier narration kept. " : ""}
-                {lastAttach.captions.message}
-              </span>
-              {lastAttach.needsScenes ? (
-                <>
-                  <Button size="xs" tone="primary" onClick={() => onAskForDesign(activeShape)}>
-                    {designer ? `Ask ${designer} for new scenes` : "Ask team for new scenes"}
-                  </Button>
-                  {lastAttach.plainTemplateNotice && (
-                    <Button size="xs" tone="ghost" onClick={onGoToCut}>Watch in film</Button>
+              {!scripts.diskChanged[activeShape] && takes.linesToRecord.length > 0 && !isRecording && (
+                <div className="pp-banner" data-testid="vb-lines-to-record" role="status">
+                  <span>
+                    {takes.linesToRecord.length === 1
+                      ? "One line still needs your voice."
+                      : `${takes.linesToRecord.length} lines still need your voice.`}
+                  </span>
+                  <Button size="xs" tone="primary" onClick={beginRecording}>Record</Button>
+                </div>
+              )}
+
+              {!scripts.diskChanged[activeShape] && (micError || followError) && (
+                <div className="pp-banner" role="alert" data-testid="pp-mic-error">
+                  <span className="min-w-0 flex-1">{micError || followError}</span>
+                  {micError && !readOnly && (
+                    <Button size="xs" onClick={() => fileInputRef.current?.click()}>Upload audio</Button>
                   )}
-                </>
-              ) : (
-                <Button size="xs" tone="primary" onClick={onGoToCut}>Watch in film</Button>
+                  <button
+                    type="button"
+                    className="pp-btn pp-btn-icon"
+                    aria-label="Dismiss message"
+                    onClick={() => setMicError(null)}
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden />
+                  </button>
+                </div>
               )}
-              <button
-                type="button"
-                className="pp-btn pp-btn-icon"
-                aria-label="Dismiss notice"
-                onClick={() => setLastAttachByShape((prev) => ({ ...prev, [activeShape]: null }))}
-              >
-                <X className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            </div>
+
+              {!micError && !scripts.diskChanged[activeShape] && lastAttach && (
+                <div className="pp-banner" role="status" data-testid="vb-attached">
+                  <span className="min-w-0 flex-1">
+                    {lastAttach.keptPreviousPath ? "Earlier narration kept. " : ""}
+                    {lastAttach.captions.message}
+                  </span>
+                  {lastAttach.needsScenes ? (
+                    <>
+                      <Button size="xs" tone="primary" onClick={() => onAskForDesign(activeShape)}>
+                        {designer ? `Ask ${designer} for new scenes` : "Ask team for new scenes"}
+                      </Button>
+                      {lastAttach.plainTemplateNotice && (
+                        <Button size="xs" tone="ghost" onClick={onGoToCut}>Watch in film</Button>
+                      )}
+                    </>
+                  ) : (
+                    <Button size="xs" tone="primary" onClick={onGoToCut}>Watch in film</Button>
+                  )}
+                  <button
+                    type="button"
+                    className="pp-btn pp-btn-icon"
+                    aria-label="Dismiss notice"
+                    onClick={() => setLastAttachByShape((prev) => ({ ...prev, [activeShape]: null }))}
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden />
+                  </button>
+                </div>
+              )}
+
+              {!micError && !lastAttach && !scripts.diskChanged[activeShape] && scripts.statusBanner && (
+                <div className="pp-banner" role="status">
+                  <span className="min-w-0 flex-1">{scripts.statusBanner.text}</span>
+                  {scripts.statusBanner.design && (
+                    <Button size="xs" tone="primary" onClick={() => onAskForDesign(scripts.statusBanner?.designShape ?? activeShape)}>
+                      {designer ? `Ask ${designer} for new scenes` : "Ask team for new scenes"}
+                    </Button>
+                  )}
+                  <button
+                    type="button"
+                    className="pp-btn pp-btn-icon"
+                    aria-label="Dismiss status"
+                    onClick={() => scripts.setStatusBanner(null)}
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden />
+                  </button>
+                </div>
+              )}
+            </>
           )}
 
-          {!micError && !lastAttach && !scripts.diskChanged[activeShape] && scripts.statusBanner && (
-            <div className="pp-banner" role="status">
-              <span className="min-w-0 flex-1">{scripts.statusBanner.text}</span>
-              {scripts.statusBanner.design && (
-                <Button size="xs" tone="primary" onClick={() => onAskForDesign(scripts.statusBanner?.designShape ?? activeShape)}>
-                  {designer ? `Ask ${designer} for new scenes` : "Ask team for new scenes"}
-                </Button>
-              )}
-              <button
-                type="button"
-                className="pp-btn pp-btn-icon"
-                aria-label="Dismiss status"
-                onClick={() => scripts.setStatusBanner(null)}
-              >
-                <X className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            </div>
-          )}
-
-          {/* Scrolling manuscript column */}
+          {/* Scrolling manuscript column (shows inline Paper Cut review when film started from a raw clip) */}
           <div ref={scrollRef} className="pp-scroll" data-testid="story-editor">
-            {scripts.loading ? (
+            {rawCutlist ? (
+              <PaperCutView
+                cutlist={rawCutlist}
+                selectedCutId={selectedCutId}
+                onSelectCut={setSelectedCutId}
+                error={cutError}
+                onOpenFilm={onGoToCut}
+              />
+            ) : scripts.loading ? (
               <div className="pp-script">
                 <SkeletonRows label="Loading the story..." rows={5} />
               </div>
@@ -1054,23 +1157,35 @@ export function PaperPage({
             voiceGroups={scripts.voiceGroups}
             savedVoiceOnly={scripts.savedVoiceOnly}
             selectedVoice={scripts.selectedVoice}
-            selectedVoiceLabel={scripts.selectedVoiceLabel}
-            onPickVoice={scripts.pickVoice}
+            onPickVoice={(voice) => {
+              scripts.pickVoice(voice);
+              setVoiceChoice("voice");
+            }}
             voiceProblem={scripts.voiceProblem}
             voiceReady={scripts.voiceReady}
             tryingVoice={scripts.tryingVoice}
             onTryVoiceAgain={() => void scripts.tryVoiceAgain()}
             generating={scripts.generating}
-            askToReplace={scripts.askToReplace}
-            onCancelReplace={() => scripts.setAskToReplace(null)}
-            onSpeakScript={(replaceOwn) => void scripts.handleSpeakScript(replaceOwn)}
+            onSpeakScript={() => {
+              setOpenMenu("");
+              setVoiceChoice("voice");
+              void scripts.makeVoice();
+            }}
             onClose={() => setOpenMenu("")}
           />
         )}
 
         {/* Fixed-height bottom bar: Idle | Recording | Polishing | Take Review (0 px shift) */}
-        <footer className="pp-foot" data-testid="paper-footer">
-          {takes.processing ? (
+        <footer className={`pp-foot${rawCutlist || isRecording || activeTake || madeTake || takes.processing ? "" : " pp-foot-choice"}`} data-testid="paper-footer">
+          {rawCutlist ? (
+            <PaperCutBar
+              cutlist={rawCutlist}
+              selectedCut={selectedRawCut}
+              toggling={togglingCut}
+              onToggleCut={(cutId) => void handleToggleRawCut(cutId)}
+              onOpenFilm={onGoToCut}
+            />
+          ) : takes.processing ? (
             <div className="pp-take" role="status" data-testid="pp-polishing">
               <Spinner />
               <span className="text-sm font-medium text-ink">Polishing your recording...</span>
@@ -1089,9 +1204,33 @@ export function PaperPage({
               onUse={() => void takes.attachTake(activeTake)}
               onDone={onGoToCut}
             />
+          ) : madeTake && !isRecording ? (
+            <PaperTakeBar
+              take={madeTake}
+              takeNumber={1}
+              voiceName={speaker}
+              replaceQuestion={scripts.askToReplace ? { text: scripts.askToReplace, onKeep: () => scripts.setAskToReplace(null), onReplace: () => void takeMadeVoice(true) } : undefined}
+              filmName={filmName}
+              teamWaits={teamWaits}
+              compareMode="master"
+              onCompareMode={() => {}}
+              attaching={scripts.generating}
+              attached={undefined}
+              onRetake={scripts.discardMadeVoice}
+              onUse={() => void takeMadeVoice(false)}
+              onDone={onGoToCut}
+            />
           ) : (
             <>
               <div className="pp-voice">
+                {isRecording ? null : (
+                  <SegmentedTabs
+                    ariaLabel="Who speaks this script"
+                    items={[{ value: "record", label: "I record it" }, { value: "voice", label: voiceName.side }]}
+                    value={voiceChoice}
+                    onChange={setVoiceChoice}
+                  />
+                )}
                 {isRecording ? (
                   <>
                     <time className="pp-timer" data-testid="pp-rec-timer">
@@ -1105,13 +1244,15 @@ export function PaperPage({
                       })}
                     </div>
                   </>
+                ) : voiceChoice === "voice" ? (
+                  noClonedVoice ? <span className="pp-status pp-missing" data-testid="pp-no-voice">No cloned voice is set up on this computer.</span>
+                  : voiceName.speaks ? <span className="pp-status pp-speaks" data-testid="pp-speaks">{voiceName.speaks} speaks</span> : null
                 ) : savedLabel ? (
                   <span className="pp-status" data-testid="pp-saved-status">
                     <Check className="h-4 w-4" aria-hidden />
                     <span>{savedLabel} in use</span>
                   </span>
                 ) : (
-                  <>
                     <button
                       type="button"
                       className="pp-mic-btn"
@@ -1122,16 +1263,21 @@ export function PaperPage({
                       <Mic className="h-4 w-4 shrink-0" aria-hidden />
                       <span className="pp-mic-label">{activeDeviceLabel}</span>
                     </button>
-                    <div className="pp-meter" aria-hidden="true">
-                      {METER_BARS.map((height, idx) => (
-                        <i key={idx} style={{ height: `${height}px` }} />
-                      ))}
-                    </div>
-                  </>
                 )}
               </div>
 
-              <button
+              {voiceChoice === "voice" && !isRecording ? (
+                <button
+                  type="button"
+                  className="pp-record pp-make"
+                  data-testid="pp-make-btn"
+                  disabled={readOnly || noClonedVoice || scripts.loading || scripts.making !== null || stats.wordCount === 0}
+                  onClick={() => void scripts.makeVoice()}
+                >
+                  {scripts.making ? <Spinner /> : null}
+                  <span role="status">{scripts.making === "waking" ? "Waking your voice..." : scripts.making ? "Making the voice..." : "Make the voice"}</span>
+                </button>
+              ) : <button
                 type="button"
                 className="pp-record"
                 data-pp-record
@@ -1156,7 +1302,7 @@ export function PaperPage({
                     <span>Record</span>
                   </>
                 )}
-              </button>
+              </button>}
 
               <div className="pp-right">
                 <div className="pp-estimate" title="Estimated reading time" data-testid="pp-read-time">

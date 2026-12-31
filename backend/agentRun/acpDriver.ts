@@ -124,6 +124,13 @@ async function applyEffort(
   return null;
 }
 
+// OpenCode calls tools from inside its Code Mode `execute` tool, so such a step is named after the aideos tools its code calls, or null.
+function toolsCalledBy(title: string, rawInput: unknown): string | null {
+  const code = title === "execute" ? (rawInput as { code?: unknown } | null | undefined)?.code : null;
+  const names = typeof code === "string" ? code.match(/aideos_[a-z_]+/g) : null;
+  return names ? [...new Set(names)].join(", ") : null;
+}
+
 /** What an agent is told after a refused shell command, and how often in one run. */
 const SHELL_REFUSED = "Your shell is not available, so that command did not run. Use only the aideos tools. Go on with the task until it is done, and answer in words.";
 const MAX_REFUSALS_EXPLAINED = 3;
@@ -260,7 +267,10 @@ export const acpDriver: AgentDriver = {
         }
         case "tool_call":
         case "tool_call_update": {
-          const title = update.title ?? toolTitles.get(update.toolCallId) ?? update.name ?? "a tool";
+          const known = toolTitles.get(update.toolCallId);
+          const said = update.title ?? known ?? update.name ?? "a tool";
+          // A later update of an `execute` step repeats the bare word without its code; the step keeps the name it has.
+          const title = toolsCalledBy(said, update.rawInput) ?? (said === "execute" && known ? known : said);
           if (!toolTitles.has(update.toolCallId)) stoppedAtRefusal = false;
           toolTitles.set(update.toolCallId, title);
           onEvent({ type: "tool", id: update.toolCallId, title, status: update.status ?? "pending" });
@@ -398,10 +408,22 @@ export const acpDriver: AgentDriver = {
       });
     } catch (error) {
       const failure = error instanceof Error ? error.message : String(error);
+      const errorData = error && typeof error === "object" ? (error as { data?: unknown }).data : undefined;
+      const structured = errorData && typeof errorData === "object" ? (errorData as { errorName?: unknown }) : undefined;
+      const errorName = typeof structured?.errorName === "string" && structured.errorName.trim() ? structured.errorName.trim() : undefined;
       const detail = spawnError || [failure, stderr.trim().split("\n").slice(-3).join(" ")].filter(Boolean).join(" - ");
       outcome = endReason
         ? { ok: false, stop: endReason, exitCode: null, output: message.text }
-        : { ok: false, stop: "error", exitCode: null, output: tail(`${label} stopped: ${detail}`, OUTPUT_KEEP), errorText: detail, ...(actualModel ? { actualModel } : {}), ...(sessionModels ? { sessionModels } : {}) };
+        : {
+            ok: false,
+            stop: "error",
+            exitCode: null,
+            output: tail(`${label} stopped: ${detail}`, OUTPUT_KEEP),
+            errorText: detail,
+            ...(errorName ? { errorName } : {}),
+            ...(actualModel ? { actualModel } : {}),
+            ...(sessionModels ? { sessionModels } : {}),
+          };
     } finally {
       clearTimeout(timers.overall);
       clearTimeout(timers.idle);

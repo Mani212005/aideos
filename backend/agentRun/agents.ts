@@ -149,6 +149,12 @@ export function installedAgents(pathValue: string | undefined = environment.PATH
   );
 }
 
+/** Shared limits apply to this attempt. The provider's retry delay varies between calls. */
+export function openCodeLimitHint(agent: RunAgent, output: string, errorName?: string): string | null {
+  if (agent !== "opencode" || (errorName !== "provider.free-limit" && !/free\s+usage\s+limit/i.test(output))) return null;
+  return "OpenCode's free models are used up for now. OpenCode does not say when they open again. Use another maker or try later.";
+}
+
 /**
  * Explains a failed run in actionable terms, or null when its output shows no known cause.
  */
@@ -158,7 +164,9 @@ export function runFailureHint(agent: RunAgent, output: string, model: string | 
       ? `This model${model ? ` (${model})` : ""} costs money and your OpenCode account has no money left. Use a free model, add credit there, or choose another maker.`
       : `Your ${RUN_AGENT_LABEL[agent]} account has no money left. Add credit there, or choose another maker.`;
   }
-  if (/free\s+usage\s+limit|usage limit|rate ?limit|quota|\b429\b/i.test(output)) {
+  const shared = openCodeLimitHint(agent, output);
+  if (shared) return shared;
+  if (/usage limit|rate ?limit|quota|\b429\b/i.test(output)) {
     return agent === "opencode"
       ? `${model ?? RUN_AGENT_LABEL[agent]} hit its rate limit right now. Try another free model, or choose another maker.`
       : `${RUN_AGENT_LABEL[agent]} hit its account's usage limit. Wait for it to reset, or choose another maker.`;

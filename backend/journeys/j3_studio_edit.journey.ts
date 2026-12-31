@@ -127,12 +127,32 @@ journey("J3 studio: a message to Claude changes the film, survives a reload, and
       // The panel is open when the film is, and says who is there without a key or a choice.
       await openProject(page, url, AI_SLUG, "cut");
       await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the preview to show the film");
-      await page.waitFor(panelSays("Claude, ready"), "the panel to say that Claude is ready");
+      const makerSays = (state: string) => `document.querySelector('[data-testid="film-chat"][aria-label="Talk to Claude"][data-maker-state="${state}"]')`;
+      await page.waitFor(makerSays("ready"), "the panel to have Claude ready");
+
+      // The edge takes the arrow keys, the width stays after a reload, and the hidden panel's button stands where it was.
+      const edge = '[role="separator"][aria-label="Chat width"]';
+      const width = () => page.eval<number>(`Math.round(document.querySelector('[data-testid="film-chat"]').getBoundingClientRect().width)`);
+      const normal = await width();
+      await page.focus(edge);
+      await page.key("ArrowRight");
+      await page.waitFor(`Math.round(document.querySelector('[data-testid="film-chat"]').getBoundingClientRect().width) === ${normal + 20}`, "the panel to be wider");
+      await page.reload();
+      await page.waitFor(makerSays("ready"), "the panel after the reload");
+      assert.equal(await width(), normal + 20, "the width was not remembered");
+      await page.eval(`document.querySelector('${edge}').dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
+      assert.equal(await width(), normal, "a double click gives the normal width back");
+      await page.clickButton("Hide this panel");
+      const opener = `document.querySelector('[data-testid="chat-opener"] button')`;
+      await page.waitFor(`${opener}?.getAttribute("aria-label") === "Talk to Claude, ready" && ${opener}.getBoundingClientRect().left < 48`, "the button on the left");
+      assert.equal(await page.eval(`[...document.querySelectorAll('header button')].some((b) => b.title.startsWith("Talk to") && b.offsetParent)`), false, "a second button in the header");
+      await page.eval(`${opener}.click()`);
+      await page.waitFor(makerSays("ready"), "the panel to come back");
 
       await page.focus(field);
       await page.typeText("make it orange, slowly");
       await page.clickButton("Send (Enter)");
-      await page.waitFor(panelSays("Claude, working"), "the panel to show the work");
+      await page.waitFor(`${makerSays("working")} && ${panelSays("Working")}`, "the panel to show the work");
       assert.equal(await page.eval(`${card} === null`), true, "a change was claimed while the work was still going on");
       await page.waitFor(card, "the change to be shown", 30000);
       assert.equal(accentOnDisk(), NEW_ACCENT, "the panel says changed and film.json does not carry the change");

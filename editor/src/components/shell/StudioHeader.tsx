@@ -4,7 +4,7 @@
  * Used by: editor/src/App.tsx.
  */
 
-import { Download, Loader2, MessageSquare, Save, Settings, Undo2 } from "lucide-react";
+import { Download, History, Loader2, MessageSquare, Save, Settings, Undo2 } from "lucide-react";
 import type { ExportJobSnapshot } from "../../../../backend/exportJobTypes";
 import type { TestSwimSnapshot } from "../../../../backend/filmCheck/testSwimTypes";
 import type { FilmProject } from "../../state/useFilmProject";
@@ -42,12 +42,18 @@ export interface StudioHeaderProps {
   onFormat: (format: Format) => void;
   /** Who works in the chat, shown where the chat itself is not on screen; null while it is. */
   talk: { name: string; tone: string; title: string; onOpen: () => void } | null;
+  /** The chat has its own button on the left of this screen; only a phone keeps the one up here. */
+  chatAside?: boolean;
   swimSnapshot: TestSwimSnapshot | null;
   swimActive: boolean;
   swimOpen: boolean;
   onTestSwim: () => void;
   settingsOpen: boolean;
   onSettings: () => void;
+  /** Saved Versions Side Shelf toggle shown on the Film page. */
+  versionsOpen?: boolean;
+  versionsCount?: number;
+  onVersions?: () => void;
   exportJob: ExportJobSnapshot | null;
   exporting: boolean;
   /** Plain reason why Export is disabled right now (for example no voice yet or script awaiting approval), or null when allowed. */
@@ -69,12 +75,16 @@ export function StudioHeader({
   hasShape,
   onFormat,
   talk,
+  chatAside,
   swimSnapshot,
   swimActive,
   swimOpen,
   onTestSwim,
   settingsOpen,
   onSettings,
+  versionsOpen = false,
+  versionsCount = 0,
+  onVersions,
   exportJob,
   exporting,
   exportDisabledReason = null,
@@ -107,13 +117,13 @@ export function StudioHeader({
   const exportTitle = readOnly ? "Export requires local Studio" : (exportDisabledReason || "Export");
 
   return (
-    <header className="nb-sky relative z-40 flex min-h-14 shrink-0 flex-wrap items-center gap-x-1 gap-y-1 border-b border-line bg-paper-2 px-2 py-1.5 sm:flex-nowrap sm:gap-x-2 sm:px-4">
-      <Button tone="ghost" aria-label="Front page" title="Front page" className="h-10 px-1.5 text-ink" onClick={onFrontPage}><Brand /></Button>
-      <div className="flex items-center gap-1.5 max-sm:shrink-0 sm:min-w-0 sm:flex-1">
-        <Button tone="ghost" size="md" className={cn("px-2.5 font-medium", home && "font-semibold text-ink")} aria-current={home ? "page" : undefined} onClick={() => onOpen("films")}>Films</Button>
+    <header className="nb-sky relative z-40 flex min-h-14 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-line bg-paper-2 px-2 py-1.5 sm:flex-nowrap sm:gap-x-2 sm:px-3 lg:px-4">
+      <Button tone="ghost" aria-label="Front page" title="Front page" className="h-10 shrink-0 px-1.5 text-ink" onClick={onFrontPage}><Brand /></Button>
+      <div className="flex min-w-0 items-center gap-1 max-sm:shrink-0 sm:flex-1 lg:gap-1.5">
+        <Button tone="ghost" size="md" className={cn("shrink-0 px-2 font-medium lg:px-2.5", home && "font-semibold text-ink")} aria-current={home ? "page" : undefined} onClick={() => onOpen("films")}>Films</Button>
         {hasFilm ? (
           <>
-            <span aria-hidden className="text-ink-soft max-sm:hidden">/</span>
+            <span aria-hidden className="shrink-0 text-ink-soft max-sm:hidden">/</span>
             {home ? (
               <Button
                 tone="ghost"
@@ -126,15 +136,17 @@ export function StudioHeader({
               </Button>
             ) : (
               <>
-                <span className="min-w-0 max-w-[180px] truncate px-1 text-sm font-semibold text-ink max-md:hidden" title={project.film.id}>
+                <span className="min-w-0 max-w-[120px] truncate px-1 text-sm font-semibold text-ink max-md:hidden lg:max-w-[150px] xl:max-w-[180px]" title={project.film.id}>
                   {project.film.title || project.film.id}
                 </span>
-                <SegmentedTabs
-                  ariaLabel="Pages of this film"
-                  value={stage === "script" ? "script" : "cut"}
-                  onChange={(next) => onOpen(next)}
-                  items={FILM_TABS.map((tab) => ({ value: tab.value, label: tab.label, title: tab.title }))}
-                />
+                <div className="flex shrink-0">
+                  <SegmentedTabs
+                    ariaLabel="Pages of this film"
+                    value={stage === "script" ? "script" : "cut"}
+                    onChange={(next) => onOpen(next)}
+                    items={FILM_TABS.map((tab) => ({ value: tab.value, label: tab.label, title: tab.title }))}
+                  />
+                </div>
               </>
             )}
           </>
@@ -142,22 +154,45 @@ export function StudioHeader({
       </div>
 
       {hasShape && hasFilm ? (
-        <SegmentedTabs ariaLabel="Output format" value={format} onChange={onFormat}
-          items={(Object.keys(FORMATS) as Format[]).map((one) => ({ value: one, ...SHAPES[one], title: `${FORMATS[one].width} by ${FORMATS[one].height}` }))} />
+        <div className="flex shrink-0">
+          <SegmentedTabs
+            ariaLabel="Output format"
+            value={format}
+            onChange={onFormat}
+            items={(Object.keys(FORMATS) as Format[]).map((one) => ({ value: one, ...SHAPES[one], title: `${FORMATS[one].width} by ${FORMATS[one].height}` }))}
+          />
+        </div>
       ) : null}
 
-      <div tabIndex={-1} className="flex items-center justify-end gap-0.5 outline-hidden max-sm:ml-auto max-sm:flex-wrap sm:flex-1 sm:gap-1">
+      <div tabIndex={-1} className="flex shrink-0 items-center justify-end gap-0.5 outline-hidden max-sm:ml-auto max-sm:flex-wrap sm:gap-1">
         {talk ? (
-          <Button size="md" tone="ghost" className="px-2.5" onClick={talk.onOpen} title={talk.title}>
+          <Button size="md" tone="ghost" className={cn("px-2.5", chatAside && "md:hidden")} onClick={talk.onOpen} title={talk.title}>
             <MessageSquare aria-hidden className="h-4 w-4 max-sm:hidden" />
             <span>{talk.name}</span>
             <span aria-hidden className={cn("h-2 w-2 rounded-full", talk.tone)} />
           </Button>
         ) : null}
+        {!readOnly && hasFilm && !home && onVersions ? (
+          <Button
+            size="md"
+            tone={versionsOpen ? "select" : "ghost"}
+            active={versionsOpen}
+            aria-pressed={versionsOpen}
+            className="gap-1 px-2 xl:gap-1.5 xl:px-2.5"
+            data-testid="header-versions-btn"
+            title={versionsCount > 0 ? `Saved versions (${versionsCount})` : "Saved versions"}
+            aria-label={versionsCount > 0 ? `Saved versions (${versionsCount})` : "Saved versions"}
+            onClick={onVersions}
+          >
+            <History className="h-4 w-4 shrink-0" />
+            <span className="tabular-nums max-xl:hidden">{versionsCount > 0 ? `Versions (${versionsCount})` : "Versions"}</span>
+            {versionsCount > 0 ? <span className="tabular-nums xl:hidden">{versionsCount}</span> : null}
+          </Button>
+        ) : null}
         <Button tone="ghost" size="md" iconOnly onClick={() => (useScriptUndo ? scriptUndo?.undo() : undo.ask())} disabled={!canUndoNow} title={undoTitle} aria-label="Undo"><Undo2 className="h-4 w-4" /></Button>
-        <Button size="md" tone="ghost" className="px-2.5 font-medium max-lg:px-2 max-sm:hidden" onClick={() => void project.save()} disabled={readOnly || project.saving || !hasFilm} title={readOnly ? "Editing requires local Studio" : "Save the project to disk (Cmd+S)"}>
+        <Button size="md" tone="ghost" className="px-2 font-medium max-sm:hidden xl:px-2.5" onClick={() => void project.save()} disabled={readOnly || project.saving || !hasFilm} title={readOnly ? "Editing requires local Studio" : "Save the project to disk (Cmd+S)"}>
           {project.saving ? <Spinner /> : <Save className={cn("h-4 w-4", !project.isDirty && "text-success")} />}
-          <span className="max-lg:hidden">{project.saving ? "Saving" : project.isDirty ? "Save" : "Saved"}</span>
+          <span className="max-xl:hidden">{project.saving ? "Saving" : project.isDirty ? "Save" : "Saved"}</span>
         </Button>
         <Button
           tone={settingsOpen ? "select" : "ghost"}
@@ -174,17 +209,17 @@ export function StudioHeader({
           <Button
             size="md"
             tone={swimTone}
-            className={cn("gap-1.5 px-2.5", swimBadgeClass)}
+            className={cn("gap-1 px-2 xl:gap-1.5 xl:px-2.5", swimBadgeClass)}
             onClick={onTestSwim}
             data-testid="header-test-swim"
             title={swimActive ? "Open running test swim" : "Check this film before export"}
           >
-            <GoldfishMini job={verdict.fullyClean ? "flow" : "review"} className={cn("h-5 w-5", swimActive && "motion-safe:animate-pulse")} />
+            <GoldfishMini job={verdict.fullyClean ? "flow" : "review"} className={cn("h-5 w-5 shrink-0", swimActive && "motion-safe:animate-pulse")} />
             <span className="tabular-nums max-sm:hidden">{verdict.headerLabel}</span>
           </Button>
         ) : null}
         {!readOnly && exportJob ? (
-          <Button size="md" tone={exportJob.status === "done" ? "success" : exportJob.status === "failed" ? "danger" : "select"} className="px-3" onClick={onExport} title="Export" aria-label="Export">
+          <Button size="md" tone={exportJob.status === "done" ? "success" : exportJob.status === "failed" ? "danger" : "select"} className="px-2.5 xl:px-3" onClick={onExport} title="Export" aria-label="Export">
             {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
             <span className="tabular-nums max-sm:hidden">
               {exporting ? `Exporting ${Math.round(exportJob.progress * 100)}%` : exportJob.status === "done" ? "Export ready" : exportJob.status === "failed" ? "Export failed" : "Export cancelled"}

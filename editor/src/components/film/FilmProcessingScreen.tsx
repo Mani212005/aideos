@@ -30,6 +30,7 @@ import type { FilmProcessingView, ProcessingStep } from "./filmProcessingState";
 
 export interface FilmProcessingScreenProps {
   filmId: string;
+  ownClip?: boolean;
   view: FilmProcessingView;
   onGoToScript: () => void;
   onSelectFormat: (format: "long" | "reel") => void;
@@ -110,6 +111,7 @@ function StepMarker({ state }: { state: ProcessingStep["state"] }) {
 /** Real processing and next-action screen for the Film page. */
 export function FilmProcessingScreen({
   filmId,
+  ownClip,
   view,
   onGoToScript,
   onSelectFormat,
@@ -138,7 +140,7 @@ export function FilmProcessingScreen({
     >
       <div
         data-testid={view.kind === "no_voice" ? "missing-format-voice" : undefined}
-        className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-3 py-3 sm:justify-center sm:p-8"
+        className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-3 py-3 sm:justify-center-safe sm:p-8"
       >
         <section
           aria-labelledby="film-processing-heading"
@@ -168,6 +170,7 @@ export function FilmProcessingScreen({
                 ) : null}
               </div>
               <p role="status" className="mt-1 font-sans text-sm leading-relaxed text-ink-soft">
+                {ownClip && <strong className="block">Adds to your video</strong>}
                 {view.detail}
               </p>
 

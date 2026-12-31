@@ -39,6 +39,8 @@ export interface FilmChat {
   sayLine: (messageId: string) => Promise<string | null>;
   /** Puts a new spoken line aside. */
   leaveLine: (messageId: string) => Promise<string | null>;
+  /** Puts in a script the agent only showed. */
+  putScript: (messageId: string) => Promise<string | null>;
   clear: () => Promise<string | null>;
   comments: FilmComment[];
   /** Why the comments cannot be read, when they cannot. */
@@ -106,6 +108,7 @@ export function useFilmChat(filmId: string | null): FilmChat {
   const again = (messageId: string) => request(`/${messageId}/again`, { method: "POST" });
   const sayLine = (messageId: string) => request(`/${messageId}/say`, { method: "POST" });
   const leaveLine = (messageId: string) => request(`/${messageId}/leave`, { method: "POST" });
+  const putScript = (messageId: string) => request(`/${messageId}/put`, { method: "POST" });
   const refresh = useCallback(async () => {
     await request("");
   }, [request]);
@@ -117,5 +120,5 @@ export function useFilmChat(filmId: string | null): FilmChat {
   const setCommentDone = (id: string, done: boolean) => request(`/comments/${id}/${done ? "done" : "reopen"}`, { method: "POST" });
   const sendComments = (ids: string[], beside: { text?: string; references?: string[] } = {}) => request("/comments/send", json("POST", { id: newId("m"), comments: ids, ...beside }));
 
-  return { filmId, answers, messages, comments, commentsUnreadable, addComment, editComment, deleteComment, setCommentDone, sendComments, working, busy, unreadable, send, stop, undo, again, sayLine, leaveLine, clear, refresh };
+  return { filmId, answers, messages, comments, commentsUnreadable, addComment, editComment, deleteComment, setCommentDone, sendComments, working, busy, unreadable, send, stop, undo, again, sayLine, leaveLine, putScript, clear, refresh };
 }

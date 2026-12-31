@@ -210,13 +210,13 @@ export interface ToastStackProps {
   onDismiss: (id: number) => void;
 }
 
-/** Non-blocking stack of status messages under the header, where they cover neither the film controls nor the timeline. */
+/** Non-blocking status message anchored at the bottom center so it never covers the header or the "Looking at" bar. */
 export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
   if (toasts.length === 0) return null;
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none fixed left-1/2 top-16 z-[90] flex w-max max-w-[min(560px,92vw)] -translate-x-1/2 flex-col items-center gap-2"
+      className="pointer-events-none fixed bottom-5 left-1/2 z-[90] flex w-max max-w-[min(560px,92vw)] -translate-x-1/2 flex-col items-center gap-2"
     >
       {toasts.map((t) => (
         <Toast key={t.id} toast={t} onDismiss={onDismiss} />

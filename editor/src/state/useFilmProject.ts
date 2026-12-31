@@ -85,11 +85,15 @@ export interface FilmProject {
   selectFilm: (id: string) => Promise<Film | null>;
   /** Re-reads the open film and its Short manifest from the server (for example after Voice Booth attaches a take). */
   refreshFilm: () => Promise<void>;
+  /** Suppresses the generic "Live update" toast briefly for a server-side change initiated by this tab (such as restoring a saved version). */
+  markOwnFilmChange: () => void;
   registerFilm: (film: Film) => Promise<boolean>;
   /** Applies an authoritative film list after delete/restore and switches away cleanly if the open film was removed. */
   syncFilmList: (nextIds: string[], opts?: { deletedId?: string; restoredId?: string }) => Promise<void>;
   /** Monotonic counter bumped on every films_changed SSE event so FilmsHome refreshes pending agent deletion requests. */
   filmListVersion: number;
+  /** Monotonic counter bumped on every versions_changed SSE event so open tabs refresh saved versions. */
+  versionsVersion: number;
   /** Conflict resolution: keep the studio's film and let the next save replace the disk version. */
   keepMine: () => void;
   /** Conflict resolution: take the film from disk as a new undoable step. */
@@ -114,6 +118,7 @@ export function useFilmProject(
   const { history, historyRef, film, filmRef, undoing, writeHistory, pushHistory, applyRemoteFilm, setChatEdit, markOwnUpdate } = useFilmHistory(initialFilm, notify);
   const [auxState, setAuxState] = useState<{ reelFilm: Film | null; longOwnVoice: boolean }>({ reelFilm: null, longOwnVoice: false });
   const [filmListVersion, setFilmListVersion] = useState(0);
+  const [versionsVersion, setVersionsVersion] = useState(0);
 
   // The sync machine is the one owner of loading / clean / dirty / saving / conflict. The ref is
   // read and written synchronously by `dispatchSync`, so two events in one tick never see a stale state.
@@ -259,6 +264,10 @@ export function useFilmProject(
     [syncFilmList],
   );
 
+  const handleVersionsChanged = useCallback(() => {
+    setVersionsVersion((v) => v + 1);
+  }, []);
+
   useFilmStream({
     filmId: film.id,
     initialFilm,
@@ -269,6 +278,7 @@ export function useFilmProject(
     getListEpoch: currentListEpoch,
     onFilmListChanged: handleFilmListChanged,
     onFilmListSynced: handleFilmListSynced,
+    onVersionsChanged: handleVersionsChanged,
   });
 
   const refreshFilm = useCallback(async () => {
@@ -341,9 +351,11 @@ export function useFilmProject(
     settleBeforeLeaving,
     selectFilm,
     refreshFilm,
+    markOwnFilmChange: () => markOwnUpdate(2500),
     registerFilm,
     syncFilmList,
     filmListVersion,
+    versionsVersion,
     keepMine,
     takeTheirs,
     setChatEdit,

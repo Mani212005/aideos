@@ -11,6 +11,7 @@ export type LiveEventName =
   | "film_updated"
   | "films_changed"
   | "team_work"
+  | "versions_changed"
   | "test_swim";
 
 export type LiveEventListener = (data: string) => void;
@@ -23,7 +24,7 @@ export interface SubscribeLiveEventOptions {
 }
 
 interface WorkerMessage {
-  type: "ready" | "ping" | "alive" | "event";
+  type: "ready" | "ping" | "alive" | "event" | "dropped";
   id?: number;
   event?: LiveEventName;
   data?: string;
@@ -42,6 +43,7 @@ const FALLBACK_SERVER_EVENTS: readonly Exclude<LiveEventName, "reconnected">[] =
   "film_updated",
   "films_changed",
   "team_work",
+  "versions_changed",
   "test_swim",
 ];
 
@@ -340,6 +342,10 @@ function ensureConnected(): void {
       if (!msg || typeof msg.type !== "string") return;
       if (msg.type === "ready") {
         workerReady = true;
+        return;
+      }
+      if (msg.type === "dropped") {
+        reconnectPort();
         return;
       }
       if (msg.type === "alive") {

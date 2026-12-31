@@ -10,6 +10,9 @@ import type { Film } from "../../src/dl/schema";
 import type { EnvironmentAsset, RasterSource, Scene } from "../../src/dl/scene/types";
 import type { CompiledEntity, CompiledScene } from "../../src/dl/scene/compile";
 import { buildTimeline } from "../../src/dl/camera";
+import { filmLaneState, layerIdForOverlayKind } from "../../src/dl/convertFilm";
+import { fittedImageSize } from "../renderIr/emitOverlayClips";
+import { imageFacts } from "../renderIr/imageFacts";
 import { parseSvgDocument, type SvgNode } from "../../src/dl/scene/svgDocument";
 import { elementOpacity, VISIBLE_OPACITY_MIN } from "../../src/dl/scene/visibility";
 import { flatGroundAllowed, plainGroundWanted } from "../../src/dl/productionControls";
@@ -348,10 +351,25 @@ export function checkLabelContrast(film: Film, scene: Scene, compiled: CompiledS
   return findings;
 }
 
+/** The scene, as the timeline counts, that is on screen at a frame. */
+function sceneAtFrame(film: Film, frame: number): string {
+  const timeline = buildTimeline(film);
+  const index = timeline.findIndex((entry) => frame >= entry.from && frame < entry.to);
+  return index < 0 ? "the last scene" : `scene ${index + 1} ("${timeline[index].shot.id}")`;
+}
+
+/** Says that a picture is drawn larger than its pixels carry, where, and how many it would need for that placement. */
+function tooSmall(source: { width: number; height: number }, scale: number, where: string): string {
+  const size = (factor: number) => `${Math.ceil(source.width * factor)}x${Math.ceil(source.height * factor)}`;
+  return `picture is too small: its ${source.width}x${source.height} pixels are drawn at ${size(scale)}, ${scale.toFixed(2)} output pixels per source pixel (above ${PICTURE_THRESHOLDS.enlargementMax}), ${where}; it will look soft. Use a source of at least ${size(scale / PICTURE_THRESHOLDS.enlargementMax)} pixels or a smaller placement.`;
+}
+
+const CUT_NAME = { long: "wide", reel: "reel" } as const;
+
 /** The resolution rule: at the strongest camera zoom, in each format, a picture should not be shown larger than its own pixels allow (a warning). */
-export function checkPictureResolution(scene: Scene, compiled: CompiledScene, formats: ReadonlyArray<"long" | "reel">): DesignFinding[] {
+export function checkPictureResolution(film: Film, scene: Scene, compiled: CompiledScene, formats: ReadonlyArray<"long" | "reel">): DesignFinding[] {
   const findings: DesignFinding[] = [];
-  const worst = new Map<string, { scale: number; format: string; frame: number; supplied: boolean }>();
+  const worst = new Map<string, { scale: number; format: "long" | "reel"; frame: number; raster: RasterSource }>();
   const step = Math.max(1, Math.floor(compiled.frames.length / 120));
   const hasExhibits = scene.props.some((asset) => asset.raster?.exhibit);
   for (let f = 0; f < compiled.frames.length; f += hasExhibits ? 1 : step) {
@@ -368,12 +386,30 @@ export function checkPictureResolution(scene: Scene, compiled: CompiledScene, fo
         const m = multiply(toPx, placement(entity));
         const shown = Math.hypot(m.a, m.b) * scaleState;
         const prev = worst.get(entity.entityId);
-        if (!prev || shown > prev.scale) worst.set(entity.entityId, { scale: shown, format, frame: f, supplied });
+        if (!prev || shown > prev.scale) worst.set(entity.entityId, { scale: shown, format, frame: f, raster: entity.raster });
       }
     }
   }
   for (const [id, w] of worst) {
-    if (w.scale > PICTURE_THRESHOLDS.enlargementMax) findings.push({ rule: "resolution", severity: w.supplied ? "error" : "warning", where: id, message: `picture is shown at ${w.scale.toFixed(2)} output pixels per source pixel in the ${w.format === "long" ? "wide" : "reel"} cut at frame ${w.frame} (above ${PICTURE_THRESHOLDS.enlargementMax}); it will look soft. Use a larger source or a smaller placement.` });
+    if (w.scale > PICTURE_THRESHOLDS.enlargementMax) findings.push({ rule: "resolution", severity: w.raster.exhibit ? "error" : "warning", where: id, message: tooSmall(w.raster, w.scale, `in ${sceneAtFrame(film, w.frame)}, ${CUT_NAME[w.format]} cut`) });
+  }
+  return findings;
+}
+
+/** The same rule for the pictures laid over the film (`film.overlayClips`), which the renderer fits into 60% of the frame and then scales. */
+export function checkOverlayResolution(film: Film, formats: ReadonlyArray<"long" | "reel">): DesignFinding[] {
+  const findings: DesignFinding[] = [];
+  const lanes = filmLaneState(film);
+  for (const clip of film.overlayClips ?? []) {
+    if (clip.kind !== "image" || lanes.isHidden(clip.layerId ?? layerIdForOverlayKind(clip.kind))) continue;
+    const file = resolveRepoAssetPath(clip.payload.src);
+    const facts = fs.existsSync(file) ? imageFacts(fs.readFileSync(file)) : undefined;
+    if (!facts?.ok) continue; // The render refuses a picture it cannot read.
+    const drawn = formats.map((format) => {
+      const { width, height } = INSET_FORMAT_FRAMES[format];
+      return { format, scale: (fittedImageSize(facts.width, facts.height, width * 0.6, height * 0.6).w / facts.width) * (clip.payload.scale ?? 1) };
+    }).sort((a, b) => b.scale - a.scale)[0];
+    if (drawn && drawn.scale > PICTURE_THRESHOLDS.enlargementMax) findings.push({ rule: "resolution", severity: "warning", where: clip.id, message: tooSmall(facts, drawn.scale, `from ${sceneAtFrame(film, Math.round(clip.position * film.fps))}, ${CUT_NAME[drawn.format]} cut`) });
   }
   return findings;
 }
@@ -602,7 +638,7 @@ export function checkPictures(film: Film, scene: Scene, compiled: CompiledScene,
     findings.push(...checkPictureText(asset, image, canvas, options.ocr ?? tesseractOcr));
   }
   findings.push(...checkLabelContrast(film, scene, compiled, options.formats));
-  findings.push(...checkPictureResolution(scene, compiled, options.formats));
+  findings.push(...checkPictureResolution(film, scene, compiled, options.formats));
   findings.push(...checkExhibitCredits(scene, compiled, options.formats, PICTURE_THRESHOLDS.largeLabelPx));
   return findings;
 }

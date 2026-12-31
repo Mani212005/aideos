@@ -61,7 +61,13 @@ export async function runSeat(options: SeatRunOptions, onEvent: (event: RunEvent
   let advice: RunFailureAdvice | undefined;
   if (!cancelled) {
     if (ok) connectionManager().recordRunSuccess(agent);
-    else advice = connectionManager().recordRunFailure(agent, ran.stop, ran.errorText ?? "", { model: usedModel, models: ran.sessionModels });
+    else {
+      advice = connectionManager().recordRunFailure(agent, ran.stop, ran.errorText ?? "", {
+        model: usedModel,
+        models: ran.sessionModels,
+        errorName: ran.errorName,
+      });
+    }
   }
   const blocked = ok || cancelled ? undefined : connectionManager().blockedNow(agent);
   const hint =

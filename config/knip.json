@@ -20,6 +20,7 @@
         "backend/eval/*.ts",
         "backend/kokoroWorker.mjs",
         "backend/filmCheck/worker.ts",
+        "backend/rawClip/cleanWorker.ts",
         "backend/blocking/page.ts",
         "backend/cinema/craft/math3d.ts",
         "backend/scene/buildSvgSources.ts",

@@ -19,6 +19,7 @@ import { linesToRecord, ownNarration, ownVoiceState } from "./ownVoice";
 import { decodeWav, distributeWordTimings, type SegmentAudioInfo, type TimedWord } from "./pcm";
 import { isHandEdited, packageDir, readBaseFilm, readPackageFilm, readStoredFilm, readUneditedFilm, undoFilm, writeFilm, type StoredFilm } from "./pipeline/filmStore";
 import { heardLines } from "./pipeline/recordedNarration";
+import { readReelFilm } from "./reelCut/store";
 import { changeScriptLine, oneLine, scriptLines } from "./storyScript";
 import type { SpokenLinePlan } from "./studioChat/types";
 import { resolvePackageDir } from "./videoPackageLoader";
@@ -42,6 +43,14 @@ export function hasVoice(filmId: string): boolean {
   return Boolean(readPackageFilm(filmId)?.voiceover)
     || fs.existsSync(path.join(pkgDir, "voiceover.wav"))
     || ownVoiceState(pkgDir) !== null
+    || fs.existsSync(path.join(pkgDir, "reel", "voiceover.wav"))
+    || ownVoiceState(pkgDir, "short") !== null;
+}
+
+/** Whether the Short itself has a voice, so that its words can no longer change without it. */
+export function hasShortVoice(filmId: string): boolean {
+  const pkgDir = packageDir(filmId);
+  return Boolean(readReelFilm(filmId)?.voiceover)
     || fs.existsSync(path.join(pkgDir, "reel", "voiceover.wav"))
     || ownVoiceState(pkgDir, "short") !== null;
 }

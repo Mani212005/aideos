@@ -12,6 +12,7 @@ import type { FilmComments } from "../../state/useFilmComments";
 import { CommentTray } from "../comments/CommentTray";
 import { Button, Spinner, cn } from "../ui";
 import { filmPicture, referencePicture } from "./pictures";
+import { Problem } from "./Problem";
 
 /** The tallest the field grows before it scrolls (px). */
 const FIELD_MAX_PX = 260;
@@ -164,7 +165,7 @@ export function Composer({ film, agentName, disabled, busy, comments, forTeam, p
         void addPictures(event.dataTransfer.files);
       }}
     >
-      {problem ? <p role="alert" className="font-sans text-sm text-danger-text">{problem}</p> : null}
+      {problem ? <Problem className="text-sm">{problem}</Problem> : null}
       <div data-testid="comment-list" className={cn("flex flex-col gap-2 rounded-lg border bg-paper-2 p-2 focus-within:border-select", dropping ? "border-select bg-select-tint" : "border-line")}>
         <CommentTray key={film.id} comments={comments} />
         <textarea

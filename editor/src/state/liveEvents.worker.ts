@@ -1,10 +1,17 @@
 /**
  * File Description: SharedWorker owning a single EventSource (/api/events) connection for all open Studio tabs on the same origin, fanning live updates out over MessagePorts, answering tab liveness checks, reconnecting with backoff after Studio restarts, and closing the upstream stream as soon as the last tab closes.
- * Inputs and outputs: MessagePort subscribe/unsubscribe/pong/check/configure/bye/clear_steps messages from tabs and SSE frames from /api/events -> ready/event/ping/alive messages back to active tabs.
+ * Inputs and outputs: MessagePort subscribe/unsubscribe/pong/check/configure/bye/clear_steps messages from tabs and SSE frames from /api/events -> ready/event/ping/alive messages back to active tabs, and dropped to a tab it gave up on so the tab joins again.
  * Used by: editor/src/state/liveEvents.ts.
  */
 
-type ServerEventName = "connected" | "step" | "film_updated" | "films_changed" | "team_work" | "test_swim";
+type ServerEventName =
+  | "connected"
+  | "step"
+  | "film_updated"
+  | "films_changed"
+  | "team_work"
+  | "versions_changed"
+  | "test_swim";
 
 interface TabMessage {
   type: "subscribe" | "unsubscribe" | "pong" | "check" | "configure" | "bye" | "clear_steps";
@@ -13,7 +20,7 @@ interface TabMessage {
 }
 
 interface WorkerMessage {
-  type: "ready" | "ping" | "alive" | "event";
+  type: "ready" | "ping" | "alive" | "event" | "dropped";
   id?: number;
   event?: ServerEventName;
   data?: string;
@@ -42,6 +49,7 @@ const SERVER_EVENTS: readonly ServerEventName[] = [
   "film_updated",
   "films_changed",
   "team_work",
+  "versions_changed",
   "test_swim",
 ];
 
@@ -130,6 +138,8 @@ function ensurePingTimer(): void {
       if (!record.subscribed) continue;
       record.missedPongs += 1;
       if (record.missedPongs > MAX_MISSED_PONGS) {
+        // A busy, throttled or frozen tab is silent but not gone. It reads this when it wakes and joins again.
+        postToPort(port, { type: "dropped" });
         removePort(port);
         continue;
       }

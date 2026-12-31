@@ -27,9 +27,10 @@ interface UseFilmStreamInput {
   getListEpoch: () => number;
   onFilmListChanged: (change: FilmListChangePayload) => void;
   onFilmListSynced: (ids: string[], expectedEpoch: number) => void;
+  onVersionsChanged?: () => void;
 }
 
-/** Subscribes to live film_updated and films_changed SSE events and refreshes on every reconnect. */
+/** Subscribes to live film_updated, films_changed and versions_changed SSE events and refreshes on every reconnect. */
 export function useFilmStream({
   filmId,
   initialFilm,
@@ -40,6 +41,7 @@ export function useFilmStream({
   getListEpoch,
   onFilmListChanged,
   onFilmListSynced,
+  onVersionsChanged,
 }: UseFilmStreamInput): void {
   const getListEpochRef = useRef(getListEpoch);
   getListEpochRef.current = getListEpoch;
@@ -47,6 +49,8 @@ export function useFilmStream({
   onListChangedRef.current = onFilmListChanged;
   const onListSyncedRef = useRef(onFilmListSynced);
   onListSyncedRef.current = onFilmListSynced;
+  const onVersionsChangedRef = useRef(onVersionsChanged);
+  onVersionsChangedRef.current = onVersionsChanged;
 
   // Live studio hot-reload: subscribe to film_updated and films_changed events over the shared /api/events stream.
   // Every (re)connection also reads the film list and active film from disk, because events missed while disconnected are not replayed.
@@ -83,6 +87,7 @@ export function useFilmStream({
                 if (isMounted) onAuxState?.({ reelFilm: remote.reelFilm, longOwnVoice: remote.longOwnVoice });
               }
               if (isMounted) retryFailedSave();
+              if (isMounted) onVersionsChangedRef.current?.();
             })
             .catch((error) => {
               if (isMounted) console.warn(`[Studio] Could not refresh ${activeId} after reconnecting`, error);
@@ -120,11 +125,22 @@ export function useFilmStream({
       }
     });
 
+    const offVersions = subscribeLiveEvent("versions_changed", (raw) => {
+      if (!isMounted) return;
+      try {
+        const data = JSON.parse(raw) as { filmId?: unknown };
+        if (data.filmId === activeId) onVersionsChangedRef.current?.();
+      } catch (err) {
+        console.warn("[useFilmProject] Error parsing versions_changed event:", err);
+      }
+    });
+
     return () => {
       isMounted = false;
       offConnected();
       offUpdated();
       offChanged();
+      offVersions();
     };
   }, [dispatchSync, filmId, filmRef, initialFilm, onAuxState, retryFailedSave]);
 }

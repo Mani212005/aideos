@@ -566,6 +566,8 @@ export const soundtrackSectionSchema = z.object({
   to: z.number().min(0),
   /** Offset seconds into the source audio track to start playback (used for back-timing outro). */
   offsetSec: z.number().min(0).default(0),
+  /** The design or the owner chose offsetSec for the last section; without it that section is timed back from the track's ending. Sections before it always start at offsetSec. */
+  startChosen: z.boolean().optional(),
   /** Frames the track starts later (negative: earlier) than its timing above says, so its beats fall on the cuts. Written by backend/beatTiming/. */
   beatShiftFrames: z.number().int().optional(),
   /** Equal-power crossfade duration in seconds centered on section boundary (3s long, 1.5s reel). */

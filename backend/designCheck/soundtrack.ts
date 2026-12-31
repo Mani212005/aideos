@@ -6,7 +6,7 @@
 
 import { loadAudioLibrary } from "../audioLibrary/library";
 import { deliveryTimeline } from "../../src/dl/delivery";
-import { lastSectionHeadroomFrames, lastSectionTrimFrames, sectionSpan, soundtrackItemSrc } from "../../src/dl/audio/sectionMixer";
+import { isLibrarySource, lastSectionHeadroomFrames, lastSectionTrimFrames, sectionSpan, soundtrackItemSrc } from "../../src/dl/audio/sectionMixer";
 import { FPS } from "../sceneKit";
 import type { Film } from "../../src/dl/schema";
 import type { DesignCheckContext, DesignFinding } from "./types";
@@ -35,6 +35,8 @@ export function checkSoundtrack(film: Film, findings: DesignFinding[], context: 
   }
 
   for (const section of film.soundtrack.sections) {
+    // The film's own track file is not a library item.
+    if (!isLibrarySource(section)) continue;
     const item = library.items.find((candidate) => candidate.id === section.item);
 
     // Rule: Item exists in library
@@ -72,9 +74,10 @@ export function checkSoundtrack(film: Film, findings: DesignFinding[], context: 
     const trackFrames = Math.floor(item.durationSec * fps);
     const src = section.src || soundtrackItemSrc(item);
     const headroomFrames = last ? lastSectionHeadroomFrames(fps, src) : 0;
-    const trimBefore = Math.max(0, (last ? lastSectionTrimFrames(trackFrames, spanFrames, fps, src) : Math.round(section.offsetSec * fps)) + (section.beatShiftFrames ?? 0));
-    // The mixer back-times the final section from the source ending and ignores its stored offset.
-    const offsetSec = last ? 0 : section.offsetSec;
+    const timedBack = last && !section.startChosen;
+    const trimBefore = Math.max(0, (timedBack ? lastSectionTrimFrames(trackFrames, spanFrames, fps, src) : Math.round(section.offsetSec * fps)) + (section.beatShiftFrames ?? 0));
+    // The mixer times the final section back from the source ending, unless its start was chosen.
+    const offsetSec = timedBack ? 0 : section.offsetSec;
     const totalRun = Math.max((spanFrames + trimBefore) / fps, duration + offsetSec);
     if (spanFrames + trimBefore + headroomFrames > trackFrames || totalRun > item.durationSec + 0.001) {
       findings.push({
