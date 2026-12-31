@@ -188,6 +188,8 @@ export function settleProductionRequest(request: ProductionRequest): SettledProd
     silent: authoredTiming !== undefined,
   });
   if (voiceNotice) warnings.push(voiceNotice);
+  // A run without a voice is timed by seconds somebody authored; only the Studio lets the shots be the clock.
+  if (controls?.voice === "off" && authoredTiming === undefined) throw new ProductionError("intake", "shot timing and voice: off must be selected together");
   if (production?.music === "off" && musicFile) {
     throw new ProductionError("intake", "a music source conflicts with music: off");
   }

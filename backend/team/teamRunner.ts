@@ -21,7 +21,7 @@ import { readPackageFilm } from "../pipeline/filmStore";
 import { readReelFilm } from "../reelCut/store";
 import { isDesigned } from "../scriptToFilm";
 import { DISK_FULL_MESSAGE, isDiskFullError, saysRecorded, type RecordedAnswerOutcome } from "./recordedIntent";
-import { recordingsNote, refuseYes, scriptQuestion, scriptStop } from "./scriptStop";
+import { recordingsNote, refuseYes, scriptQuestion, scriptStop, markVoiceless } from "./scriptStop";
 import { earlierFaults, LEAVE_THEM, leaveQuestion, noteSeen, openLines, ownerLeaves, type Seen, type SeenFault } from "./seenFaults";
 import { TeamRefusal, type TeamStore } from "./teamStore";
 import { JOB_LABEL, type FilmCheck, type ScriptStop, type Seat, type Work } from "./types";
@@ -383,6 +383,7 @@ export class TeamRunner {
         throw new TeamRefusal(409, refused);
       }
       task.scriptOpen = task.scriptAsked = false;
+      markVoiceless(film);
       if (scriptStop(film).needs === "nothing") task.work.scriptAccepted = true;
       task.next = [task.next, "The owner has read the script and says yes. Keep their spoken words in script.md exactly as written, skip the script job, and go on with pictures, flow, and review."].filter(Boolean).join("\n\n");
       this.goOn(task);

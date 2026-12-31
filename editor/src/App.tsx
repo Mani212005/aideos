@@ -257,8 +257,8 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     stage === "cut" &&
       wish &&
       waitingScript &&
-      !(activeFormatReady && activeFormatLinesMissing === 0) &&
-      waitingScript.needs !== "nothing",
+      // A film without a voice needs nothing before the yes, and is read on the same page.
+      (waitingScript.needs === "nothing" ? !waitingScript.spoken : !(activeFormatReady && activeFormatLinesMissing === 0)),
   );
   const missingVoiceFault = useMemo(
     () => (activeFormatReady ? null : whyNotShown(activeRenderFilm)),
@@ -713,6 +713,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         agent={seat ? name : null}
                         who={startWho}
                         seat={seat}
+                        team={team.team}
                         trouble={trouble}
                         connections={makers.connections ?? []}
                         onOpenTeam={() => openTank({ step: "team", mode: startWho, onMode: setStartWho })}
@@ -750,6 +751,11 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                           void team.start(prompt, film.id, problem.fixJob).then((refused) => {
                             if (refused) notify("danger", refused);
                           });
+                        }}
+                        onAsk={(text) => {
+                          testSwim.setOpen(false);
+                          showChat(true);
+                          void chat.send({ text, pictures: [] }).then((refused) => { if (refused) notify("danger", refused); });
                         }}
                         onOpenSettings={() => {
                           testSwim.setOpen(false);

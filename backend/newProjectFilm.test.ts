@@ -4,6 +4,7 @@
  * Used by: npm test (backend/**\/*.test.ts).
  */
 
+import { generateWordsFromFilm } from "../src/dl/captionsParser";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { nativeSupport } from "./renderIr/emit";
@@ -29,7 +30,9 @@ function input(storyScript: string) {
 test("a story under 10 s keeps a film of one title shot with no invented content", () => {
   const film = buildNewProjectFilm(input("## 0:00 - Idea\n[NARRATION] A cache keeps recent answers close.\n[VISUAL] A cache"));
   assert.equal(film.shots.length, 1);
-  assert.deepEqual(film.shots[0].blocks, [{ c: "TextReveal", text: "Start test", size: "headline" }]);
+  // The title stands once, on the card the shot looks at: no block, no chapter and so no caption says it again.
+  assert.deepEqual([film.shots[0].blocks, film.shots[0].stage, film.canvas.nodes[0].label, film.chapters], [[], "none", "Start test", ["Start"]]);
+  assert.deepEqual(generateWordsFromFilm(film), []);
   assert.doesNotThrow(() => parseFilm(film));
 });
 

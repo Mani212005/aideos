@@ -118,7 +118,7 @@ export function checkLookPlan(plan: unknown, filmId: string = "unnamed", context
       }
     }
     const narrationAvailable = context.film.shots.some((shot) => Boolean(shot.scriptText?.trim()));
-    if (context.film.production?.timeSource?.kind === "shots") {
+    if (context.film.production?.voice === "off") {
       const cues = createCues(narrationTimingForFilm(context.film, []), context.film.fps);
       for (const shot of look.shots) {
         try {

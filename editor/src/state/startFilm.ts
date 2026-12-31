@@ -5,9 +5,10 @@
  */
 
 import { wholeTitle } from "../../../backend/scriptIntake";
-import { jsonInit, noAnswerSentence, refusalSentence, reply } from "./ask";
 import type { Film } from "../../../src/dl/schema";
+import type { OwnerStoryboardUploadItem } from "../../../src/storyboard/ownerStoryboardTypes";
 import type { VisionAnswers } from "../../../src/vision";
+import { jsonInit, noAnswerSentence, refusalSentence, reply } from "./ask";
 
 /** The most ids tried when the server says an id is taken. */
 const MAX_ATTEMPTS = 20;
@@ -41,15 +42,54 @@ export function uniqueFilmId(title: string, taken: readonly string[]): string {
   return `${base}-${n}`;
 }
 
-/** Creates a film from the story and the owner's answers on the dev server and returns it. Throws an Error with a short message on failure. */
-export async function startFilm(story: string, vision: VisionAnswers, taken: readonly string[]): Promise<Film> {
+// Turns a storyboard filename into a clean short fallback title when no idea text was typed.
+function storyboardTitle(files: readonly File[]): string {
+  const first = files[0]?.name ?? "";
+  const stem = first.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim();
+  const title = wholeTitle(stem, TITLE_CHARS, "");
+  return title.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "") || "Storyboard film";
+}
+
+// Encodes one browser File into a base64 data URL.
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error(`Could not read ${file.name}.`));
+    };
+    reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+    reader.readAsDataURL(file);
+  });
+}
+
+/** Creates a film from the story (and optional owner storyboard pictures) and the owner's answers on the dev server and returns it. Throws an Error with a short message on failure. */
+export async function startFilm(
+  story: string,
+  vision: VisionAnswers,
+  taken: readonly string[],
+  storyboard: readonly File[] = [],
+): Promise<Film> {
   const text = story.trim();
-  if (!text) throw new Error("Add a story.");
-  const title = storyTitle(text) || "Film";
+  if (!text && storyboard.length === 0) throw new Error("Add a story or your storyboard.");
+  const title = (text ? storyTitle(text) : storyboardTitle(storyboard)) || "Film";
+  const uploads: OwnerStoryboardUploadItem[] = await Promise.all(
+    storyboard.map(async (file) => ({ name: file.name, dataUrl: await fileToDataUrl(file) })),
+  );
   const used = [...taken];
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const id = uniqueFilmId(title, used);
-    const res = await reply<{ film?: Film }>("/api/projects/new", jsonInit("POST", { title, id, script: text, autoCompile: true, vision }));
+    const res = await reply<{ film?: Film }>(
+      "/api/projects/new",
+      jsonInit("POST", {
+        title,
+        id,
+        script: text,
+        autoCompile: true,
+        vision,
+        ...(uploads.length > 0 ? { storyboard: uploads } : {}),
+      }),
+    );
     if (res.status === 409) {
       used.push(id);
       continue;

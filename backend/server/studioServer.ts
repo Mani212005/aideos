@@ -31,6 +31,7 @@ import { handleFilmsRoute, handleProjectsRoute } from "./routes/projects";
 import { handleBrandRoute } from "../channels/routes";
 import { handleRawClipRoute } from "./routes/rawClip";
 import { handleScriptsRoute } from "./routes/scripts";
+import { handleStoryboardRoute } from "./routes/storyboard";
 import { handleVersionsRoute } from "./routes/versions";
 import { handleVoiceoverRoute } from "./routes/voiceover";
 import { startFilmWatcher } from "./studioFilms";
@@ -166,6 +167,9 @@ export function setupApiMiddlewares(server: StudioServer): void {
 
         // Saved versions of a film (backend/server/routes/versions.ts).
         if (handleVersionsRoute(req, res, url)) return;
+
+        // Owner storyboard pictures (local Studio only, backend/server/routes/storyboard.ts).
+        if (handleStoryboardRoute(req, res, url, { sendJson, serveFile: serveFileWithRange })) return;
 
         // The films list, reading and saving a film (backend/server/routes/projects.ts); anything else goes to the next middleware.
         if (handleFilmsRoute(req, res, url)) return;

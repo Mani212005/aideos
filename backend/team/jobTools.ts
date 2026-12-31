@@ -18,6 +18,7 @@ import { registerDesignTools } from "../mcp/designTools";
 import { registerEditTools } from "../mcp/editTools";
 import { afterFailedBuild, MAX_FIND_BYTES, MAX_MOMENTS, momentsOf, registerFilmFileTools } from "../mcp/filmFileTools";
 import { type Content, guarded, reply } from "../mcp/reply";
+import { registerStoryboardTools } from "../mcp/storyboardTools";
 import { registerTakeTools } from "../mcp/takeTools";
 import { registerToolboxTools } from "../mcp/toolboxTools";
 import { registerScriptTool, registerSpokenLineTool, SCRIPT } from "../mcp/wordTools";
@@ -56,6 +57,7 @@ const pictureFiles = ({ pictureId }: Args, chosen: boolean): string[] => (typeof
 const JOB_TOOLS: Record<string, JobTool> = {
   aideos_edit_context: { jobs: JOBS, why: "Everybody must know what is said when, and what is on the timeline.", doing: "Reading the film" },
   aideos_read_file: { jobs: JOBS, why: "The film's files are how the jobs hand over to each other.", doing: "Reading the film" },
+  aideos_get_storyboard: { jobs: JOBS, why: "Everybody must see the storyboard pictures the owner gave.", doing: "Looking at your storyboard" },
   aideos_ask_owner: { jobs: JOBS, why: "Whoever cannot go on without the owner asks them instead of guessing.", doing: "Writing a question to you" },
   aideos_give_job: { jobs: ["orchestrator"], why: "Only the Lead says who does what; the Studio starts the one the owner chose.", doing: "Giving out a job" },
   aideos_job_result: { jobs: ["orchestrator"], why: "The Lead sees how the jobs it gave stand.", doing: "Looking how the others are doing" },
@@ -144,6 +146,7 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
 
   registerDesignTools(server, { maxReadBytes: MAX_FIND_BYTES, onBuild: (status) => { lastBuild = status; } });
   registerFilmFileTools(server);
+  registerStoryboardTools(server);
   registerEditTools(server);
   registerTakeTools(server, { handoverDirs: [folder] });
   registerToolboxTools(server);

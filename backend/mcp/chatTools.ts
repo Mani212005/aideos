@@ -16,6 +16,7 @@ import { registerDesignTools } from "./designTools";
 import { registerEditTools } from "./editTools";
 import { afterFailedBuild, MAX_FIND_BYTES, registerFilmFileTools } from "./filmFileTools";
 import { type Content, guarded, reply } from "./reply";
+import { registerStoryboardTools } from "./storyboardTools";
 import { registerTakeTools } from "./takeTools";
 import { registerScriptOfferTool, registerScriptTool, registerSpokenLineTool, SCRIPT, SHORT_SCRIPT } from "./wordTools";
 import type { ScriptPart } from "../studioChat/types";
@@ -68,6 +69,7 @@ export function createChatMcpServer(film: string, options: { handoverDirs?: read
   registerEditTools(server);
   registerTakeTools(server, { handoverDirs: options.handoverDirs ?? [], picturesOnly: true });
   registerFilmFileTools(server);
+  registerStoryboardTools(server);
 
   server.registerTool(
     "aideos_get_pictures",

@@ -8,8 +8,9 @@
 
 import { NO_CHANNEL, YOU_DECIDE, visionText } from "../src/vision";
 import { rulesText } from "./channels/rules";
-import { filmBrandDefaults, filmRules, notAskedText, startedBefore } from "./filmSettings";
 import { loadChannelProfile } from "./channels/store";
+import { filmBrandDefaults, filmRules, notAskedText, startedBefore } from "./filmSettings";
+import { ownerStoryboardBriefText } from "./storyboard/ownerStoryboard";
 import { readVision } from "./vision/store";
 
 /** The parts, each as plain Markdown without a heading, and empty when there is nothing to say. */
@@ -33,7 +34,12 @@ function filmContext(slug: string): FilmContext {
 // Joins the parts under their headings, for any brief or prompt.
 export function filmContextText(slug: string): string {
   const { vision, channelRules } = filmContext(slug);
-  return [["What the owner wants", vision], ["Rules of this channel", channelRules]]
+  const storyboard = ownerStoryboardBriefText(slug);
+  return [
+    ["What the owner wants", vision],
+    ["Rules of this channel", channelRules],
+    ["The owner's storyboard", storyboard],
+  ]
     .filter(([, text]) => text)
     .map(([heading, text]) => `## ${heading}\n\n${text}\n`)
     .join("\n");

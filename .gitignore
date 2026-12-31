@@ -79,6 +79,7 @@ examples/*/design/BRIEF.md
 examples/*/run-state.json
 examples/*/narration.json
 examples/*/footage/
+examples/*/storyboard/
 
 # The coding agent the local studio runs for its tasks (backend/agentRun/runner.ts).
 .aideos/

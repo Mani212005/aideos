@@ -29,6 +29,7 @@ import { getVideosDir, listVideoPackages, resolvePackageDir } from "../../videoP
 import { checkVision, saveVision } from "../../vision/store";
 import { listChannelProfiles } from "../../channels/store";
 import { settleFilm } from "../../filmSettings";
+import { withoutVoice } from "../../../src/dl/productionControls";
 import { sharedCinemaPreviewEngine } from "../../preview/cinemaPreview";
 import { isLocalStudioPage, isOwnerClick } from "../../studioApiGuard";
 import { filmBusyReason } from "../filmActivity";
@@ -40,6 +41,7 @@ import { syncNarrationLog } from "../../narrationLog";
 import { DEFAULT_KOKORO_SPEED } from "../../tts";
 import { traceBus } from "../../agentBridge/index";
 import { REPO_ROOT } from "../../paths";
+import { OwnerStoryboardRefusal, parseOwnerStoryboardUploads, saveOwnerStoryboard } from "../../storyboard/ownerStoryboard";
 import { SAFE_ID as FILM_ID } from "../../studioRequest";
 
 // Media sources in a film are relative to public/ (what staticFile() resolves against).
@@ -56,6 +58,7 @@ interface NewProjectBody {
   voiceSpeed?: unknown;
   autoCompile?: unknown;
   vision?: unknown;
+  storyboard?: unknown;
 }
 
 /** Answers the channels list, a new project or the active film and returns true, or returns false when the request is for another handler. */
@@ -81,7 +84,8 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
         voice: _voice = 'kokoro-am_adam',
         voiceSpeed,
         autoCompile = false,
-        vision
+        vision,
+        storyboard,
       } = (body as NewProjectBody | null) || {};
 
       if (!title || !title.trim()) {
@@ -104,6 +108,18 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
         return;
       }
 
+      let storyboardItems: ReturnType<typeof parseOwnerStoryboardUploads>;
+      try {
+        storyboardItems = parseOwnerStoryboardUploads(storyboard);
+      } catch (error) {
+        if (error instanceof OwnerStoryboardRefusal) {
+          sendJson(res, error.status, { error: error.message, code: error.code });
+        } else {
+          sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) });
+        }
+        return;
+      }
+
       // 1. Create videos/<id>/script.md. A plain-text story (paragraphs, optional #Start / #Conclusion
       // markers) is converted here by Aideos itself, deterministically and with no agent, so nobody
       // downstream reformats what the user wrote. A tagged script and an empty project stay as they are.
@@ -121,15 +137,17 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
       const filmTheme = newProjectFilmTheme(chosenTheme, chosenAccent);
       const accent = chosenAccent ? filmTheme.accent : production?.brand?.colours?.accent ?? filmTheme.accent;
       filmTheme.accent = accent;
-      const newFilm: Film = {
+      const built: Film = {
         ...buildNewProjectFilm({ id: cleanId, title: title.trim(), accent, theme: filmTheme, storyScript, autoCompile: Boolean(autoCompile) }),
         production,
       };
+      const newFilm = answers.voice === "no-voice" ? withoutVoice(built) : built;
 
       fs.mkdirSync(newPkgDir, { recursive: true });
       saveVision(cleanId, answers, 'the owner in the Studio');
       fs.writeFileSync(path.join(newPkgDir, 'script.md'), storyScript, 'utf8');
       syncNarrationLog(newPkgDir, 'user');
+      const savedStoryboard = storyboardItems.length > 0 ? saveOwnerStoryboard(cleanId, storyboardItems) : null;
 
       const { film: createdFilm } = writeFilm(cleanId, newFilm, { owner: false, baseRev: null });
 
@@ -140,6 +158,7 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
         id: cleanId,
         film: createdFilm,
         script: storyScript,
+        ...(savedStoryboard ? { storyboard: savedStoryboard } : {}),
       });
     }).catch(err => sendJson(res, 500, { error: String(err) }));
     return true;
