@@ -32,6 +32,7 @@ export async function tryUseRecordedTake(
         filmId,
         takeId: take.id,
         asSpoken: true,
+        onlyScript: true,
         ...(opts.recogniser ? { recogniser: opts.recogniser } : {}),
         ...(opts.align ? { align: opts.align } : {}),
       });

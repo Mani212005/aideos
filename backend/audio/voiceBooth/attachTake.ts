@@ -150,6 +150,8 @@ interface AttachRequest {
   readScript?: string;
   /** The owner takes the recording as it was spoken: where they said a line in other words, the script follows them. */
   asSpoken?: boolean;
+  /** The Studio picked this take by itself: it must say lines of the script, also when there is no voice yet to replace. */
+  onlyScript?: boolean;
 }
 
 // The status of the timings already beside the narration when they fit the take, so it needs no recognition; undefined when they do not.
@@ -685,9 +687,9 @@ async function attachTake(opts: AttachRequest): Promise<VoiceBoothAttachResult> 
   }
   // The words were heard and none of the script's lines is among them: a test or another text never takes the place of a voice.
   const scripted = takeKind === "short" ? shortLines(pkgDir) : filmLines(pkgDir);
-  if (!captions && words && words.length > 0 && scripted.length > 0 && fs.existsSync(dest) && !alreadyAttached) {
-    const stays = takeKind === "short" ? "The Short keeps its earlier voice." : "The film keeps its earlier voice.";
-    return { ...base, keptPreviousPath: null, captions: { status: "waiting", message: `This recording does not say the lines of the script, so it was not used. ${stays}` } };
+  if (!captions && words && words.length > 0 && scripted.length > 0 && (fs.existsSync(dest) || opts.onlyScript) && !alreadyAttached) {
+    const stays = !fs.existsSync(dest) ? "" : takeKind === "short" ? " The Short keeps its earlier voice." : " The film keeps its earlier voice.";
+    return { ...base, keptPreviousPath: null, captions: { status: "waiting", message: `This recording does not say the lines of the script, so it was not used.${stays}` } };
   }
   // Old-style take without line matching: check drawn Short scene count BEFORE copying anything into reel/.
   if (takeKind === "short") {

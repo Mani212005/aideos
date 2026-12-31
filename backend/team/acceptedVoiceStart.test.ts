@@ -24,6 +24,11 @@ const scriptOf = (...lines: string[]) =>
   lines.map((line, i) => `## Scene ${i + 1}\n\n[NARRATION]\n${line}\n`).join("\n").trim() + "\n";
 
 // Writes a finished silent recording take with known word timings into voice-booth/takes/<takeId>/.
+// When a take was recorded, as its name says it, so "newest" never depends on how fast the test writes.
+function takenAt(takeId: string): string {
+  return takeId.replace(/^\w+-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z.*$/, "$1-$2-$3T$4:$5:$6.000Z");
+}
+
 function seedSilentTake(folder: string, takeId: string, lines: string[]) {
   let clock = 0.3;
   const words = lines.flatMap((line) => {
@@ -35,7 +40,7 @@ function seedSilentTake(folder: string, takeId: string, lines: string[]) {
   const master = path.join(dir, "master.wav");
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(master, voiceWav(clock));
-  fs.writeFileSync(path.join(dir, "take.json"), JSON.stringify({ takeId, source: "recording", createdAt: new Date().toISOString(), metrics: { masterDurationSec: clock } }));
+  fs.writeFileSync(path.join(dir, "take.json"), JSON.stringify({ takeId, source: "recording", createdAt: takenAt(takeId), metrics: { masterDurationSec: clock } }));
   fs.writeFileSync(path.join(dir, "words.json"), JSON.stringify({ masterSha256: sha256File(master), words }));
 }
 
