@@ -91,6 +91,11 @@ export function effectFamily(itemId: string): string {
   return itemId.split("-")[0];
 }
 
+/** True when a design's last start is only the engine's own ending, which the Studio used to copy into design.json: the track's length less the section's, now or as the film had it before. */
+function isEngineEnding(offsetSec: number, trackSec: number, lengths: number[], fadeSec: number, fps: number): boolean {
+  return lengths.some((length) => [trackSec - length, trackSec - length - fadeSec / 2].some((ending) => Math.abs(offsetSec - Math.max(0, ending)) <= 2 / fps));
+}
+
 // Resolves authored cues in design.json into format-specific film.soundtrack data.
 export function resolveSoundtrack(
   specSoundtrack: SpecSoundtrack,
@@ -127,6 +132,10 @@ export function resolveSoundtrack(
       offsetSec = trackLength >= sectionLength ? Number((trackLength - sectionLength).toFixed(3)) : 0;
     }
 
+    const before = film.soundtrack?.sections.at(-1);
+    const lengths = [to - from, ...(before && before.item === section.item && !before.startChosen ? [before.to - before.from] : [])];
+    const startChosen = isLastSection && section.offsetSec !== undefined && !isEngineEnding(section.offsetSec, item?.durationSec ?? 0, lengths, defaultCrossfadeSec, fps);
+
     return {
       role: section.role,
       item: section.item,
@@ -134,6 +143,7 @@ export function resolveSoundtrack(
       from,
       to,
       offsetSec,
+      ...(startChosen ? { startChosen } : {}),
       crossfadeSec: defaultCrossfadeSec,
       volume: section.volume ?? 1,
       duckUnderVoiceover: true,

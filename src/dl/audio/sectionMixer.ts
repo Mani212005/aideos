@@ -58,6 +58,13 @@ export function lastSectionTrimFrames(trackFrames: number, spanFrames: number, f
   return Math.max(0, trackFrames - spanFrames - lastSectionHeadroomFrames(fps, src));
 }
 
+/** Where the final section starts in its track and how much of the track it may play: at a chosen start, else timed back from the music's ending. */
+function lastSectionSource(section: SoundtrackSection, item: Parameters<typeof lastSectionTrackFrames>[0], spanFrames: number, fps: number, src: string): { trackFrames: number; trimBefore: number } {
+  const chosen = section.startChosen ? Math.max(0, Math.round(section.offsetSec * fps)) : undefined;
+  const trackFrames = lastSectionTrackFrames(item, (chosen ?? 0) + spanFrames, fps, section.src);
+  return { trackFrames, trimBefore: chosen ?? lastSectionTrimFrames(trackFrames, spanFrames, fps, src) };
+}
+
 // Converts a decibel gain to a linear amplitude multiplier without rounding quiet beds away.
 export function dbGain(db: number): number {
   return 10 ** (db / 20);
@@ -154,7 +161,7 @@ export function sectionSpan(ordered: readonly SoundtrackSection[], index: number
   return { from, to, fadeIn, fadeOut };
 }
 
-// Compiles frame-aligned overlaps and source trims, back-timing the final track through the card.
+// Compiles frame-aligned overlaps and source trims, back-timing the final track through the card unless its start was chosen.
 export function mixSections(soundtrack: Soundtrack, delivery: DeliveryTimeline): MixedSection[] {
   const { fps } = delivery;
   const ordered = [...soundtrack.sections].sort((a, b) => a.from - b.from);
@@ -163,9 +170,9 @@ export function mixSections(soundtrack: Soundtrack, delivery: DeliveryTimeline):
     if (item.kind !== "music") throw new Error(`${item.id} is not a music track`);
     const last = i === ordered.length - 1;
     const { from, to, fadeIn, fadeOut } = sectionSpan(ordered, i, delivery);
-    const trackFrames = last ? lastSectionTrackFrames(item, to - from, fps, section.src) : Math.floor(item.durationSec * fps);
     const src = section.src || soundtrackItemSrc(item);
-    const trimBefore = last ? lastSectionTrimFrames(trackFrames, to - from, fps, src) : Math.max(0, Math.round(section.offsetSec * fps) + (section.beatShiftFrames ?? 0));
+    const { trackFrames, trimBefore } = last ? lastSectionSource(section, item, to - from, fps, src)
+      : { trackFrames: Math.floor(item.durationSec * fps), trimBefore: Math.max(0, Math.round(section.offsetSec * fps) + (section.beatShiftFrames ?? 0)) };
     const available = trackFrames - trimBefore;
     if (available <= 0 || (!last && available < to - from)) {
       throw new Error(`Soundtrack section ${item.id} exceeds its track; choose a longer track or an earlier offset`);
@@ -180,7 +187,7 @@ export function mixSections(soundtrack: Soundtrack, delivery: DeliveryTimeline):
       fadeInFrames: fadeIn || Math.min(Math.round(0.25 * fps), durationInFrames),
       fadeOutFrames: last && available < to - from
         ? Math.min(Math.round(1.5 * fps), durationInFrames)
-        : fadeOut || (last && (section.src || item.profile?.endSec === undefined) ? 0 : Math.min(Math.round((last ? LAST_SECTION_CLOSING_FADE_SEC : 0.25) * fps), durationInFrames)),
+        : fadeOut || (last && !section.startChosen && (section.src || item.profile?.endSec === undefined) ? 0 : Math.min(Math.round((last ? LAST_SECTION_CLOSING_FADE_SEC : 0.25) * fps), durationInFrames)),
       // A 45-frame reel fade straddles half frames; keep its mathematical center on the chapter.
       fadeInStartFrame: fadeIn ? Math.round(section.from * fps) - fadeIn / 2 - from : 0,
       fadeOutEndFrame: fadeOut ? Math.round(section.to * fps) + fadeOut / 2 - from : durationInFrames,
