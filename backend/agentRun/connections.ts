@@ -12,7 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { environment } from "../env";
-import { agentEnvironment, installedAgents, RUN_AGENTS } from "./agents";
+import { agentEnvironment, installedAgents, openCodeLimitHint, RUN_AGENTS } from "./agents";
 import { formatRefillTime, PROBE_TIMEOUT_MS, probeAgent, redactProbeText, type ProbeOptions, type ProbeResult } from "./connectionProbes";
 import {
   AGENT_JOBS,
@@ -54,6 +54,7 @@ const ISO_TIMESTAMP_PATTERN = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)
 export interface RunFailureContext {
   model?: string;
   models?: readonly ConnectionModel[];
+  errorName?: string;
 }
 
 /** Model-level recovery guidance returned when one model failed while the maker itself can still work. */
@@ -624,6 +625,8 @@ export class ConnectionManager {
     }
     const all = this.withEnabled(RUN_AGENTS.map((agent) => this.cache.get(agent)).filter((c): c is Connection => Boolean(c)));
     const otherMakers = this.alternativesFrom(all, id);
+    const shared = openCodeLimitHint(id, output, context?.errorName);
+    if (shared) return { message: shared, alternatives: otherMakers };
     const failedModel = context?.model;
 
     if (stop === "needs_sign_in" || SIGN_IN_ERROR_PATTERN.test(output)) {
@@ -689,11 +692,8 @@ export class ConnectionManager {
         };
       }
       if (ALLOWANCE_ERROR_PATTERN.test(output)) {
-        const message = /free\s+usage\s+limit/i.test(output)
-          ? `OpenCode's free usage limit was reached on ${label}. ${otherFree ? "Try another free model, connect a provider, or choose another maker." : "Connect a provider, or choose another maker."}`
-          : `${label} hit its rate limit right now. ${fallbackText}`;
         return {
-          message,
+          message: `${label} hit its rate limit right now. ${fallbackText}`,
           alternatives: [...freeAlt, ...otherMakers],
         };
       }

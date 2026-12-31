@@ -30,6 +30,8 @@ export interface RunOutcome {
   output: string;
   /** The maker's own error text (stderr or structured error reply), never the agent's prose or tool results. */
   errorText?: string;
+  /** Structured provider error name from a JSON-RPC error's `data.errorName`, when present (for example `provider.free-limit`). */
+  errorName?: string;
   /** What to do about it, when the driver knows (a sign-in command, a version to install). */
   hint?: string;
   /** The saved conversation is gone. A fresh turn needs the previous messages. */

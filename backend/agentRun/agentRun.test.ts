@@ -387,6 +387,7 @@ test("AgentRun: balance, region, busy and usage limits are explained, an unrelat
   assert.match(runFailureHint("opencode", "Internal error: Insufficient Balance", "deepseek/deepseek-flash")!, /costs money.*free model/i);
   assert.match(runFailureHint("opencode", "not available in your region", "opencode/crux-alpha-free")!, /not offered in your region/i);
   assert.match(runFailureHint("opencode", "503 Service unavailable", "opencode/big-pickle")!, /busy right now/i);
+  assert.match(runFailureHint("opencode", "Internal error: Free usage limit reached.", "opencode/big-pickle")!, /free models are used up for now/i);
   assert.match(runFailureHint("codex", "ERROR: You've hit your usage limit. Upgrade to Pro", undefined)!, /Codex hit its account's usage limit/);
   assert.equal(runFailureHint("opencode", "some unrelated crash", undefined), null);
 });

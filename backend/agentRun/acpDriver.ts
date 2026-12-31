@@ -398,10 +398,22 @@ export const acpDriver: AgentDriver = {
       });
     } catch (error) {
       const failure = error instanceof Error ? error.message : String(error);
+      const errorData = error && typeof error === "object" ? (error as { data?: unknown }).data : undefined;
+      const structured = errorData && typeof errorData === "object" ? (errorData as { errorName?: unknown }) : undefined;
+      const errorName = typeof structured?.errorName === "string" && structured.errorName.trim() ? structured.errorName.trim() : undefined;
       const detail = spawnError || [failure, stderr.trim().split("\n").slice(-3).join(" ")].filter(Boolean).join(" - ");
       outcome = endReason
         ? { ok: false, stop: endReason, exitCode: null, output: message.text }
-        : { ok: false, stop: "error", exitCode: null, output: tail(`${label} stopped: ${detail}`, OUTPUT_KEEP), errorText: detail, ...(actualModel ? { actualModel } : {}), ...(sessionModels ? { sessionModels } : {}) };
+        : {
+            ok: false,
+            stop: "error",
+            exitCode: null,
+            output: tail(`${label} stopped: ${detail}`, OUTPUT_KEEP),
+            errorText: detail,
+            ...(errorName ? { errorName } : {}),
+            ...(actualModel ? { actualModel } : {}),
+            ...(sessionModels ? { sessionModels } : {}),
+          };
     } finally {
       clearTimeout(timers.overall);
       clearTimeout(timers.idle);
