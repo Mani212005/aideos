@@ -162,8 +162,8 @@ export function deliveryFixItems(film: Film, format: DeliveryFormat, config: Del
   const handled = new Set([missingMusic, missingSfx, missingEndCard].filter(Boolean));
   for (const gap of gaps) {
     if (handled.has(gap)) continue;
-    const { message, ask } = studioRefusal([gap]);
-    items.push({ id: `delivery-${gap.requirement}-${gap.format}`, text: message, blocks: true, ask });
+    // These messages name no command; the film's own ground is judged only at export (backend/deliveryGround.ts).
+    items.push({ id: `delivery-${gap.requirement}-${gap.format}`, text: gap.message, blocks: true, ask: studioRefusal([gap]).ask });
   }
   return items;
 }
