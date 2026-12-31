@@ -751,6 +751,11 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                             if (refused) notify("danger", refused);
                           });
                         }}
+                        onAsk={(text) => {
+                          testSwim.setOpen(false);
+                          showChat(true);
+                          void chat.send({ text, pictures: [] }).then((refused) => { if (refused) notify("danger", refused); });
+                        }}
                         onOpenSettings={() => {
                           testSwim.setOpen(false);
                           setSettingsOpen(true);

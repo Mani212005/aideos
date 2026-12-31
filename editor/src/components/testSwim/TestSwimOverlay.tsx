@@ -44,6 +44,8 @@ export interface TestSwimOverlayProps {
   onSeekToSec: (sec: number) => void;
   onSendFixToTeam: (problem: TestSwimProblem, prompt: string) => void;
   onOpenSettings: () => void;
+  /** Sends a message to the film's chat and shows it. */
+  onAsk: (text: string) => void;
   onOpenScript: () => void;
 }
 
@@ -147,6 +149,7 @@ export function TestSwimOverlay({
   onSeekToSec,
   onSendFixToTeam,
   onOpenSettings,
+  onAsk,
   onOpenScript,
 }: TestSwimOverlayProps) {
   const readOnly = useStudioReadOnly();
@@ -215,10 +218,12 @@ export function TestSwimOverlay({
       list.push({ id: "lane", text: "Show a visual lane before exporting.", action: { label: "Back to film", run: () => setOpen(false) } });
     }
     for (const gap of deliveryFixItems(renderFilm, format)) {
-      list.push({ id: gap.id, text: gap.text, action: { label: "Back to film", run: () => setOpen(false) } });
+      const { ask } = gap;
+      const action = ask && !readOnly ? { label: "Ask in the chat", run: () => onAsk(ask) } : { label: "Back to film", run: () => setOpen(false) };
+      list.push({ id: gap.id, text: gap.text, action });
     }
     return list;
-  }, [film, renderFilm, format, validation, hasVisibleVisuals, setOpen]);
+  }, [film, renderFilm, format, validation, hasVisibleVisuals, setOpen, readOnly, onAsk]);
 
   const noVoice = !filmHasTiming(film);
   const firstBlocker = blockers[0] ?? null;
@@ -297,7 +302,7 @@ export function TestSwimOverlay({
               <Note tone="info">Export is available in local Studio.</Note>
             </div>
           ) : (
-            <CheckExport exportJob={exportJob} film={renderFilm} format={format} durationInFrames={durationInFrames} blockedReason={null} />
+            <CheckExport exportJob={exportJob} film={renderFilm} format={format} durationInFrames={durationInFrames} blockedReason={null} onAsk={readOnly ? undefined : onAsk} />
           )}
           <div className="mt-1 flex flex-wrap items-center justify-center gap-3 border-t border-line pt-3">
             {testSwim.active ? (
@@ -591,7 +596,7 @@ export function TestSwimOverlay({
               <Note tone="info">Export is available in local Studio.</Note>
             </div>
           ) : (
-            <CheckExport exportJob={exportJob} film={renderFilm} format={format} durationInFrames={durationInFrames} blockedReason={null} />
+            <CheckExport exportJob={exportJob} film={renderFilm} format={format} durationInFrames={durationInFrames} blockedReason={null} onAsk={readOnly ? undefined : onAsk} />
           )}
           <div className="mt-1 flex w-full max-w-xs justify-center border-t border-line pt-3">
             <Button tone="ghost" size="sm" onClick={() => setShowYouTube((v) => !v)}>

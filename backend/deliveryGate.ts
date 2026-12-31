@@ -16,6 +16,8 @@ export interface DeliveryGap {
   requirement: DeliveryRequirement;
   format: DeliveryFormat;
   message: string;
+  /** The film holds what its settings switch off, where the other gaps of this kind are something missing. */
+  unwanted?: true;
 }
 
 /** Thrown when a film would be delivered without music, sound effects, the end card or its own textured ground. */
@@ -45,7 +47,7 @@ export function deliveryGaps(film: Film, format: DeliveryFormat, config: Deliver
   const hasEffects = soundtrack.sfx.length > 0 || Boolean(film.audioClips?.some((clip) => clip.channel === "sfx"));
   const delivery = deliveryTimeline(film, format, { config });
   if (controls?.music === "off" && hasMusic) {
-    gaps.push({ requirement: "music", format, message: `${label} declares music off but still has a music source.` });
+    gaps.push({ requirement: "music", format, unwanted: true, message: `${label} declares music off but still has a music source.` });
   } else if (controls?.music !== "off" && !hasMusic) {
     gaps.push({
       requirement: "music",
@@ -54,7 +56,7 @@ export function deliveryGaps(film: Film, format: DeliveryFormat, config: Deliver
     });
   }
   if (controls?.sfx === "off" && hasEffects) {
-    gaps.push({ requirement: "sound-effects", format, message: `${label} declares sound effects off but still has an effects source.` });
+    gaps.push({ requirement: "sound-effects", format, unwanted: true, message: `${label} declares sound effects off but still has an effects source.` });
   } else if (controls?.sfx !== "off" && !hasEffects) {
     gaps.push({
       requirement: "sound-effects",
@@ -96,12 +98,44 @@ export function deliveryGaps(film: Film, format: DeliveryFormat, config: Deliver
   return gaps;
 }
 
+const MISSING: Partial<Record<DeliveryRequirement, { says: string; ask?: string }>> = {
+  music: { says: "No music.", ask: "add music" },
+  "sound-effects": { says: "No sound effects.", ask: "add sound effects" },
+  "end-card": { says: "No end card. Every film ends with one, and it is switched off in the settings of this aideos." },
+  ground: { says: "The background behind the pictures is not ready: choose a look for it.", ask: "choose a background look that shows texture" },
+  voice: { says: "The voice does not fit what this film asks for.", ask: "make the voice fit what I chose for this film" },
+  captions: { says: "The captions do not fit what this film asks for.", ask: "make the captions fit what I chose for this film" },
+  format: { says: "This film was not planned in this shape. Switch between Wide and Tall at the top.", ask: "make this film ready in this shape too" },
+  timing: { says: "The scene lengths no longer match the planned ones.", ask: "bring the scene lengths back to the planned ones" },
+};
+
+// One gap in the owner's words, and what to ask the agent for when the agent can mend it.
+function plainGap({ requirement, unwanted }: DeliveryGap): { says: string; ask?: string } {
+  if (unwanted) {
+    const what = requirement === "music" ? "music" : "sound effects";
+    return { says: `This film was planned without ${what}, but still has some.`, ask: `take the ${what} out` };
+  }
+  return MISSING[requirement]!;
+}
+
+/** A refused export as the Studio says it: what is missing in plain words, and the message for the chat when the agent can mend it. */
+export function studioRefusal(gaps: DeliveryGap[]): { message: string; ask?: string } {
+  const plain = gaps.map(plainGap);
+  const asks = [...new Set(plain.flatMap(({ ask }) => (ask ? [ask] : [])))];
+  return {
+    message: [...new Set(plain.map(({ says }) => says))].join(" "),
+    ...(asks.length ? { ask: `Get this film ready to export: ${asks.join(", ")}.` } : {}),
+  };
+}
+
 /** One Studio Check-lens fix item derived from the delivery gate gaps. */
 export interface DeliveryFixItem {
   id: string;
   text: string;
   blocks: true;
   go?: { target: "cut"; label: string };
+  /** What to ask the agent for, when it can mend this. */
+  ask?: string;
 }
 
 /** Formats delivery gate gaps for the Studio Check lens: missing music/sfx grouped, missing end card plain, and every other gap (voice, captions, format, timing) shown as its own blocking item with its own message. */
@@ -119,15 +153,17 @@ export function deliveryFixItems(film: Film, format: DeliveryFormat, config: Del
   const missingEndCard = gaps.find((g) => g.requirement === "end-card" && film.production?.cta !== "off");
   if (missingMusic || missingSfx) {
     const text = missingMusic && missingSfx ? "No music or sound effects." : missingMusic ? "No music." : "No sound effects.";
-    items.push({ id: "sound", text, blocks: true, go: { target: "cut", label: "Film" } });
+    const { ask } = studioRefusal([missingMusic, missingSfx].flatMap((gap) => (gap ? [gap] : [])));
+    items.push({ id: "sound", text, blocks: true, go: { target: "cut", label: "Film" }, ask });
   }
   if (missingEndCard) {
-    items.push({ id: "end-card", text: "No end card. Every film ends with one, and it is switched off in the settings of this aideos.", blocks: true });
+    items.push({ id: "end-card", text: plainGap(missingEndCard).says, blocks: true });
   }
   const handled = new Set([missingMusic, missingSfx, missingEndCard].filter(Boolean));
   for (const gap of gaps) {
     if (handled.has(gap)) continue;
-    items.push({ id: `delivery-${gap.requirement}-${gap.format}`, text: gap.message, blocks: true });
+    const { message, ask } = studioRefusal([gap]);
+    items.push({ id: `delivery-${gap.requirement}-${gap.format}`, text: message, blocks: true, ask });
   }
   return items;
 }
