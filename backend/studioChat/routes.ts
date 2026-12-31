@@ -1,5 +1,5 @@
 /**
- * File Description: The Studio's film chat over HTTP: read a film's conversation, send a message, stop it, send it again, undo its change, take or leave a new spoken line, start over, and show a picture that was sent. The comments on the film are placed, edited, opened again, deleted and sent here too. Only the Studio on the owner's own machine has a chat.
+ * File Description: The Studio's film chat over HTTP: read a film's conversation, send a message, stop it, send it again, undo its change, take or leave a new spoken line, put a shown script in, start over, and show a picture that was sent. The comments on the film are placed, edited, opened again, deleted and sent here too. Only the Studio on the owner's own machine has a chat.
  * Inputs and outputs: /api/chat/<film> requests -> the conversation as JSON, a stored picture, or one plain sentence saying why not.
  * Used by: backend/server/studioServer.ts.
  */
@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import { clearChat, leaveLine, resendMessage, sayLine, sendComments, sendMessage, stopMessage, undoMessage, viewChat } from "./chat";
+import { clearChat, leaveLine, putOffered, resendMessage, sayLine, sendComments, sendMessage, stopMessage, undoMessage, viewChat } from "./chat";
 import { addComment, closeComment, deleteComment, editComment, reopenComment } from "./comments";
 import type { StudioRouteDeps } from "../server/http";
 import { ChatRefusal } from "./refusal";
@@ -37,12 +37,13 @@ const newMessage = z.object({
     format: z.enum(["long", "reel"]),
     selected: z.array(z.string().max(300)).max(20).optional(),
     point: z.object({ x: fraction, y: fraction }).optional(),
+    script: z.enum(["full", "short"]).optional(),
   }).optional(),
   pictures: z.array(z.object({ kind: z.enum(["moment", "reference"]), dataUrl: z.string() })).max(MAX_CHAT_PICTURES).default([]),
 });
 
-// /api/chat/<film>, /api/chat/<film>/<message>/stop, undo, again, say or leave, /api/chat/<film>/picture/<file>.
-const ROUTE = /^\/api\/chat\/([a-z0-9-]+)(?:\/picture\/([a-z0-9.]+)|\/(m-[a-z0-9-]+)\/(stop|undo|again|say|leave))?$/;
+// /api/chat/<film>, /api/chat/<film>/<message>/stop, undo, again, say, leave or put, /api/chat/<film>/picture/<file>.
+const ROUTE = /^\/api\/chat\/([a-z0-9-]+)(?:\/picture\/([a-z0-9.]+)|\/(m-[a-z0-9-]+)\/(stop|undo|again|say|leave|put))?$/;
 
 // /api/chat/<film>/comments, /api/chat/<film>/comments/send, /api/chat/<film>/comments/<comment> and its /reopen and /done.
 const COMMENT_ROUTE = /^\/api\/chat\/([a-z0-9-]+)\/comments(?:\/(send)|\/(c-[a-z0-9-]+)(?:\/(reopen|done))?)?$/;
@@ -77,6 +78,7 @@ async function answer(req: IncomingMessage, res: ServerResponse, url: string, de
     else if (action === "again") resendMessage(filmId, messageId);
     else if (action === "say") sayLine(filmId, messageId);
     else if (action === "leave") leaveLine(filmId, messageId);
+    else if (action === "put") putOffered(filmId, messageId);
     else undoMessage(filmId, messageId);
   } else if (req.method === "POST") {
     sendMessage(filmId, await bodyOf(req, deps, newMessage, "This message cannot be sent"));

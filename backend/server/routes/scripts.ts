@@ -11,13 +11,13 @@ import path from "node:path";
 import { traceBus } from "../../agentBridge/index";
 import { resolveVoiceCloneSettings } from "../../aideosConfig";
 import { readEditProvenanceLog } from "../../editPlanner/provenanceLog";
-import { hasShortScriptFile, readNarrationLog, readScriptText, readShortScriptText, syncNarrationLog, writeScriptWithLog, writeShortScriptWithLog } from "../../narrationLog";
+import { readNarrationLog, readScriptText, syncNarrationLog, writeScriptWithLog, writeShortScriptWithLog } from "../../narrationLog";
 import { buildShortScenesFromScript, ShortDesignedError } from "../../audio/voiceBooth/attachTake";
-import { shortLines } from "../../audio/voiceBooth/filmLines";
 import { readFilm } from "../../pipeline/filmStore";
 import { isDeletedFilm } from "../../pipeline/filmTrash";
 import { undoShortSnapshot } from "../../reelCut/shortUndo";
-import { hasOwnShortFilm, readReelFilm } from "../../reelCut/store";
+import { readReelFilm } from "../../reelCut/store";
+import { shortScriptNow } from '../../shortScript';
 import { heardLines } from "../../pipeline/recordedNarration";
 import { plainTextToTaggedScript, screenplayFromFilmShots } from "../../scriptIntake";
 import { buildFilmPartsFromScript } from "../../scriptToFilm";
@@ -139,24 +139,8 @@ export function handleScriptsRoute(req: IncomingMessage, res: ServerResponse, ur
     if (req.method === 'GET') {
       try {
         if (queryFormat === 'reel') {
-          if (hasShortScriptFile(pkgDir)) {
-            const script = readShortScriptText(pkgDir);
-            sendJson(res, 200, { ok: true, script, mark: scriptMark(script), hasOwnShortScript: true });
-            return true;
-          }
-          const cutLines = shortLines(pkgDir);
-          if (cutLines.length > 0) {
-            const script = cutLines.map((line) => `[NARRATION]\n${line}`).join('\n\n') + '\n';
-            sendJson(res, 200, { ok: true, script, mark: scriptMark(script), hasOwnShortScript: true, derivedFromCut: true });
-            return true;
-          }
-          const reelFilm = readReelFilm(scriptId);
-          if (reelFilm && (hasOwnShortFilm(pkgDir, scriptId) || reelFilm.shots.some((s) => s.scriptText?.trim()))) {
-            const script = screenplayFromFilmShots(reelFilm.shots);
-            sendJson(res, 200, { ok: true, script, mark: scriptMark(script), hasOwnShortScript: Boolean(script.trim()) });
-            return true;
-          }
-          sendJson(res, 200, { ok: true, script: '', mark: scriptMark(''), hasOwnShortScript: false });
+          const { script, from } = shortScriptNow(pkgDir, scriptId);
+          sendJson(res, 200, { ok: true, script, mark: scriptMark(script), hasOwnShortScript: from === 'file' || Boolean(script.trim()), ...(from === 'cut' ? { derivedFromCut: true } : {}) });
           return true;
         }
         const scriptFile = path.join(pkgDir, 'script.md');

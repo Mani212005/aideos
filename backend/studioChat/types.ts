@@ -54,6 +54,8 @@ export interface ChatMoment {
   selected?: string[];
   /** The spot they clicked in the picture, as fractions of its width and height. */
   point?: { x: number; y: number };
+  /** The tab of the Script page they have open; absent when they are somewhere else. */
+  script?: ScriptPart;
 }
 
 /** One picture of a message: the film as the owner saw it, or a reference they added. */
@@ -76,6 +78,25 @@ export interface ChatChange {
   /** The revision the film had when the agent was done; a later edit makes a plain undo unsafe. */
   afterRev: string;
   undone?: boolean;
+  /** The message wrote the script: "only" when it changed nothing else, so it has no moment in the film. */
+  script?: "only" | "too";
+  /** Which scripts it wrote; a message from before the Short could be written wrote the full one. */
+  scriptParts?: ScriptPart[];
+}
+
+/** One of a film's two scripts: the full (wide) film's or the Short's. */
+export type ScriptPart = "full" | "short";
+
+/** A script the agent showed only. */
+export interface ScriptOffer {
+  part: ScriptPart;
+  script: string;
+  /** The spoken lines, as the owner reads them in the chat. */
+  lines: string[];
+  /** The script as it was when this was shown; the button is refused when it differs. */
+  was: string;
+  /** The message that put it in. */
+  putBy?: string;
 }
 
 /** What changing a line would do, for the owner to read before it happens. */
@@ -111,6 +132,8 @@ type ChatState = "waiting" | "working" | "answered" | "failed" | "stopped";
 
 /** One message of the owner and what came of it. */
 export interface ChatMessage {
+  /** The script tool refused to change the owner's own words in this message, so the answer to its question may allow it. */
+  keptWords?: boolean;
   id: string;
   at: string;
   text: string;
@@ -139,6 +162,8 @@ export interface ChatMessage {
   clashes?: string[];
   change?: ChatChange;
   spoken?: SpokenProposal;
+  /** A script shown without being written, which the owner can put in with a button. */
+  offered?: ScriptOffer;
   /** Why it failed, and what to do about it. */
   error?: string;
   /** Who could answer it instead, when its maker cannot work now. */

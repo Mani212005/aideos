@@ -40,6 +40,7 @@ import { useStudioMakers } from "./state/useStudioMakers";
 import { openFrontPage, useStudioView, type View } from "./state/useStudioNavigation";
 import { useStudioPlayback } from "./state/useStudioPlayback";
 import { useStudioShortcuts } from "./state/useStudioShortcuts";
+import { useShownScript } from "./state/useShownScript";
 import { WordsPage } from "./components/team/WordsPage";
 import { FilmProcessingScreen } from "./components/film/FilmProcessingScreen";
 import { deriveFilmScreen, makeFilmWishPrompt } from "./components/film/filmProcessingState";
@@ -170,6 +171,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   } = studioMakers;
   const { name, seat, trouble, wish } = maker;
   const undo = useUndo(project, chat, team, readOnly);
+  const script = useShownScript(film.id, chat.messages, stage === "script");
   useStudioShortcuts({
     isLoading: project.isLoading,
     readOnly,
@@ -481,7 +483,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                   film={{
                     id: film.id,
                     label: `At ${formatTimecode(chatAtSec)}${chatScene ? `, scene ${chatScene}` : ""}`,
-                    moment: { atSec: chatAtSec, format, ...(selection.length ? { selected: selection } : {}) },
+                    moment: { atSec: chatAtSec, format, ...(selection.length ? { selected: selection } : {}), ...(stage === "script" ? { script: script.tab === "reel" ? "short" as const : "full" as const } : {}) },
                     picture: preview.getContainerNode,
                     onWrite: preview.pause,
                     readyWords,
@@ -489,6 +491,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                   }}
                   onSee={lookAt}
                   onWatch={watchFrom}
+                  onOpenScript={(shape) => { setStage("script"); script.show(shape); }}
                   onUndo={undo.askMessage}
                   team={team}
                   onOpenTank={openTank}
@@ -559,6 +562,9 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         }}
                         onNotify={notify}
                         onUndoHandle={setScriptUndo}
+                        onShape={script.setTab}
+                        wanted={script.wanted}
+                        onShown={script.shown}
                       />
                     )}
                     {showWordsPage && wish && waitingScript ? (

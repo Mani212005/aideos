@@ -137,3 +137,23 @@ export function writeScriptWithLog(pkgDir: string, text: string, by: NarrationSo
   syncNarrationLog(pkgDir, by);
 }
 
+
+/** The script and its change list as they are on disk, null where there is no file, for an Undo that puts them back. */
+export interface ScriptCopy {
+  script: string | null;
+  log: string | null;
+}
+
+/** Copies the words of a package as they are now. */
+export function copyScript(pkgDir: string): ScriptCopy {
+  const read = (file: string): string | null => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);
+  return { script: read(path.join(pkgDir, "script.md")), log: read(narrationLogPath(pkgDir)) };
+}
+
+/** Puts copied words back, byte for byte. Whoever calls this has made sure that nothing newer is lost. */
+export function putScriptBack(pkgDir: string, copy: ScriptCopy): void {
+  for (const [file, contents] of [[path.join(pkgDir, "script.md"), copy.script], [narrationLogPath(pkgDir), copy.log]] as const) {
+    if (contents === null) fs.rmSync(file, { force: true });
+    else writeFileAtomic(file, contents);
+  }
+}

@@ -6,7 +6,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { PanelLeftClose, Play, Plus, Settings2, Square, Undo2 } from "lucide-react";
-import type { ChatMessage, SpokenProposal } from "../../../../backend/studioChat/types";
+import type { ChatMessage, ScriptOffer, SpokenProposal } from "../../../../backend/studioChat/types";
 import type { AgentId, Connection } from "../../../../backend/agentRun/connectionTypes";
 import type { Work } from "../../../../backend/team/types";
 import type { MakerAndWish } from "../../state/useMakerAndWish";
@@ -80,6 +80,25 @@ function SpokenLine({ spoken, busy, onSay, onLeave, onRecord, onSee }: { spoken:
   );
 }
 
+// A script shown without being written: its words, and the button that puts in exactly those.
+function OfferedScript({ offered, put, busy, onPut }: { offered: ScriptOffer; put: boolean; busy: boolean; onPut: () => void }) {
+  const name = offered.part === "short" ? "Short" : "script";
+  return (
+    <div data-testid="chat-offered-script" className="flex flex-col gap-2 rounded-lg border border-line p-3 font-sans text-sm">
+      <p className="font-semibold text-ink">{offered.part === "short" ? "A script for the Short" : "A script for the full film"}</p>
+      <div className="flex max-h-64 flex-col gap-2 overflow-y-auto text-ink">
+        {offered.lines.map((line, index) => <p key={index} className="break-words">{line}</p>)}
+      </div>
+      {put ? null : (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" tone="primary" disabled={busy} onClick={onPut}>Put it in the {name}</Button>
+          {offered.was.trim() ? <span className="text-xs text-ink-soft">It takes the place of the words there now.</span> : null}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface MessageProps {
   /** The name of who answers from here on, when somebody else answered before. */
   takesOver: string | null;
@@ -93,6 +112,7 @@ interface MessageProps {
   onStop: () => void;
   onUndo: () => void;
   onSee: (atSec: number) => void;
+  onOpenScript: (shape: "long" | "reel") => void;
   /** Plays the film from where it changed. */
   onWatch: (atSec: number) => void;
   onAnswer: (text: string) => void;
@@ -101,6 +121,9 @@ interface MessageProps {
   onInstead: (agent: AgentId, model?: string) => void;
   onSay: () => void;
   onLeave: () => void;
+  /** Whether the shown script of this message is in. */
+  offerIn: boolean;
+  onPut: () => void;
   onRecord: () => void;
 }
 
@@ -114,12 +137,12 @@ function takesOver(messages: ChatMessage[], index: number): string | null {
 }
 
 // What the owner wrote, and what came of it.
-function Message({ takesOver: newcomer, message, comments, filmId, name, last, busy, onStop, onUndo, onSee, onWatch, onAnswer, onAgain, onInstead, onSay, onLeave, onRecord }: MessageProps) {
+function Message({ takesOver: newcomer, message, comments, filmId, name, last, busy, onStop, onUndo, onSee, onOpenScript, onWatch, onAnswer, onAgain, onInstead, onSay, onLeave, onRecord, offerIn, onPut }: MessageProps) {
   const working = message.state === "working";
   const elapsed = useElapsed(message.startedAt, working);
   const { change, moment } = message;
   const references = message.pictures.filter((picture) => picture.kind === "reference");
-  const quiet = message.state === "answered" && !change && !message.choices?.length && !message.spoken;
+  const quiet = message.state === "answered" && !change && !message.choices?.length && !message.spoken && !message.offered;
   return (
     <li className="flex flex-col gap-3" data-chat-state={message.state}>
       {newcomer ? <p data-testid="chat-takes-over" className="text-center font-sans text-xs text-ink-soft">{newcomer} answers from here</p> : null}
@@ -158,15 +181,18 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
       ) : null}
 
       {message.spoken && !working ? <SpokenLine spoken={message.spoken} busy={busy} onSay={onSay} onLeave={onLeave} onRecord={onRecord} onSee={onSee} /> : null}
+      {message.offered && !working ? <OfferedScript offered={message.offered} put={offerIn} busy={busy} onPut={onPut} /> : null}
       {change ? (
         <div data-testid="chat-change" tabIndex={-1} className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-2 pl-3 outline-hidden">
           <div className="min-w-0 flex-1">
             <p className={cn("font-sans text-sm font-semibold", change.undone && "text-ink-soft line-through")}>{change.title}</p>
-            <p className="font-sans text-xs text-ink-soft">{change.undone ? "Undone. The film is as it was before." : `Changed, ${formatTimecode(change.fromSec)} to ${formatTimecode(change.toSec)}`}</p>
+            <p className="font-sans text-xs text-ink-soft">{change.undone ? `Undone. The ${change.script === "only" ? "script" : "film"} is as it was before.` : change.script === "only" ? change.scriptParts?.includes("short") ? "On the Short tab." : "On the Script page." : `Changed, ${formatTimecode(change.fromSec)} to ${formatTimecode(change.toSec)}`}</p>
           </div>
           {change.undone ? null : (
             <>
-              <Button size="sm" onClick={() => onWatch(change.fromSec)} title="Play the film from here"><Play className="h-3.5 w-3.5" aria-hidden /> See it</Button>
+              {change.script === "only"
+                ? <Button size="sm" onClick={() => onOpenScript(change.scriptParts?.includes("short") ? "reel" : "long")} title="Open it on the Script page">{change.scriptParts?.includes("short") ? "Open the Short" : "Open the script"}</Button>
+                : <Button size="sm" onClick={() => onWatch(change.fromSec)} title="Play the film from here"><Play className="h-3.5 w-3.5" aria-hidden /> See it</Button>}
               <Button size="sm" onClick={onUndo} disabled={busy}><Undo2 className="h-3.5 w-3.5" aria-hidden /> Undo</Button>
             </>
           )}
@@ -239,6 +265,7 @@ export interface FilmChatProps {
   comments: FilmComments;
   /** Shows a moment of the film. */
   onSee: (atSec: number) => void;
+  onOpenScript: (shape: "long" | "reel") => void;
   /** Plays the film from a moment. */
   onWatch: (atSec: number) => void;
   /** Asks whether the change of a message shall be taken back. */
@@ -248,7 +275,7 @@ export interface FilmChatProps {
   onClose: () => void;
 }
 
-export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport, maker, connections, onSeat, film, comments, onSee, onWatch, onUndo, onRecord, onClose }: FilmChatProps) {
+export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport, maker, connections, onSeat, film, comments, onSee, onOpenScript, onWatch, onUndo, onRecord, onClose }: FilmChatProps) {
   const { name, seat, trouble, connecting, missing, wish: open, asking, teamWorks, chatTone, word } = maker;
   const { busy } = chat;
   const [problem, setProblem] = useState<string | null>(null);
@@ -302,11 +329,14 @@ export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport
       onStop={() => void run(chat.stop(message.id))}
       onUndo={() => { setProblem(null); onUndo(message); }}
       onSee={onSee}
+      onOpenScript={onOpenScript}
       onWatch={onWatch}
       onAnswer={say}
       onAgain={() => void run(chat.again(message.id))}
       onInstead={(agent, model) => void run(onSeat(model ? { agent, model } : { agent }).then((refusal) => refusal ?? chat.again(message.id)))}
       onSay={() => void sayLine(message)}
+      offerIn={Boolean(message.offered?.putBy) && !chat.messages.find((one) => one.id === message.offered?.putBy)?.change?.undone}
+      onPut={() => void run(chat.putScript(message.id))}
       onLeave={() => void run(chat.leaveLine(message.id))}
       onRecord={onRecord}
     />
