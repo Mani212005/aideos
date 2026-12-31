@@ -139,6 +139,10 @@ export interface ChatMessage {
   text: string;
   /** The piece of the team's work that wrote this message; without it the owner did. */
   team?: string;
+  /** The Lead's work the owner wrote this to while the team was at the film. */
+  toTeam?: string;
+  /** Set while that Lead is at work: whether it has read this yet. Not stored. */
+  atTeam?: "unread" | "read";
   moment?: ChatMoment;
   /** What the owner wrote beside the comments of this message; its text holds it too. */
   words?: string;

@@ -59,6 +59,6 @@ export async function tryUseRecordedTake(
 }
 
 /** Uses a waiting recording of one shape of a film, and says whether that shape now speaks with it. */
-export async function useTakeOf(filmId: string, shape: "long" | "reel", opts: { recogniser?: BoothChild; align?: VoiceBoothAligner } = {}): Promise<boolean> {
+export async function shapeTakeOf(filmId: string, shape: "long" | "reel", opts: { recogniser?: BoothChild; align?: VoiceBoothAligner } = {}): Promise<boolean> {
   return (await tryUseRecordedTake(filmId, { ...opts, kind: shape === "reel" ? "short" : "long" })).status === "attached";
 }

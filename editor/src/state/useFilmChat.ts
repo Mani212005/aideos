@@ -17,6 +17,8 @@ export interface DraftMessage {
   text: string;
   moment?: ChatMoment;
   pictures: Array<{ kind: ChatPicture["kind"]; dataUrl: string }>;
+  /** For the team, also when nobody of it works right now. */
+  toTeam?: boolean;
 }
 
 export interface FilmChat {

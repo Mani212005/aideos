@@ -313,3 +313,21 @@ test("Team at work: with the owner's stops off the Lead goes on by itself and en
   await settled();
   assert.ok(runner.list("work-free").every((work) => work.state === "stopped" || work.state === "done"));
 });
+
+test("Team at work: what the owner writes while the Lead works is read at its next step, and the wish does not end before that", async (t) => {
+  const { runner, turns, start, state } = team(t, "work-told");
+  const lead = await start("orchestrator", "make it");
+  assert.equal(runner.tell("work-told", "slower at the end", "m-one"), lead);
+  assert.equal(runner.heard("work-told", lead, "m-one"), "unread");
+  assert.equal(turns.length, 1, "no second Lead and no second turn beside the one that runs");
+
+  await turns[0].end({ output: "Done." });
+  assert.equal(state(lead).state, "working", "the Lead goes on instead of ending");
+  assert.match(turns[1].options.prompt, /The owner wrote while the team was working:\nslower at the end/);
+  assert.equal(runner.heard("work-told", lead, "m-one"), "read");
+
+  await turns[1].end({ output: "Done." });
+  assert.equal(state(lead).state, "done");
+  assert.equal(runner.heard("work-told", lead, "m-one"), null);
+  assert.equal(runner.tell("work-told", "one more", "m-two"), null, "no team is at the film any more");
+});

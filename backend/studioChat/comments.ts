@@ -49,6 +49,7 @@ function stateOf(comment: StoredComment, messages: readonly ChatMessage[]): Film
   if (comment.state !== "sent") return comment.state;
   const message = messages.find((one) => one.id === comment.messageId);
   if (!message) return "open";
+  if (message.atTeam) return "sent";
   if (message.state === "waiting" || message.state === "working") return "sent";
   // New spoken words wait for the owner's own decision.
   if (message.spoken && message.spoken.state !== "left" && message.spoken.state !== "said") return "sent";

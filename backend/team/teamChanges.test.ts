@@ -16,8 +16,8 @@ import { DEFAULT_CAPTION_PLACEMENT_BY_FORMAT } from "../../src/dl/captionPlaceme
 import { applyEditProgram } from "../editPlanner/interpreter";
 import { editProgramSchema } from "../editPlanner/schema";
 import { changedParts, readStoredFilm, writeFilm } from "../pipeline/filmStore";
-import { sendMessage, undoMessage } from "../studioChat/chat";
-import { readConversation, takeSnapshot, writeConversation } from "../studioChat/store";
+import { sendMessage, viewChat, undoMessage } from "../studioChat/chat";
+import { takeSnapshot, writeConversation } from "../studioChat/store";
 import { designedFilm, filesOf } from "../testSupport/designedFilm";
 import { teamDesk } from "../testSupport/teamDesk";
 import { teamRunner } from "./studioTeam";
@@ -324,14 +324,19 @@ test("only one job at a time changes a film, and the other is told to wait; anot
   assert.match((await soon).text, /^Changed 1 place/, "it goes on as soon as the other one is ready");
 });
 
-test("the chat leaves a film to its team while they work, and its Undo does not take a team's later change along", async (t) => {
+test("what the owner writes while the team works goes to its Lead, and the chat's Undo does not take a team's later change along", async (t) => {
   const { film } = designedFilm(t);
   const team = teamRunner();
   const working = t.mock.method(team, "workingOn", () => "The team is working on this film now: Flow (Gemini).");
-  const chat = { chatAgent: () => ({ agent: "claude" }), hasAsyncDecide: () => false } as unknown as Parameters<typeof sendMessage>[2];
-  assert.throws(() => sendMessage(film, { id: "m-team-1", text: "faster", pictures: [] }, chat), /working on this film now: Flow \(Gemini\)\. Do this when they are ready/);
-  assert.equal(readConversation(film).messages.length, 0, "the message is not taken");
+  const tell = t.mock.method(team, "tell", () => "lead-1");
+  t.mock.method(team, "heard", () => "unread");
+  sendMessage(film, { id: "m-team-1", text: "faster", moment: { atSec: 3, format: "long" }, pictures: [] });
+  sendMessage(film, { id: "m-team-1", text: "faster", pictures: [] });
+  assert.deepEqual(tell.mock.calls.map((call) => call.arguments), [[film, "faster\n(Written while looking at 0:03.)", "m-team-1"]], "told once, with the moment");
+  assert.deepEqual(viewChat(film).messages.map(({ text, toTeam, atTeam, state }) => [text, toTeam, atTeam, state]), [["faster", "lead-1", "unread", "answered"]]);
+  assert.throws(() => sendMessage(film, { id: "m-team-2", text: "like this", pictures: [{ kind: "reference", dataUrl: "data:image/png;base64,AAAA" }] }), /takes words only/);
   working.mock.restore();
+  tell.mock.restore();
 
   const { rev } = readStoredFilm(film)!;
   writeConversation(film, { version: 1, messages: [{ id: "m-1", at: "2026-12-27T01:00:00Z", endedAt: "2026-12-27T01:01:00Z", text: "x", pictures: [], state: "answered", change: { title: "Scene 1", fromSec: 0, toSec: 1, afterRev: rev } }] });
