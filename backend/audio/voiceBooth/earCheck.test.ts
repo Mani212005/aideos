@@ -13,7 +13,7 @@ import { Readable } from "node:stream";
 import test from "node:test";
 import { encodeWav } from "../../pcm";
 import { handleVoiceBoothRoute } from "../../preview/voiceBoothRoutes";
-import { startEarCheckInBackground } from "./cleanTake";
+import { readTakeEarCheck, startEarCheckInBackground } from "./cleanTake";
 import { buildSpliceReelWav, parseEarCheckReply, prioritizeCutSeams, runEarCheck, type EarCheckClient } from "./earCheck";
 import { EAR_CHECK_NOTICE_OFF, EAR_CHECK_NOTICE_ON, earCheckNotice, earCheckSettingPath, readEarCheckSetting, writeEarCheckSetting } from "./earCheckSetting";
 import { RATE, type KeptSegment, type TrimReport } from "./trimPlan";
@@ -145,12 +145,22 @@ test("runEarCheck obeys switch, carries cutsTotal, never fakes checked on error,
     cuts,
   };
   fs.writeFileSync(takeFile, JSON.stringify({ metrics: { cleanup: { earCheck: { status: "checking", cutsTotal: 18, verdicts: [], flaggedCount: 0 }, steps: [] } } }));
-  const bgResult = await startEarCheckInBackground(dir, wavPath, trimReport, { settingFile, client: fakeClient });
+  const running = startEarCheckInBackground(dir, wavPath, trimReport, { settingFile, client: fakeClient });
+  assert.equal(readTakeEarCheck(dir).earCheck?.status, "checking");
+  assert.match(readTakeEarCheck(dir).steps.at(-1)!, /^Checking up to 12 of 18 cuts/);
+  const bgResult = await running;
   assert.equal(bgResult.status, "checked");
   const persisted = JSON.parse(fs.readFileSync(takeFile, "utf8")) as { metrics: { cleanup: { earCheck: { status: string; cutsTotal: number }; steps: string[] } } };
   assert.equal(persisted.metrics.cleanup.earCheck.status, "checked");
   assert.equal(persisted.metrics.cleanup.earCheck.cutsTotal, 18);
   assert.ok(persisted.metrics.cleanup.steps.some((s) => s.includes("Checked 12 of 18 cuts by ear (retakes and fillers first): 1 need your ear.")));
+
+  fs.writeFileSync(takeFile, JSON.stringify({ metrics: { cleanup: {
+    earCheck: { status: "checking", cutsTotal: 5, verdicts: [], flaggedCount: 0 }, steps: [],
+  } } }));
+  const five = startEarCheckInBackground(dir, wavPath, { ...trimReport, keptSegments: kept.slice(0, 6) }, { settingFile, client: fakeClient });
+  assert.match(readTakeEarCheck(dir).steps.at(-1)!, /^Checking 5 cuts by ear/);
+  await five;
 
   // Missing seam in reply defaults safely to needs-ear.
   const missing = parseEarCheckReply(JSON.stringify({ cuts: [] }), [{ index: 1, cutSec: 4, risk: "retake", reelStartSec: 0, reelEndSec: 3 }]);

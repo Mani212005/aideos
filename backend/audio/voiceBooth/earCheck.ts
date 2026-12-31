@@ -20,7 +20,7 @@ import { RATE, type KeptSegment, type TrimReport } from "./trimPlan";
 
 const SPLICE_HALF_SEC = 1.5;
 const SEAM_GAP_SEC = 0.35;
-const MAX_SEAMS = 12;
+export const MAX_SEAMS = 12;
 const REEL_RATE = 16000;
 const EAR_CHECK_TIMEOUT_SECONDS = 180;
 const KILL_GRACE_SECONDS = 15;

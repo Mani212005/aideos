@@ -17,7 +17,7 @@ import type { CleanlinessMetrics } from "./voiceContinuity";
 import { filmLines } from "./filmLines";
 import { writeJsonAtomic } from "../../fsAtomic";
 import { VOICE_CLEANUP_TIMEOUT_MS, type VoiceBoothCleanup, type VoiceBoothProcessMetrics, type VoiceBoothProcessResult } from "./boothTypes";
-import { runEarCheck, type EarCheckClient, type EarCheckReport } from "./earCheck";
+import { MAX_SEAMS, runEarCheck, type EarCheckClient, type EarCheckReport } from "./earCheck";
 import { readEarCheckSetting } from "./earCheckSetting";
 import { isSafeId } from "../../studioRequest";
 import { teamRunner } from "../../team/studioTeam";
@@ -48,7 +48,9 @@ function earCheckSummaryLine(earCheck: EarCheckReport): string | null {
       : `Checked ${checked} of ${total} cuts by ear${subset}: ${earCheck.flaggedCount} need your ear.`;
   }
   if (earCheck.status === "checking") {
-    return `Checking up to 12 of ${earCheck.cutsTotal} cuts by ear in the background; you can use this take now.`;
+    const total = earCheck.cutsTotal;
+    const count = total > MAX_SEAMS ? `up to ${MAX_SEAMS} of ${total}` : String(total);
+    return `Checking ${count} ${total === 1 ? "cut" : "cuts"} by ear in the background. You can use this take now.`;
   }
   if (earCheck.status === "unavailable") {
     return `Could not check cuts by ear (${earCheck.reason ?? "unavailable"}); nothing was assumed clean.`;
@@ -151,11 +153,13 @@ export function readTakeEarCheck(takeDir: string) {
   const cleanup = saved.metrics?.cleanup;
   const earCheck = cleanup?.earCheck ?? null;
   const steps = cleanup?.steps ?? [];
-  if (earCheck?.status !== "checking" || earCheckInFlight.has(takeDir)) return { earCheck, steps };
+  if (earCheck?.status !== "checking") return { earCheck, steps };
+  const otherSteps = steps.filter(step => !/^Checking (?:up to \d+ of )?\d+ cuts? by ear in the background/.test(step));
+  if (earCheckInFlight.has(takeDir)) return { earCheck, steps: [...otherSteps, earCheckSummaryLine(earCheck)!] };
   const reason = "Not checked by ear. The background check stopped.";
   return {
     earCheck: { ...earCheck, status: "unavailable" as const, reason },
-    steps: [...steps.filter(step => step !== earCheckSummaryLine(earCheck)), reason],
+    steps: [...otherSteps, reason],
   };
 }
 
@@ -168,11 +172,11 @@ export function startEarCheckInBackground(
 ): Promise<EarCheckReport> {
   const running = earCheckInFlight.get(takeDir);
   if (running) return running;
-  const task = runEarCheck(masterWavPath, report.keptSegments, {
+  const task = Promise.resolve().then(() => runEarCheck(masterWavPath, report.keptSegments, {
     ...options,
     cuts: report.cuts,
     retakeCuts: report.retakeCuts,
-  })
+  }))
     .then(async (finished) => {
       const takeFile = path.join(takeDir, "take.json");
       try {
@@ -259,13 +263,11 @@ async function cleanTake(opts: {
     cleanup: cleanupRecord(report, initialEarCheck),
     measured: result.measured,
   };
-  await fs.promises.writeFile(
-    path.join(opts.takeDir, "take.json"),
-    JSON.stringify({
-      takeId: opts.takeId, takeKind: opts.takeKind, filmId: opts.filmId, source: opts.source,
-      createdAt: new Date().toISOString(), ...opts.extra, metrics,
-    }, null, 2),
-  );
+  // Publish and register in one event-loop turn so a GET cannot see a pending take without its task.
+  writeJsonAtomic(path.join(opts.takeDir, "take.json"), {
+    takeId: opts.takeId, takeKind: opts.takeKind, filmId: opts.filmId, source: opts.source,
+    createdAt: new Date().toISOString(), ...opts.extra, metrics,
+  });
   if (initialEarCheck.status === "checking") {
     void startEarCheckInBackground(opts.takeDir, masterWavPath, report);
   }
