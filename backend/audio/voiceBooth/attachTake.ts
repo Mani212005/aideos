@@ -452,7 +452,7 @@ export async function materializeShortFilm(
       ...voiceoverSpec,
       durationSec,
     },
-    captions: filmCaptionsOff(base) ? "off" : (captionsText ?? base.captions),
+    captions: filmCaptionsOff(base) && base.production?.voice !== "off" ? "off" : (captionsText ?? base.captions),
   };
 
   if (shortFilm.canvas && shortFilm.canvas.nodes.length < 2) {

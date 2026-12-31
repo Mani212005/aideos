@@ -126,8 +126,9 @@ export const productionControlsSchema = z.strictObject({
   chapterRail: component.optional(),
   formats: productionFormatsSchema.optional(),
 }).superRefine((controls, ctx) => {
-  const timedByShots = controls.timeSource?.kind === "shots";
-  if (timedByShots !== (controls.voice === "off")) {
+  // A film without a voice needs no authored list of seconds: its shots are its clock.
+  const kind = controls.timeSource?.kind;
+  if ((kind === "shots" && controls.voice !== "off") || (kind === "narration" && controls.voice === "off")) {
     ctx.addIssue({ code: "custom", path: ["timeSource"], message: "shot timing and voice: off must be selected together" });
   }
   if (controls.voice === "off" && controls.captions === "on") {
@@ -139,7 +140,26 @@ export type ProductionControls = z.infer<typeof productionControlsSchema>;
 
 /** Studio can show the picture once it has either a recording or an authored shot clock. */
 export function filmHasTiming(film: { voiceover?: { src?: string }; production?: ProductionControls }): boolean {
-  return Boolean(film.voiceover?.src) || (film.production?.voice === "off" && film.production.timeSource?.kind === "shots");
+  return Boolean(film.voiceover?.src) || film.production?.voice === "off";
+}
+
+type Voiced = { voiceover?: { src?: string }; captions?: string; production?: ProductionControls };
+
+/** The film marked as one without a voice. It has no narration captions either. */
+export function withoutVoice<T extends Voiced>(film: T): T {
+  const { captions: _captions, ...controls } = film.production ?? {};
+  return { ...film, captions: "off", production: { ...controls, voice: "off" } };
+}
+
+/**
+ * A film marked by `withoutVoice` that has a narration again loses the mark. A film whose production controls author
+ * the seconds of its shots keeps it: that one was made to be silent, and the export check refuses a voice in it.
+ */
+export function withVoiceAgain<T extends Voiced>(film: T): T {
+  if (!film.voiceover?.src || film.production?.voice !== "off" || film.production.timeSource) return film;
+  const { voice: _voice, ...production } = film.production;
+  const { captions, ...rest } = film;
+  return { ...rest, ...(captions === "off" ? {} : { captions }), production } as T;
 }
 
 // Returns whether this production explicitly disables narration captions.

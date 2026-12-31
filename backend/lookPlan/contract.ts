@@ -142,7 +142,7 @@ export function bindLookContract(film: Film, spec: DesignSpec, plan: LookPlan, e
       assess(`motion:${shot.id}`, "motion", shot.id, () => {
         let cue: number;
         try {
-          cue = film.production?.timeSource?.kind === "shots" ? resolveCue(shot.cue, cues) : cues.word(shot.id, shot.cue);
+          cue = film.production?.voice === "off" ? resolveCue(shot.cue, cues) : cues.word(shot.id, shot.cue);
         } catch {
           return `look scene shot "${shot.id}" cue "${shot.cue}" could not be resolved on the film timeline`;
         }

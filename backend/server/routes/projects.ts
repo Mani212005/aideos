@@ -29,6 +29,7 @@ import { getVideosDir, listVideoPackages, resolvePackageDir } from "../../videoP
 import { checkVision, saveVision } from "../../vision/store";
 import { listChannelProfiles } from "../../channels/store";
 import { settleFilm } from "../../filmSettings";
+import { withoutVoice } from "../../../src/dl/productionControls";
 import { sharedCinemaPreviewEngine } from "../../preview/cinemaPreview";
 import { isLocalStudioPage, isOwnerClick } from "../../studioApiGuard";
 import { filmBusyReason } from "../filmActivity";
@@ -120,10 +121,11 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
       // A film asked for in one shape is made in that one, so it has one script and one recording.
       const oneFormat = askedFormat(answers);
       // The first film: compiled from the story, or one title shot when the story is under the minimum film length (backend/newProjectFilm.ts).
-      const newFilm: Film = {
+      const built: Film = {
         ...buildNewProjectFilm({ id: cleanId, title: title.trim(), accent, theme: filmTheme, storyScript, autoCompile: Boolean(autoCompile) }),
         production: settleFilm(answers, oneFormat && { formats: [oneFormat] }).controls,
       };
+      const newFilm = answers.voice === "no-voice" ? withoutVoice(built) : built;
 
       fs.mkdirSync(newPkgDir, { recursive: true });
       saveVision(cleanId, answers, 'the owner in the Studio');

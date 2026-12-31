@@ -11,6 +11,7 @@
  * Personal packages live in videos/ (or AIDEOS_VIDEOS_DIR), with examples/ as a read-only fallback.
  */
 
+import { withVoiceAgain } from "../../src/dl/productionControls";
 import { environment } from "../env";
 import { carryCaptionPlacement } from "../../src/dl/captionPlacement";
 import { prepareSoundtrack } from "../soundtrack";
@@ -320,7 +321,7 @@ export function writeFilm(slug: string, film: Film, options: WriteFilmOptions): 
 
 // Validates and writes a film that is based on the one on disk.
 function writeChecked(slug: string, film: Film, options: WriteFilmOptions, current: StoredFilm | null): Film {
-  const validated = asStored(carryCaptionPlacement(current?.film ?? null, film, options), current?.film);
+  const validated = asStored(withVoiceAgain(carryCaptionPlacement(current?.film ?? null, film, options)), current?.film);
   const problems = newFilmWriteProblems(validated, current?.film ?? null);
   if (problems.length > 0) {
     throw new Error(`Cannot save film: ${problems.join("; ")}`);

@@ -7,11 +7,14 @@
 import { recordedTakes } from "../audio/voiceBooth/recordedTakes";
 import { readScriptText } from "../narrationLog";
 import { linesToRecord, ownVoiceState } from "../ownVoice";
-import { packageDir, readPackageFilm } from "../pipeline/filmStore";
+import { packageDir, readPackageFilm, readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { readReelFilm } from "../reelCut/store";
 import { isDesigned } from "../scriptToFilm";
 import { hasVoice, unspokenLines } from "../spokenLine";
 import { scriptLines } from "../storyScript";
+import { readVision } from "../vision/store";
+import { withoutVoice } from "../../src/dl/productionControls";
+import type { Film } from "../../src/dl/schema";
 import type { ScriptStop } from "./types";
 import { sha256Hex } from "../sha256";
 
@@ -29,13 +32,25 @@ export function scriptMark(script: string): string {
   return sha256Hex(script).slice(0, 16);
 }
 
+// True when the owner chose "No voice" and the film was given none since. Films started before the Studio marked them say it only here.
+function askedForNoVoice(filmId: string, film: Film): boolean {
+  return !film.voiceover?.src && readVision(filmId)?.answers.voice === "no-voice";
+}
+
+/** Marks a film as voiceless when its owner asked for no voice and it does not say so yet. */
+export function markVoiceless(filmId: string): void {
+  const stored = readStoredFilm(filmId);
+  if (!stored || stored.film.production?.voice === "off" || !askedForNoVoice(filmId, stored.film)) return;
+  writeFilm(filmId, withoutVoice(stored.film), { owner: false, baseRev: stored.rev });
+}
+
 /** Looks how the script of a film stands now. */
 export function scriptStop(filmId: string): ScriptStop {
   const pkgDir = packageDir(filmId), film = readPackageFilm(filmId), script = readScriptText(pkgDir);
   const rev = scriptMark(script);
   const hasDesign = film !== null && isDesigned(film);
   // Without a film there is only an idea, and a film that asked for no voice waits for none.
-  if (!film || film.production?.voice === "off") return { rev, needs: "nothing", hasDesign, spoken: false };
+  if (!film || film.production?.voice === "off" || askedForNoVoice(filmId, film)) return { rev, needs: "nothing", hasDesign, spoken: false };
   const waiting = recordedTakes(pkgDir), takes = waiting.length ? { takes: waiting } : {};
   const reelFilm = readReelFilm(filmId);
   const shortOnly = film.production?.formats?.length === 1 && film.production.formats[0] === "reel";
