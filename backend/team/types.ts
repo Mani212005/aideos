@@ -25,8 +25,8 @@ export interface Stops {
 /** The team of one film as the Studio shows it. */
 export interface FilmTeam {
   team: Team;
-  /** True when this film has the owner's usual team. */
-  usual: boolean;
+  /** True when the owner chose a team for this film. Without one, the model they picked does every job. */
+  chosen: boolean;
   stops: Stops;
 }
 

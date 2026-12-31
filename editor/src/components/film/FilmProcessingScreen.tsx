@@ -44,6 +44,8 @@ export interface FilmProcessingScreenProps {
   onInstead: (job: Job, agent: AgentId, model?: string) => void;
   onConnectMaker: () => void;
   startingTeam: boolean;
+  /** Who will do the jobs, shown wherever a button starts them; null until the makers are known. */
+  crew: string | null;
 }
 
 // Icon representing one real step's state using only design-system colour tokens.
@@ -108,6 +110,9 @@ function StepMarker({ state }: { state: ProcessingStep["state"] }) {
   );
 }
 
+/** The states whose main button puts the team to work. */
+const STARTS_TEAM: ReadonlySet<string> = new Set(["ready_to_make", "restarted", "stopped", "failed", "disk_full", "maker_blocked"]);
+
 /** Real processing and next-action screen for the Film page. */
 export function FilmProcessingScreen({
   filmId,
@@ -125,6 +130,7 @@ export function FilmProcessingScreen({
   onInstead,
   onConnectMaker,
   startingTeam,
+  crew,
 }: FilmProcessingScreenProps) {
   const readOnly = useStudioReadOnly();
   const [reelOpen, setReelOpen] = useState(false);
@@ -517,6 +523,7 @@ export function FilmProcessingScreen({
               </Button>
             ) : null}
           </div>
+          {crew && STARTS_TEAM.has(view.kind) ? <p className="font-sans text-sm text-ink-soft" data-testid="processing-crew">{crew}</p> : null}
         </section>
       </div>
 

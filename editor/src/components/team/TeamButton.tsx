@@ -5,7 +5,7 @@
  */
 
 import type { Connection } from "../../../../backend/agentRun/connectionTypes";
-import { JOBS, type Seat } from "../../../../backend/team/types";
+import { JOBS, type Seat, type Team } from "../../../../backend/team/types";
 import { GoldfishMini } from "../Goldfish";
 import { cn } from "../ui";
 import { displaySeat } from "./teamModels";
@@ -18,6 +18,8 @@ export type Who = "alone" | "team";
 export interface TeamButtonProps {
   who: Who;
   seat: Seat | null;
+  /** The seats of the team, so the button can name the models that will work. */
+  team?: Team | null;
   trouble?: string | null;
   connections: readonly Connection[];
   compact?: boolean;
@@ -25,15 +27,19 @@ export interface TeamButtonProps {
 }
 
 /** Content-sized trigger button for the Start box and chat composer. */
-export function TeamButton({ who, seat, trouble = null, connections, compact = false, onOpen }: TeamButtonProps) {
+export function TeamButton({ who, seat, team = null, trouble = null, connections, compact = false, onOpen }: TeamButtonProps) {
   const info = seat ? displaySeat(seat, connections) : null;
   const soloVisible = info ? (info.shortModel || info.makerName) : "One agent";
   const soloFull = info
     ? [info.makerName, info.fullModel, info.effort ? effortWord(info.effort) : ""].filter(Boolean).join(" \u00b7 ")
     : "One agent";
-  const label = who === "team" ? "The team" : soloVisible;
+  const models = who === "team" && team
+    ? [...new Set(JOBS.map((job) => { const one = displaySeat(team[job], connections); return one.shortModel || one.makerName; }))].join(", ")
+    : "";
+  const teamLabel = models ? `The team: ${models}` : "The team";
+  const label = who === "team" ? teamLabel : soloVisible;
   const fullTitle = who === "team"
-    ? "The team. Choose who does each job"
+    ? `${teamLabel}. Choose who does each job`
     : `${soloFull}${trouble ? `, ${inSentence(trouble)}` : ""}. Choose who works`;
   const fishJobs = who === "team" ? JOBS.slice(0, 3) : JOBS.slice(0, 1);
 

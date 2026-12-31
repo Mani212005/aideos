@@ -61,7 +61,10 @@ export function useStudioMakers({
   const [agentSheetOpen, setAgentSheetOpen] = useState(false);
   const agent = useAgentStatus(agentSheetOpen, updateAccess);
   const [tank, setTank] = useState<TankOpenState | null>(null);
-  const [startWho, setStartWho] = useState<Who>("team");
+  // What the owner picked for a new film. Until they pick the team, the model of the model button does every job.
+  const [picked, setStartWho] = useState<Who | null>(null);
+  const startWho: Who = picked ?? "team";
+  const startMode: Who = picked ?? "alone";
   const makers = useConnections(!readOnly, tank !== null, () => void agent.refresh());
   // A new owner meets the makers once, on the page where films begin; later says no without choosing.
   const [later, setLater] = useState(false);
@@ -78,7 +81,8 @@ export function useStudioMakers({
   const team = useFilmTeam(
     stage === "films" ? null : chatFilmId,
     !readOnly,
-    (makers.connections ?? []).map(({ id, enabled }) => `${id} ${enabled}`).join(),
+    // A film without a team of its own has the picked model in every seat, so a new pick is a new team.
+    [...(makers.connections ?? []).map(({ id, enabled }) => `${id} ${enabled}`), agent.status?.chatAgent, agent.status?.model, agent.status?.effort].join(),
   );
   const maker = useMakerAndWish({ agent: agent.status, makers, chat, wish: team.open, readOnly });
   const { wish, wishWork, editing, teamEdits } = maker;
@@ -88,7 +92,7 @@ export function useStudioMakers({
 
   /** Opens the one Fish Tank window on the step that fits (team, or makers when one needs attention). */
   const openTank = useCallback((request: TankOpenRequest = {}) => {
-    const mode = request.mode ?? startWho;
+    const mode = request.mode ?? startMode;
     const solo = mode === "alone";
     const activeSeats = solo
       ? (maker.seat ? [maker.seat] : [])
@@ -101,7 +105,7 @@ export function useStudioMakers({
       canSwitchMode: request.canSwitchMode ?? true,
       ...(request.onMode ? { onMode: request.onMode } : {}),
     });
-  }, [makers.connections, maker.seat, startWho, team.team]);
+  }, [makers.connections, maker.seat, startMode, team.team]);
 
   const closeTank = useCallback(() => setTank(null), []);
   const setTankMode = useCallback((next: Who) => {
@@ -159,6 +163,8 @@ export function useStudioMakers({
     closeTank,
     setTankMode,
     startWho,
+    startMode,
+    teamPicked: picked === "team",
     setStartWho,
     setLater,
     firstStart,

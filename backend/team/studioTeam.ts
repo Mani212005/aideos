@@ -13,7 +13,7 @@ import { runSeat } from "../agentRun/seatRun";
 import { environment } from "../env";
 import { checkFilm } from "../filmCheck/studioCheck";
 import { takeBackAfterKill } from "../filmWatch/agentWrites";
-import { unbuiltOfChat } from "../studioChat/store";
+import { readConversation, unbuiltOfChat } from "../studioChat/store";
 import { speaking } from "../studioChat/speaking";
 import { listVideoPackages, resolvePackageDir } from "../videoPackageLoader";
 import { jobPrompt } from "./jobPrompt";
@@ -27,10 +27,11 @@ const CHECKERS: AgentId[] = ["agy", "claude", "codex"];
 let store: TeamStore | null = null;
 let runner: TeamRunner | null = null;
 
-/** The Studio server's team store: until the owner chooses, the maker that does the next task does every job, and another ticked one checks the film. */
+/** The Studio server's team store: until the owner chooses a team, the model they picked does every job of a film. */
 export function teamStore(): TeamStore {
   store ??= new TeamStore({
-    everyone: () => agentRunner().chatAgent() ?? { agent: "claude" },
+    // The same answer as the model button of that film gives: the owner's pick, else who its conversation is with.
+    everyone: (film) => agentRunner().chatAgent(film ? readConversation(film).session?.agent : undefined) ?? { agent: "claude" },
     // Only the owner's ticks count, never how a maker stands now: a job moves to nobody else by itself.
     checker: ({ agent }) => {
       const ticked = connectionManager().snapshot().filter(({ id, enabled }) => enabled && id !== agent);

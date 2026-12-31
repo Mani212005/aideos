@@ -426,6 +426,7 @@ export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport
             compact
             who={who}
             seat={seat}
+            team={team.team}
             trouble={trouble}
             connections={connections}
             onOpen={() => openTankForChat("team")}

@@ -11,6 +11,7 @@ import { ArrowLeft, X } from "lucide-react";
 import type { Film } from "../../src/dl/schema";
 import type { LineToRecord } from "../../backend/ownVoice";
 import type { VoiceBoothAttachResult } from "../../backend/audio/voiceBooth/boothTypes";
+import { whoWorksLine } from "./components/team/teamModels";
 import { PLACEHOLDER_FILM } from "./state/placeholderFilm";
 import { useFilmProject } from "./state/useFilmProject";
 import { useUndo } from "./state/useUndo";
@@ -170,7 +171,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const {
     agent, makers, chat, team, maker, chatFilmId, chatHidden, showChat,
     waitingScript, atWork, pictureVersion, changed, readyWords, setReadyWords,
-    agentSheetOpen, setAgentSheetOpen, tank, openTank, closeTank, setTankMode, startWho, setStartWho,
+    agentSheetOpen, setAgentSheetOpen, tank, openTank, closeTank, setTankMode, startWho, startMode, teamPicked, setStartWho,
     setLater, firstStart,
   } = studioMakers;
   const { name, seat, trouble, wish } = maker;
@@ -638,6 +639,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                             openTank({ step: "makers" });
                           }}
                           startingTeam={startingTeam}
+                          crew={team.team && seat ? whoWorksLine(team.team, makers.connections ?? []) : null}
                         />
                         {!readOnly && versions.open ? (
                           <VersionsShelf
@@ -712,14 +714,17 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         notify={notify}
                         agent={seat ? name : null}
                         who={startWho}
+                        teamPicked={teamPicked}
                         seat={seat}
                         team={team.team}
                         trouble={trouble}
                         connections={makers.connections ?? []}
-                        onOpenTeam={() => openTank({ step: "team", mode: startWho, onMode: setStartWho })}
+                        onOpenTeam={() => openTank({ step: "team", mode: startMode, onMode: setStartWho })}
                         onStarted={async (newFilm, forTeam, source) => {
                           if (!(await project.registerFilm(newFilm))) return false;
-                          const refused = forTeam === null ? null : await team.start(`Make a film from this:\n\n${forTeam}`, newFilm.id);
+                          // A team of several models works on a film only when the owner picked the team for it.
+                          const unpicked = forTeam === null || !teamPicked ? null : await team.adopt(newFilm.id);
+                          const refused = forTeam === null ? null : unpicked ?? await team.start(`Make a film from this:\n\n${forTeam}`, newFilm.id);
                           if (refused) notify("danger", refused);
                           if (forTeam !== null) showChat(true);
                           setStage(forTeam === null || refused ? "script" : "cut");
@@ -773,8 +778,8 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
               open={settingsOpen}
               filmTitle={stage === "films" ? "films" : (film.title || film.id)}
               onClose={() => setSettingsOpen(false)}
-              onOpenTeam={() => openTank({ step: "team", mode: startWho, onMode: setStartWho })}
-              onOpenConnections={() => openTank({ step: "makers", mode: startWho, onMode: setStartWho })}
+              onOpenTeam={() => openTank({ step: "team", mode: startMode, onMode: setStartWho })}
+              onOpenConnections={() => openTank({ step: "makers", mode: startMode, onMode: setStartWho })}
             />
           </div>
 
@@ -783,7 +788,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
               key={firstStart && !tank ? "first" : tank?.step ?? "team"}
               initialStep={tank?.step ?? "makers"}
               first={firstStart && !tank}
-              mode={tank?.mode ?? startWho}
+              mode={tank?.mode ?? startMode}
               canSwitchMode={tank?.canSwitchMode ?? true}
               onMode={setTankMode}
               team={team.team}
