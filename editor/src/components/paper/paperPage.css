@@ -983,6 +983,92 @@
   }
 }
 
+/* Who speaks: the two-way choice stands left of the main button, and on a narrow page above it. */
+.pp-record.pp-make {
+  width: auto;
+  min-width: 150px;
+  padding: 0 18px;
+  white-space: nowrap;
+}
+
+/* A whole sentence: it wraps and is never cut off. */
+.pp-voice:has(.pp-missing) {
+  flex-wrap: wrap;
+}
+
+.pp-missing {
+  white-space: normal;
+  line-height: 1.3;
+}
+
+/* Who speaks is information, not a success: no green. */
+.pp-voice .pp-speaks,
+.pp-voice .pp-missing {
+  color: var(--nb-ink-soft);
+}
+
+.pp-speaks {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The question is longer than a take: its buttons go below it when the page is narrow, and the footer grows. */
+.pp-foot:has(.pp-asks) {
+  height: auto;
+  min-height: 84px;
+  padding-block: 12px;
+}
+
+.pp-take.pp-asks {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.pp-question {
+  margin: 0;
+  font-size: 13px;
+  color: var(--nb-ink);
+  flex: 1 1 280px;
+}
+
+.pp-asks .pp-take-actions {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+@media (max-width: 720px) {
+  .pp-take-label.pp-named {
+    display: grid;
+    justify-self: end;
+    text-align: right;
+  }
+  .pp-named span {
+    display: none;
+  }
+}
+
+@media (max-width: 1280px) {
+  .pp-foot-choice .pp-mic-label {
+    display: none;
+  }
+}
+
+@media (max-width: 1000px) {
+  .pp-foot.pp-foot-choice {
+    height: auto;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 8px;
+    padding-block: 8px;
+  }
+  .pp-foot-choice .pp-voice {
+    grid-column: 1 / -1;
+    justify-content: center;
+  }
+  .pp-foot-choice .pp-record {
+    justify-self: start;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pp-frame *,
   .pp-frame *::before,

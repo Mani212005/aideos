@@ -43,16 +43,13 @@ interface PaperSettingsPopoverProps {
   voiceGroups: readonly VoiceGroupOption[];
   savedVoiceOnly: boolean;
   selectedVoice: string;
-  selectedVoiceLabel: string;
   onPickVoice: (voice: string) => void;
   voiceProblem: string | null;
   voiceReady: boolean;
   tryingVoice: boolean;
   onTryVoiceAgain: () => void;
   generating: boolean;
-  askToReplace: string | null;
-  onCancelReplace: () => void;
-  onSpeakScript: (replaceOwn?: boolean) => void;
+  onSpeakScript: () => void;
   onClose: () => void;
 }
 
@@ -82,15 +79,12 @@ export function PaperSettingsPopover({
   voiceGroups,
   savedVoiceOnly,
   selectedVoice,
-  selectedVoiceLabel,
   onPickVoice,
   voiceProblem,
   voiceReady,
   tryingVoice,
   onTryVoiceAgain,
   generating,
-  askToReplace,
-  onCancelReplace,
   onSpeakScript,
   onClose,
 }: PaperSettingsPopoverProps) {
@@ -284,27 +278,17 @@ export function PaperSettingsPopover({
         </div>
       )}
 
-      {askToReplace ? (
-        <div role="alert" data-testid="ask-replace-recording" className="flex flex-col gap-2 rounded-lg border border-line bg-sunken p-2.5 text-xs text-ink">
-          <p className="m-0 leading-relaxed">{askToReplace}</p>
-          <div className="flex flex-wrap gap-2">
-            <Button size="xs" tone="primary" onClick={onCancelReplace}>Keep my recording</Button>
-            <Button size="xs" tone="ghost" onClick={() => onSpeakScript(true)}>Replace with {selectedVoiceLabel}</Button>
-          </div>
-        </div>
-      ) : (
-        <Button
-          size="sm"
-          tone="default"
-          disabled={readOnly || generating || isRecording || !hasText}
-          onClick={() => onSpeakScript(false)}
-          data-testid="pp-make-voice"
-          className="w-full justify-center"
-        >
-          {generating ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Volume2 className="h-3.5 w-3.5" aria-hidden />}
-          <span>{generating ? "Making voice..." : "Make voice from script"}</span>
-        </Button>
-      )}
+      <Button
+        size="sm"
+        tone="default"
+        disabled={readOnly || generating || isRecording || !hasText}
+        onClick={onSpeakScript}
+        data-testid="pp-make-voice"
+        className="w-full justify-center"
+      >
+        {generating ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Volume2 className="h-3.5 w-3.5" aria-hidden />}
+        <span>{generating ? "Making voice..." : "Make voice from script"}</span>
+      </Button>
     </aside>
   );
 }

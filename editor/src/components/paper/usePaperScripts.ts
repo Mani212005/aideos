@@ -12,7 +12,7 @@ import { isDesigned } from "../../../../backend/scriptToFilm";
 import { voiceTrouble } from "../../../../backend/voiceTrouble";
 import { answerOf, reply } from "../../state/ask";
 import { useFilmSave } from "../../state/FilmSaveContext";
-import { buildScenes, speakScript, storeScript, undoShortScenes, voiceOf } from "../../state/narration";
+import { buildScenes, previewScript, speakScript, wakeVoice, storeScript, undoShortScenes, voiceOf } from "../../state/narration";
 import { readScriptFile } from "../../state/readStory";
 import { isKnownVoice, VOICE_GROUPS, voiceLabelOf } from "../../state/voiceCatalog";
 import {
@@ -23,6 +23,15 @@ import {
 } from "./paperModel";
 
 export type ScriptShape = "long" | "reel";
+
+/** A voice that was made and waits to be listened to. It goes when the script or the voice changes, so what is used is what was heard. */
+export interface MadeVoice {
+  id: string;
+  script: string;
+  voice: string;
+  url: string;
+  durationSec: number;
+}
 
 interface NarrationApiReply {
   revision: string;
@@ -120,6 +129,8 @@ export function usePaperScripts({
   const [tryingVoice, setTryingVoice] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [askToReplace, setAskToReplace] = useState<string | null>(null);
+  const [made, setMade] = useState<Record<ScriptShape, MadeVoice | null>>({ long: null, reel: null });
+  const [making, setMaking] = useState<"waking" | "speaking" | null>(null);
   const [buildingScenes, setBuildingScenes] = useState(false);
   const [askRebuild, setAskRebuild] = useState(false);
   const [shortSnapshotUndoCount, setShortSnapshotUndoCount] = useState(0);
@@ -489,7 +500,13 @@ export function usePaperScripts({
     setTryingVoice(false);
   }, [activeShape, refreshNarration]);
 
-  const handleSpeakScript = useCallback(async (replaceOwn = false) => {
+  const discardMadeVoice = useCallback(() => {
+    setAskToReplace(null);
+    setMade((before) => ({ ...before, [activeShape]: null }));
+  }, [activeShape]);
+
+  /** Wakes the owner's voice if it sleeps and speaks the open script, to be listened to. */
+  const makeVoice = useCallback(async () => {
     setAskToReplace(null);
     const shape = activeShape;
     const serialized = serializePaperDoc(docsRef.current[shape]);
@@ -497,15 +514,42 @@ export function usePaperScripts({
       onNotify("warn", "Write at least one line first.");
       return;
     }
+    const filmId = filmRef.current.id;
+    try {
+      if (dirtyRef.current[shape]) await saveShapeNow(shape);
+      if (selectedVoice.startsWith("vcd-")) {
+        setMaking("waking");
+        await wakeVoice();
+      }
+      setMaking("speaking");
+      const spoken = await previewScript(filmId, serialized, selectedVoice, shape);
+      if (filmRef.current.id !== filmId) return;
+      setMade((before) => ({ ...before, [shape]: { id: `voice-${Date.now()}`, script: serialized, voice: selectedVoice, url: `data:audio/wav;base64,${spoken.audioBase64}`, durationSec: spoken.durationSec } }));
+    } catch (err) {
+      onNotify("danger", err instanceof Error ? err.message : "Could not make the voice.");
+    } finally {
+      setMaking(null);
+    }
+  }, [activeShape, onNotify, saveShapeNow, selectedVoice]);
+
+  /** Makes the voice the film's own, after the owner listened. Answers null when the film did not take it. */
+  const handleSpeakScript = useCallback(async (replaceOwn = false): Promise<{ teamRefused?: string } | null> => {
+    setAskToReplace(null);
+    const shape = activeShape;
+    const serialized = serializePaperDoc(docsRef.current[shape]);
+    if (!serialized.trim()) {
+      onNotify("warn", "Write at least one line first.");
+      return null;
+    }
     setGenerating(true);
     try {
       if (dirtyRef.current[shape]) {
         await saveShapeNow(shape);
       }
-      const { ok, status, data } = await speakScript(filmRef.current.id, serialized, selectedVoice, replaceOwn, shape);
+      const { ok, status, data } = await speakScript(filmRef.current.id, serialized, selectedVoice, replaceOwn, shape, true);
       if (status === 409 && data.code === "own_recording") {
         setAskToReplace(data.error);
-        return;
+        return null;
       }
       if (status === 422 && (data.code === "short_scenes_mismatch" || data.needsScenes)) {
         setStatusBanner({
@@ -514,11 +558,11 @@ export function usePaperScripts({
           design: true,
           designShape: "reel",
         });
-        return;
+        return null;
       }
       if (data.code === "voice_not_used") {
         onNotify("danger", data.error);
-        return;
+        return null;
       }
       if (!ok) throw new Error([data.error || "Voice generation failed", data.detail].filter(Boolean).join(" "));
 
@@ -559,8 +603,11 @@ export function usePaperScripts({
       }
       setDirty((prev) => ({ ...prev, [shape]: false }));
       void refreshNarration(shape, true);
+      setMade((before) => ({ ...before, [shape]: null }));
+      return data.needsScenes ? null : { teamRefused: (data as { teamRefused?: string }).teamRefused };
     } catch (err) {
       onNotify("danger", voiceProblem || (err instanceof Error ? err.message : "Could not make the voice."));
+      return null;
     } finally {
       setGenerating(false);
     }
@@ -608,6 +655,10 @@ export function usePaperScripts({
     askToReplace,
     setAskToReplace,
     handleSpeakScript,
+    madeVoice: made[activeShape]?.script === serializedByShape[activeShape] && made[activeShape]?.voice === selectedVoice ? made[activeShape] : null,
+    making,
+    makeVoice,
+    discardMadeVoice,
     statusBanner,
     setStatusBanner,
   };

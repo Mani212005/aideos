@@ -12,7 +12,11 @@ import { Spinner } from "../ui";
 import { formatClock, padLineNumber } from "./paperModel";
 
 interface PaperTakeBarProps {
-  take: ProcessedTake;
+  take: Pick<ProcessedTake, "takeId" | "rawUrl" | "masterUrl"> & { metrics: Pick<ProcessedTake["metrics"], "rawDurationSec" | "masterDurationSec"> };
+  /** Set for a made voice: there is no recording to polish, and going back drops it. */
+  voiceName?: string;
+  /** Asked before this voice replaces the owner's own recording. */
+  replaceQuestion?: { text: string; onKeep: () => void; onReplace: () => void };
   takeNumber: number;
   filmName: string;
   teamWaits: boolean;
@@ -52,6 +56,8 @@ function seedWaveBars(seed: string): Array<{ raw: number; master: number }> {
 export function PaperTakeBar({
   take,
   takeNumber,
+  voiceName,
+  replaceQuestion,
   filmName,
   teamWaits,
   compareMode,
@@ -124,6 +130,18 @@ export function PaperTakeBar({
 
   const progressRatio = duration > 0 ? currentTime / duration : 0;
 
+  if (replaceQuestion) {
+    return (
+      <div className="pp-take pp-asks" role="alert" data-testid="ask-replace-recording">
+        <p className="pp-question">{replaceQuestion.text}</p>
+        <div className="pp-take-actions">
+          <button type="button" className="pp-btn" onClick={replaceQuestion.onReplace}>Replace with {voiceName}</button>
+          <button type="button" className="pp-primary" onClick={replaceQuestion.onKeep}>Keep my recording</button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="pp-take" data-testid="pp-take-bar">
       <audio
@@ -144,9 +162,9 @@ export function PaperTakeBar({
         }}
       />
 
-      <div className="pp-take-label">
-        <strong>Take {padLineNumber(takeNumber)}</strong>
-        <span>{attached ? "In use" : "Polish"}</span>
+      <div className={voiceName ? "pp-take-label pp-named" : "pp-take-label"}>
+        <strong>{voiceName ?? `Take ${padLineNumber(takeNumber)}`}</strong>
+        <span>{attached ? "In use" : voiceName ? "Listen first" : "Polish"}</span>
       </div>
 
       <div className="pp-seek">
@@ -184,7 +202,7 @@ export function PaperTakeBar({
         </span>
       </div>
 
-      <div className="pp-selector" role="group" aria-label="Polish">
+      {voiceName ? <span /> : <div className="pp-selector" role="group" aria-label="Polish">
         <button
           type="button"
           aria-pressed={compareMode === "raw"}
@@ -200,7 +218,7 @@ export function PaperTakeBar({
           <Sparkles className="h-3.5 w-3.5 text-select" aria-hidden />
           <span>Studio Master</span>
         </button>
-      </div>
+      </div>}
 
       <div className="pp-take-actions">
         <button
@@ -208,11 +226,11 @@ export function PaperTakeBar({
           className="pp-btn"
           disabled={attaching}
           onClick={onRetake}
-          aria-label="Retake"
-          title="Record another take (this one stays saved)"
+          aria-label={voiceName ? "Back" : "Retake"}
+          title={voiceName ? "Go back to the script" : "Record another take (this one stays saved)"}
         >
           <RotateCcw className="h-4 w-4" aria-hidden />
-          <span className="pp-retake-label">Retake</span>
+          <span className="pp-retake-label">{voiceName ? "Back" : "Retake"}</span>
         </button>
 
         {attached ? (
