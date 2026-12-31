@@ -6,14 +6,18 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { deliveryTimeline } from "../../src/dl/delivery";
 import { connectionManager } from "../agentRun/connections";
 import { CONNECTION_LABEL, type AgentId } from "../agentRun/connectionTypes";
 import { agentRunner, RUN_LIMITS } from "../agentRun/runner";
 import { runSeat } from "../agentRun/seatRun";
 import { environment } from "../env";
 import { checkFilm } from "../filmCheck/studioCheck";
+import { lastCheckWaitsSentence } from "../diskRoom";
+import { readPackageFilm } from "../pipeline/filmStore";
+import { readReelFilm } from "../reelCut/store";
 import { takeBackAfterKill } from "../filmWatch/agentWrites";
-import { unbuiltOfChat } from "../studioChat/store";
+import { readConversation, unbuiltOfChat } from "../studioChat/store";
 import { speaking } from "../studioChat/speaking";
 import { listVideoPackages, resolvePackageDir } from "../videoPackageLoader";
 import { jobPrompt } from "./jobPrompt";
@@ -27,10 +31,11 @@ const CHECKERS: AgentId[] = ["agy", "claude", "codex"];
 let store: TeamStore | null = null;
 let runner: TeamRunner | null = null;
 
-/** The Studio server's team store: until the owner chooses, the maker that does the next task does every job, and another ticked one checks the film. */
+/** The Studio server's team store: until the owner chooses a team, the model they picked does every job of a film. */
 export function teamStore(): TeamStore {
   store ??= new TeamStore({
-    everyone: () => agentRunner().chatAgent() ?? { agent: "claude" },
+    // The same answer as the model button of that film gives: the owner's pick, else who its conversation is with.
+    everyone: (film) => agentRunner().chatAgent(film ? readConversation(film).session?.agent : undefined) ?? { agent: "claude" },
     // Only the owner's ticks count, never how a maker stands now: a job moves to nobody else by itself.
     checker: ({ agent }) => {
       const ticked = connectionManager().snapshot().filter(({ id, enabled }) => enabled && id !== agent);
@@ -57,6 +62,16 @@ function busyWith(film: string): string | null {
   return running?.filmId === film ? `${running.agentLabel} is working on this film now. The team can start afterwards.` : null;
 }
 
+// How long the film is in one of its shapes, or undefined while that cannot be told.
+function filmSeconds(film: string, format: "long" | "reel"): number | undefined {
+  try {
+    const doc = format === "reel" ? readReelFilm(film) : readPackageFilm(film);
+    return doc ? deliveryTimeline(doc, format).totalFrames / doc.fps : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The Studio server's teams at work. */
 export function teamRunner(): TeamRunner {
   runner ??= new TeamRunner({
@@ -71,6 +86,7 @@ export function teamRunner(): TeamRunner {
     busyWith,
     prompt: jobPrompt,
     checkFilm,
+    roomShort: (film, format) => lastCheckWaitsSentence(filmSeconds(film, format)),
   });
   return runner;
 }

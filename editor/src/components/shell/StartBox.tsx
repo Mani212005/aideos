@@ -18,6 +18,7 @@ import { clipProgress, startFromRawClip } from "../../state/rawClipRequests";
 import { startFilm } from "../../state/startFilm";
 import { TeamButton, type Who } from "../team/TeamButton";
 import { blindStoryboardSeats, type BlindStoryboardSeat } from "../team/teamModels";
+import { useRoomShort } from "../../state/useRoomShort";
 import { Button, Note, Spinner, Textarea } from "../ui";
 import { STORYBOARD_DRAG_MIME, StoryboardStrip, type StoryboardDraftPicture } from "./StoryboardStrip";
 import { VisionForm, finishedVision, type VisionDraft } from "./VisionForm";
@@ -29,6 +30,8 @@ export interface StartBoxProps {
   agent: string | null;
   /** Whether a new film starts with the team or one agent. */
   who: Who;
+  /** True once the owner picked the team for this film; until then the picked model does every job. */
+  teamPicked: boolean;
   /** The current single-agent seat, shown on the team button in One agent mode. */
   seat: Seat | null;
   /** The usual team seats, used to warn honestly when a seat cannot look at storyboard pictures. */
@@ -72,7 +75,7 @@ function formatBlindWarning(who: Who, seats: readonly BlindStoryboardSeat[]): st
 }
 
 /** The story field (or a dropped raw clip of yourself), the questions that follow an idea, and the Start button. */
-export function StartBox({ filmIds, agent, who, seat, team = null, trouble, connections, onStarted, onOpenTeam }: StartBoxProps) {
+export function StartBox({ filmIds, agent, who, teamPicked, seat, team = null, trouble, connections, onStarted, onOpenTeam }: StartBoxProps) {
   const [story, setStory] = useState("");
   const [draft, setDraft] = useState<VisionDraft>({});
   const [clipFile, setClipFile] = useState<File | null>(null);
@@ -116,9 +119,11 @@ export function StartBox({ filmIds, agent, who, seat, team = null, trouble, conn
   const hasStory = story.trim() !== "";
   const hasIdea = hasStory || storyboard.length > 0;
   const canStart = clipFile ? clipConsent : Boolean(hasIdea && vision);
+  // What the model button says is what will work on the film.
+  const shown: Who = who === "team" && teamPicked ? "team" : "alone";
   const blindSeats = useMemo(
-    () => (agent && storyboard.length > 0 && !clipFile ? blindStoryboardSeats(who, seat, team, connections) : []),
-    [agent, storyboard.length, clipFile, who, seat, team, connections],
+    () => (agent && storyboard.length > 0 && !clipFile ? blindStoryboardSeats(shown, seat, team, connections) : []),
+    [agent, storyboard.length, clipFile, shown, seat, team, connections],
   );
 
   const attachClip = (file: File | null | undefined) => {
@@ -213,6 +218,7 @@ export function StartBox({ filmIds, agent, who, seat, team = null, trouble, conn
   }, [job]);
 
   // Makes the film from either the dropped raw clip or the typed idea, or shows why it failed.
+  const roomShort = useRoomShort();
   const start = async () => {
     if (!canStart || busy) return;
     setBusy(true);
@@ -357,9 +363,9 @@ export function StartBox({ filmIds, agent, who, seat, team = null, trouble, conn
       {blindSeats.length > 0 ? (
         <Note tone="warn" role="status" data-testid="storyboard-no-vision-warning">
           <div className="flex flex-wrap items-center justify-between gap-2 font-sans">
-            <span className="min-w-0 flex-1">{formatBlindWarning(who, blindSeats)}</span>
+            <span className="min-w-0 flex-1">{formatBlindWarning(shown, blindSeats)}</span>
             <Button type="button" tone="default" size="xs" className="shrink-0" disabled={busy} onClick={onOpenTeam}>
-              {who === "team" ? "Change team" : "Change model"}
+              {shown === "team" ? "Change team" : "Change model"}
             </Button>
           </div>
         </Note>
@@ -407,7 +413,7 @@ export function StartBox({ filmIds, agent, who, seat, team = null, trouble, conn
       <div className="flex flex-wrap items-center justify-end gap-3">
         <div className="mr-auto flex min-w-0 flex-wrap items-center gap-2">
           {agent && !clipFile ? (
-            <TeamButton who={who} seat={seat} trouble={trouble} connections={connections} onOpen={onOpenTeam} />
+            <TeamButton who={shown} team={team} seat={seat} trouble={trouble} connections={connections} onOpen={onOpenTeam} />
           ) : null}
           {!clipFile ? (
             <Button
@@ -437,6 +443,7 @@ export function StartBox({ filmIds, agent, who, seat, team = null, trouble, conn
           ) : null}
         </div>
         {!clipFile && hasIdea && !vision ? <p role="status" className="text-xs text-ink-mute">Pick a channel and a voice to start.</p> : null}
+        {roomShort ? <p role="status" className="text-xs text-warn" data-testid="start-room">{roomShort}</p> : null}
         {clipFile && !clipConsent ? <p role="status" className="text-xs text-ink-mute">Tick the consent box to start.</p> : null}
         <Button type="submit" tone="primary" size="lg" className="min-w-28" disabled={busy || !canStart} data-testid="start-submit-btn">
           {busy ? <Spinner /> : <ArrowRight size={18} aria-hidden />}

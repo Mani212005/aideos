@@ -44,27 +44,27 @@ async function studio(t: test.TestContext, film: string) {
   return { ask, owner, file: path.join(folder, "team.json") };
 }
 
-test("Team: a film starts with one maker for everything, follows the usual team, and keeps its own once the owner chose one", async (t) => {
+test("Team: the model the owner picked does every job until they choose a team for this film", async (t) => {
   const { ask, file } = await studio(t, "team-own");
-  assert.deepEqual((await ask("films/team-own/team")).body, { team: all({ agent: "codex", model: "big" }), usual: true, stops: AT_START });
+  assert.deepEqual((await ask("films/team-own/team")).body, { team: all({ agent: "codex", model: "big" }), chosen: false, stops: AT_START });
   assert.ok(!fs.existsSync(file), "reading writes nothing");
 
+  // A saved usual team with other models is not used by a film the owner did not choose it for.
   const usual = { ...all({ agent: "claude" }), pictures: { agent: "agy" } satisfies Seat };
   assert.deepEqual((await ask("team/usual", { team: usual })).body, { team: usual });
+  assert.deepEqual((await ask("films/team-own/team")).body.team, all({ agent: "codex", model: "big" }));
+
+  // Only the stops change: the film still has no team of its own.
+  const stops = { afterScript: false, beforeExport: true };
+  assert.deepEqual((await ask("films/team-own/team", { stops })).body, { team: all({ agent: "codex", model: "big" }), chosen: false, stops });
+
+  // Choosing the usual team for this film keeps it, also when the usual one changes later.
+  assert.deepEqual((await ask("films/team-own/team", { usual: true })).body, { team: usual, chosen: true, stops });
+  await ask("team/usual", { team: all({ agent: "opencode" }) });
   assert.deepEqual((await ask("films/team-own/team")).body.team, usual);
 
-  // Only the stops change: the film goes on following the usual team.
-  const stops = { afterScript: false, beforeExport: true };
-  assert.deepEqual((await ask("films/team-own/team", { stops })).body, { team: usual, usual: true, stops });
-  await ask("team/usual", { team: all({ agent: "agy" }) });
-  assert.deepEqual((await ask("films/team-own/team")).body.team, all({ agent: "agy" }));
-
   const own = { ...all({ agent: "claude" }), review: { agent: "codex", model: "big", effort: "high" } satisfies Seat };
-  assert.deepEqual((await ask("films/team-own/team", { team: own, usual: false })).body, { team: own, usual: false, stops }, "the stops stay");
-  await ask("team/usual", { team: all({ agent: "opencode" }) });
-  assert.deepEqual((await ask("films/team-own/team")).body.team, own, "a team of its own does not follow the usual one");
-
-  assert.deepEqual((await ask("films/team-own/team", { usual: true })).body, { team: all({ agent: "opencode" }), usual: true, stops });
+  assert.deepEqual((await ask("films/team-own/team", { team: own })).body, { team: own, chosen: true, stops }, "the stops stay");
 });
 
 test("Team: what cannot be saved is refused in a sentence and changes nothing", async (t) => {
@@ -98,5 +98,5 @@ test("Team: a damaged team.json is said and not replaced by another team, and ch
   assert.equal(answer.status, 500);
   assert.match(answer.body.error, /damaged.*Choose the team again/);
   assert.equal((await ask("films/team-damaged/team", { team: all({ agent: "agy" }) })).status, 200);
-  assert.deepEqual((await ask("films/team-damaged/team")).body, { team: all({ agent: "agy" }), usual: false, stops: AT_START });
+  assert.deepEqual((await ask("films/team-damaged/team")).body, { team: all({ agent: "agy" }), chosen: true, stops: AT_START });
 });

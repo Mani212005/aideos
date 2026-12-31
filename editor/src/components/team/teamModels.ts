@@ -16,7 +16,7 @@ import {
   type ConnectionModel,
   type Job,
 } from "../../../../backend/agentRun/connectionTypes";
-import { JOB_LABEL, type Seat, type Team } from "../../../../backend/team/types";
+import { JOB_LABEL, JOBS, type Seat, type Team } from "../../../../backend/team/types";
 
 /** Maximum number of featured model bubbles shown before "All N models". */
 const FEATURED_MODEL_COUNT = 3;
@@ -288,6 +288,17 @@ export function displaySeat(seat: Seat, connections: readonly Connection[]): Sea
     ...(entry?.noVision ? { noVision: true as const } : {}),
     shortened: Boolean(rawFull && shortModel !== rawFull),
   };
+}
+
+/** Who will do the jobs of a film, in a sentence shown before the owner starts them. */
+export function whoWorksLine(team: Team, connections: readonly Connection[]): string {
+  const named = JOBS.map((job) => {
+    const { makerName, shortModel } = displaySeat(team[job], connections);
+    return { job, name: shortModel ? `${makerName} \u00b7 ${shortModel}` : makerName };
+  });
+  return new Set(named.map(({ name }) => name)).size === 1
+    ? `${named[0].name} does every job of this film.`
+    : `This film's team: ${named.map(({ job, name }) => `${JOB_LABEL[job]} ${name}`).join(", ")}.`;
 }
 
 /** Jobs in a team that plan or draw from the owner's storyboard pictures. */

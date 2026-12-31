@@ -29,6 +29,7 @@ import { handleTestSwimRoute } from "./routes/testSwim";
 import { handleMediaRoute } from "./routes/media";
 import { handleFilmsRoute, handleProjectsRoute } from "./routes/projects";
 import { handleRawClipRoute } from "./routes/rawClip";
+import { handleRoomRoute } from "./routes/room";
 import { handleScriptsRoute } from "./routes/scripts";
 import { handleStoryboardRoute } from "./routes/storyboard";
 import { handleVersionsRoute } from "./routes/versions";
@@ -128,6 +129,7 @@ export function setupApiMiddlewares(server: StudioServer): void {
     if (handleConnectionRoute(req, res, url, { readBody, sendJson, isLocal: isLocalStudioPage })) return;
     if (handleTeamRoute(req, res, url, { readBody, sendJson, isLocal: isLocalStudioPage })) return;
     if (handleAgentRoute(req, res, url)) return;
+    if (handleRoomRoute(req, res, url)) return;
 
         // Enable byte-range streaming and caching for audio media to prevent playback stutter
         if (url.endsWith('.wav')) {

@@ -10,7 +10,7 @@ import { handleApprovalRoute } from "../filmApproval/routes";
 import type { StudioRouteDeps } from "../server/http";
 import { MAX_CHAT_TEXT } from "../studioChat/types";
 import { DISK_FULL_MESSAGE, isDiskFullError } from "./recordedIntent";
-import { tryUseRecordedTake } from "./recordedAnswer";
+import { tryUseRecordedTake, shapeTakeOf } from "./recordedAnswer";
 import { teamRunner, teamStore } from "./studioTeam";
 import type { TeamRunner } from "./teamRunner";
 import { stopsSchema, TeamRefusal, teamSchema, type TeamStore } from "./teamStore";
@@ -36,7 +36,7 @@ const EVENTS = /^\/api\/films\/([^/]+)\/work\/events$/;
 
 const words = z.string().trim().min(1).max(MAX_CHAT_TEXT);
 const usualBody = z.strictObject({ team: teamSchema });
-// `usual` as the Studio was told it may come back with the team it belongs to; only on its own does it mean "follow the usual team".
+// `usual` on its own means "I choose my usual team for this film"; beside a team it says nothing.
 const filmBody = z.strictObject({ team: teamSchema.optional(), usual: z.boolean().optional(), stops: stopsSchema.optional() });
 const workBody = z.strictObject({ text: words, job: z.enum(JOBS).optional(), scriptAccepted: z.literal(true).optional() });
 // A plain yes comes as `done`; after a script it carries the mark of the words the owner read.
@@ -96,7 +96,7 @@ const ADDRESSES: Address[] = [
     methods: {
       POST: async ({ film, id, body, runner }) => {
         const answer = understood(answerBody, await body());
-        return [200, { work: "done" in answer ? runner().agree(film, id, answer.scriptRev) : await runner().answerWithRecording(film, id, answer.text, tryUseRecordedTake) }];
+        return [200, { work: "done" in answer ? runner().agree(film, id, answer.scriptRev) : await runner().answerWithRecording(film, id, answer.text, tryUseRecordedTake, shapeTakeOf) }];
       },
     },
   },

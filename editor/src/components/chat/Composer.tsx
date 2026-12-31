@@ -199,7 +199,7 @@ export function Composer({ film, agentName, disabled, busy, comments, forTeam, p
             {references.map((picture, index) => (
               <li key={`${index}-${picture.length}`} className="relative">
                 <img src={picture} alt={`Picture ${index + 1}`} className="h-14 w-14 rounded-lg border border-line object-cover" />
-                <button type="button" aria-label={`Leave out picture ${index + 1}`} onClick={() => setReferences((held) => held.filter((_, at) => at !== index))} className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-line bg-paper-2 text-ink">
+                <button type="button" aria-label={`Leave out picture ${index + 1}`} onClick={() => { setProblem(null); setReferences((held) => held.filter((_, at) => at !== index)); }} className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-line bg-paper-2 text-ink">
                   <X className="h-3 w-3" aria-hidden />
                 </button>
               </li>

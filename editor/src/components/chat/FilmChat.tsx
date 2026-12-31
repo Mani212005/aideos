@@ -142,7 +142,7 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
   const elapsed = useElapsed(message.startedAt, working);
   const { change, moment } = message;
   const references = message.pictures.filter((picture) => picture.kind === "reference");
-  const quiet = message.state === "answered" && !change && !message.choices?.length && !message.spoken && !message.offered;
+  const quiet = message.state === "answered" && !message.toTeam && !change && !message.choices?.length && !message.spoken && !message.offered;
   return (
     <li className="flex flex-col gap-3" data-chat-state={message.state}>
       {newcomer ? <p data-testid="chat-takes-over" className="text-center font-sans text-xs text-ink-soft">{newcomer} answers from here</p> : null}
@@ -168,6 +168,7 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
         </div>
       ) : null}
 
+      {message.atTeam === "unread" ? <p data-testid="chat-team-unread" className="font-sans text-sm text-ink-soft">Your team reads this at its next step.</p> : null}
       {message.state === "waiting" ? <p className="font-sans text-sm text-ink-soft">Waits until {name} is done with the message before.</p> : null}
       {working ? (
         <div role="status" className="flex items-center gap-3 rounded-lg border border-line p-3 font-sans text-sm">
@@ -278,13 +279,27 @@ export interface FilmChatProps {
 export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport, maker, connections, onSeat, film, comments, onSee, onOpenScript, onWatch, onUndo, onRecord, onClose }: FilmChatProps) {
   const { name, seat, trouble, connecting, missing, wish: open, asking, teamWorks, chatTone, word } = maker;
   const { busy } = chat;
-  const [problem, setProblem] = useState<string | null>(null);
+  // A notice given while the team worked is gone once it stops: it may no longer be true.
+  const [notice, setNotice] = useState<{ text: string; teamWorked: boolean } | null>(null);
+  const problem = notice && !(notice.teamWorked && !teamWorks) ? notice.text : null;
+  const setProblem = (text: string | null) => setNotice(text ? { text, teamWorked: teamWorks } : null);
   // While a wish is open the owner talks to the team, unless they chose the one agent. Comments always go to the one agent.
   const [chosen, setChosen] = useState<Who | null>(null);
   const { wishes } = team;
   const openId = open?.lead.id;
   useEffect(() => setChosen(null), [openId]);
-  const who: Who = comments.waiting.length > 0 ? "alone" : chosen ?? (open ? "team" : "alone");
+  // While the team works only it can take words, so the field says so.
+  const who: Who = comments.waiting.length > 0 ? "alone" : teamWorks ? "team" : chosen ?? (open ? "team" : "alone");
+
+  // Whether the team has read a message changes with its work, so the conversation is read again as soon as that moves.
+  const { refresh } = chat;
+  const teamAt = wishes.map(({ lead }) => `${lead.id}:${lead.state}`).join();
+  const unread = chat.messages.some(({ atTeam }) => atTeam !== undefined);
+  useEffect(() => {
+    if (unread) void refresh();
+  }, [teamAt, unread, refresh]);
+  // What was written to a wish of the team stands with that wish, above what came of it.
+  const toldTo = (id: string) => chat.messages.filter(({ toTeam }) => toTeam === id);
 
   const latest = chat.messages[chat.messages.length - 1];
   const { log, content } = useFollowDown(`${latest?.id} ${wishes[wishes.length - 1]?.lead.id} ${asking?.id}`);
@@ -300,8 +315,10 @@ export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport
   /** Sends a message to the one agent, or the words to the team: as the answer it waits for, or as a wish. */
   const send = async (draft: DraftMessage): Promise<string | null> => {
     if (who === "alone" && !ASKS_TEAM.test(draft.text)) return chat.send(draft);
-    if (draft.pictures.some(({ kind }) => kind === "reference")) return `The team takes words only. Take your pictures out, or give this to ${name} alone.`;
+    if (draft.pictures.some(({ kind }) => kind === "reference")) return teamWorks ? "The team takes words only. Take your pictures out, then send." : `The team takes words only. Take your pictures out, or give this to ${name} alone.`;
     if (who === "team" && asking) return team.answer(asking.id, draft.text);
+    // A wish is open: the words go to its Lead instead of becoming another wish.
+    if (open) return chat.send({ ...draft, toTeam: true });
     // "Let the team do it" alone means what was asked before.
     const wish = ONLY_ASKS.test(draft.text.trim()) && latest ? latest.text : draft.text;
     return team.start(wish);
@@ -391,9 +408,11 @@ export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport
           </div>
         ) : null}
         <ul className="flex flex-col gap-6">
-          {inOrder(chat.messages, wishes).map((entry) => "wish" in entry ? (
+          {inOrder(chat.messages.filter(({ toTeam }) => !wishes.some(({ lead }) => lead.id === toTeam)), wishes).map((entry) => "wish" in entry ? (
             <li key={entry.wish.lead.id} className="flex flex-col gap-3">
-              {[entry.wish.lead.what, ...answersIn(entry.wish)].map((text, at) => <OwnWords key={at} copy={text}><p className="whitespace-pre-wrap break-words">{text}</p></OwnWords>)}
+              {/* A wish made of a message alone is shown as that message. */}
+              {[...(toldTo(entry.wish.lead.id).some(({ text }) => entry.wish.lead.what.startsWith(text)) ? [] : [entry.wish.lead.what]), ...answersIn(entry.wish)].map((text, at) => <OwnWords key={at} copy={text}><p className="whitespace-pre-wrap break-words">{text}</p></OwnWords>)}
+              {toldTo(entry.wish.lead.id).length > 0 ? <ul className="flex flex-col gap-3">{toldTo(entry.wish.lead.id).map((message) => messageRow(message, chat.messages.indexOf(message)))}</ul> : null}
               <TeamCard
                 filmId={film.id}
                 wish={entry.wish}
@@ -426,6 +445,7 @@ export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport
             compact
             who={who}
             seat={seat}
+            team={team.team}
             trouble={trouble}
             connections={connections}
             onOpen={() => openTankForChat("team")}

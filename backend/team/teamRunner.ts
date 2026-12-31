@@ -24,7 +24,7 @@ import { DISK_FULL_MESSAGE, isDiskFullError, saysRecorded, type RecordedAnswerOu
 import { recordingsNote, refuseYes, scriptQuestion, scriptStop, markVoiceless } from "./scriptStop";
 import { earlierFaults, LEAVE_THEM, leaveQuestion, noteSeen, openLines, ownerLeaves, type Seen, type SeenFault } from "./seenFaults";
 import { TeamRefusal, type TeamStore } from "./teamStore";
-import { JOB_LABEL, type FilmCheck, type ScriptStop, type Seat, type Work } from "./types";
+import { JOB_LABEL, type FilmCheck, type ScriptStop, type Seat, type Shape, type Work } from "./types";
 import { copiesOf, isUnfinished, loadWork, saveWork, STUDIO_CLOSED, unbuiltOf } from "./workStore";
 
 /** The most lines one job hands to the next; empty ones do not count. */
@@ -44,6 +44,11 @@ const CHECK_WAIT_MS = 25 * 1000;
 
 /** What the owner is asked before the export. */
 const EXPORT_QUESTION = "The team has stopped so you can look at the film. Export it when you like it, or say what should change.";
+/** What stands with the second shape while the first is made. */
+const AFTER_OTHER: Record<Shape, string> = { long: "Starts after the Short", reel: "Starts after the wide film" };
+
+/** Uses the owner's waiting recording of one shape, and says whether that shape now speaks with it. */
+export type AttachShapeTake = (film: string, shape: Shape) => Promise<boolean>;
 
 /** Why a maker cannot work now, and who could. */
 export interface SeatRefusal {
@@ -65,6 +70,8 @@ export interface TeamRunnerDeps {
   busyWith: (film: string) => string | null;
   prompt: (film: string, work: Work) => string;
   checkFilm: typeof checkFilm;
+  /** The sentence for a check that has to wait for room on the disk, or null when there is room. */
+  roomShort?: (film: string, format: FilmCheck["format"]) => string | null;
   /** Attaches the newest usable recording when the owner says in chat that they recorded it. */
   useRecording?: (film: string) => Promise<RecordedAnswerOutcome>;
   tmpDir?: string;
@@ -102,6 +109,10 @@ interface Task {
   told?: boolean;
   /** Of a Lead: it ended its turn and is called again when its jobs are over. */
   awaits?: boolean;
+  /** Set when the disk had no room to draw the film: this work goes on once there is. */
+  needsRoom?: FilmCheck["format"];
+  /** Of a Lead: the messages the owner wrote that no turn of it has read yet. */
+  unread?: Set<string>;
   /** Of a Lead: how many jobs it gave since the owner last said something. */
   given?: number;
   /** Of a Lead: a script the owner has not agreed to yet. */
@@ -194,6 +205,8 @@ export class TeamRunner {
     options?: {
       scriptAccepted?: true;
       useRecording?: (film: string) => Promise<RecordedAnswerOutcome>;
+      makes?: Shape;
+      after?: string;
     },
   ): Promise<Work> {
     const tasks = this.of(film);
@@ -222,6 +235,8 @@ export class TeamRunner {
       what,
       ...(by ? { by } : {}),
       ...(scriptAccepted ? { scriptAccepted: true } : {}),
+      ...(options?.makes ? { makes: options.makes } : {}),
+      ...(options?.after ? { after: options.after, now: AFTER_OTHER[options.makes ?? "reel"] } : {}),
     };
     tasks.push({ film, work, seen: new Map() });
     this.changed(film);
@@ -265,6 +280,8 @@ export class TeamRunner {
     if (task.abort) task.abort.abort();
     else this.end(task, "stopped");
     for (const job of this.jobsOf(id)) this.stop(film, job.work.id);
+    // What was to come after it was part of the same wish of the owner.
+    for (const next of this.followersOf(id)) this.stop(film, next.work.id);
     this.pump();
     return true;
   }
@@ -274,6 +291,36 @@ export class TeamRunner {
     const open = this.of(film).filter((task) => isUnfinished(task.work));
     for (const task of open) this.stop(film, task.work.id);
     return open.length;
+  }
+
+  /**
+   * Takes what the owner writes while a team is at this film: the Lead reads it at its next step. Returns that Lead's work, or
+   * null when no team is at the film. Without a Lead (the owner gave one job alone), one is queued behind that job.
+   */
+  tell(film: string, words: string, messageId: string): string | null {
+    const lead = this.openLeads(film)[0];
+    if (lead) {
+      lead.next = [lead.next, `The owner wrote while the team was working:\n${words}`].filter(Boolean).join("\n\n");
+      (lead.unread ??= new Set()).add(messageId);
+      lead.given = lead.checks = 0;
+      this.changed(film);
+      this.pump();
+      return lead.work.id;
+    }
+    const job = this.of(film).find(({ work }) => isUnfinished(work));
+    if (!job) return null;
+    const work: Work = { id: crypto.randomUUID(), job: "orchestrator", seat: this.deps.teams.read(film).team.orchestrator, state: "waiting", what: words, after: job.work.id, now: "Starts after the job that runs now" };
+    this.of(film).push({ film, work, seen: new Map(), unread: new Set([messageId]) });
+    this.changed(film);
+    this.pump();
+    return work.id;
+  }
+
+  /** Whether the Lead still has to read a message the owner wrote, or has read it and is still at work; null once it is through. */
+  heard(film: string, leadId: string, messageId: string): "unread" | "read" | null {
+    const lead = this.of(film).find((task) => task.work.id === leadId);
+    if (!lead || !isUnfinished(lead.work)) return null;
+    return lead.unread?.has(messageId) ? "unread" : "read";
   }
 
   /** Gives the owner's answer to work that asked something; it goes on in its own session. */
@@ -298,6 +345,7 @@ export class TeamRunner {
     id: string,
     text: string,
     useRecording?: (film: string) => Promise<RecordedAnswerOutcome>,
+    attachShape?: AttachShapeTake,
   ): Promise<Work> {
     const key = `${film}:${id}`;
     const inflight = this.pendingRecordings.get(key);
@@ -338,7 +386,9 @@ export class TeamRunner {
         const now = scriptStop(film);
         if (now.needs === "nothing") {
           task.next = [task.next, "The owner confirmed their recording and it is now attached to the film. Keep their spoken words exactly as written and go on with pictures, flow, and review."].filter(Boolean).join("\n\n");
-          return this.agree(film, id, now.rev);
+          const agreed = this.agree(film, id, now.rev);
+          await this.makeOtherShape(film, outcome.attached.takeKind === "short" ? "reel" : "long", attachShape);
+          return agreed;
         }
         task.work.script = now;
         task.work.result = "Attached your latest recording, but some lines still need your voice before the team can go on.";
@@ -419,37 +469,83 @@ export class TeamRunner {
     return true;
   }
 
-  /** Continues a waiting team, or starts one for an undesigned film with the owner's accepted script and voice (skipping the script writer). Keeps already-designed films untouched. */
+  /**
+   * Continues a waiting team, or starts one for an undesigned film with the owner's accepted script and voice (skipping the script
+   * writer). A film that wants both shapes gets both made, one after the other: a voice that arrives while a team is at the other
+   * shape is queued behind it, and `attachShape` takes the owner's waiting recording of the other shape. Keeps already-designed films untouched.
+   */
   async startWithAcceptedVoice(
     film: string,
     takeKind: "long" | "short" = "long",
+    attachShape?: AttachShapeTake,
   ): Promise<{ started: boolean; continued: boolean; refused?: string; work?: Work }> {
-    if (this.recorded(film)) return { started: false, continued: true };
-    if (this.of(film).some(({ work }) => work.job === "orchestrator" && isUnfinished(work))) {
-      return { started: false, continued: false };
-    }
-    const filmDoc = readPackageFilm(film);
-    const reelDoc = takeKind === "short" ? readReelFilm(film) : null;
-    if (takeKind === "short") {
-      if (!reelDoc?.voiceover?.src || isDesigned(reelDoc)) return { started: false, continued: false };
-    } else {
-      if (!filmDoc || isDesigned(filmDoc) || scriptStop(film).needs !== "nothing") {
-        return { started: false, continued: false };
-      }
-    }
-    const shortOnly = filmDoc?.production?.formats?.length === 1 && filmDoc.production.formats[0] === "reel";
-    const what = shortOnly
-      ? "Make my Short from my script and my voice."
-      : takeKind === "short"
-        ? "Make the Short from my script and my voice."
-        : "Make the film from my script and my voice.";
+    const shape: Shape = takeKind === "short" ? "reel" : "long";
+    const continued = this.recorded(film);
+    if (!continued && !this.speaks(film, shape)) return { started: false, continued: false };
     try {
-      const work = await this.start(film, "orchestrator", what, undefined, { scriptAccepted: true });
-      return { started: true, continued: false, work };
+      const work = continued ? undefined : await this.makeShape(film, shape);
+      // Only a film that is being made now gets its other shape: a new voice on a finished film starts nothing by itself.
+      if (work || continued) await this.makeOtherShape(film, shape, attachShape);
+      return { started: work !== undefined, continued, ...(work ? { work } : {}) };
     } catch (error) {
-      if (error instanceof TeamRefusal) return { started: false, continued: false, refused: error.message };
+      if (error instanceof TeamRefusal) return { started: false, continued, refused: error.message };
       throw error;
     }
+  }
+
+  // Whether a shape of the film has its voice and no design yet, so a team can make it.
+  private speaks(film: string, shape: Shape): boolean {
+    if (shape === "reel") {
+      const reel = readReelFilm(film);
+      return Boolean(reel?.voiceover?.src) && !isDesigned(reel!);
+    }
+    const doc = readPackageFilm(film);
+    return doc !== null && !isDesigned(doc) && Boolean(doc.voiceover?.src) && scriptStop(film).needs === "nothing";
+  }
+
+  // Whether the film is wanted in this shape. A film that names no shapes is wanted in both.
+  private wants(film: string, shape: Shape): boolean {
+    const formats = readPackageFilm(film)?.production?.formats;
+    return !formats || formats.includes(shape);
+  }
+
+  // The unfinished wishes of a film, oldest first.
+  private openLeads(film: string): Task[] {
+    return this.of(film).filter(({ work }) => work.job === "orchestrator" && isUnfinished(work));
+  }
+
+  // The wishes that wait for this one to be over.
+  private followersOf(id: string): Task[] {
+    return this.all().filter((task) => task.work.after === id && isUnfinished(task.work));
+  }
+
+  // Starts a Lead for one shape, behind the wish that is open now. Nothing when somebody makes that shape already.
+  private async makeShape(film: string, shape: Shape): Promise<Work | undefined> {
+    const open = this.openLeads(film);
+    // A wish in the owner's own words says nothing of its shape; it makes the wide film unless it names the Short.
+    if (open.some(({ work }) => (work.makes ?? (/\bshort\b/i.test(work.what) ? "reel" : "long")) === shape)) return undefined;
+    const before = open.at(-1);
+    const formats = readPackageFilm(film)?.production?.formats;
+    const what = formats?.length === 1 && formats[0] === "reel"
+      ? "Make my Short from my script and my voice."
+      : shape === "reel"
+        ? "Make the Short from my script and my voice."
+        : "Make the film from my script and my voice.";
+    // A team that only waits for the owner's look at its finished shape is through: the next one must not wait for that click.
+    if (before?.work.state === "needs_you" && before.work.readyToExport) this.end(before, "done", before.work.result);
+    return this.start(film, "orchestrator", what, undefined, {
+      scriptAccepted: true,
+      makes: shape,
+      ...(before && isUnfinished(before.work) ? { after: before.work.id } : {}),
+    });
+  }
+
+  // Queues the other shape of a film that wants both, once its voice is there or a waiting recording gives it one.
+  private async makeOtherShape(film: string, made: Shape, attachShape?: AttachShapeTake): Promise<void> {
+    const other: Shape = made === "long" ? "reel" : "long";
+    if (!this.wants(film, other) || !this.wants(film, made)) return;
+    if (!this.speaks(film, other) && !(attachShape && (await attachShape(film, other)) && this.speaks(film, other))) return;
+    await this.makeShape(film, other);
   }
 
   // Lets work go on after the owner said something.
@@ -652,6 +748,10 @@ export class TeamRunner {
       wish.checks = Math.max(0, (wish.checks ?? 1) - 1);
       delete work.check;
       this.changed(film);
+      if (!signal.aborted && "refused" in outcome && outcome.shortOfRoom && this.deps.roomShort?.(film, check.format)) {
+        task.needsRoom = check.format;
+        return "The film is not checked yet, because this Mac has no room to draw it. The film itself is ready. Do not check again: say in one line what you did and end your turn. The Studio calls you again when there is room.";
+      }
       return "refused" in outcome ? outcome.refused : "The check was stopped.";
     }
     const { percent: _done, waits: _waited, ...judged } = check;
@@ -774,6 +874,8 @@ export class TeamRunner {
   private pump(): void {
     for (const task of this.all()) {
       if (task.work.state !== "waiting" || task.abort || task.held || task.awaits) continue;
+      const before = task.work.after ? this.find(task.work.after) : undefined;
+      if (before && isUnfinished(before.work)) continue;
       if (task.work.job === "orchestrator" && this.all().some((other) => other.abort && other.work.job === "orchestrator")) continue;
       task.abort = new AbortController();
       void this.turn(task, task.abort.signal).then(() => this.pump());
@@ -871,6 +973,11 @@ export class TeamRunner {
     if (refused) return () => this.hold(task, refused);
     const busy = this.deps.busyWith(film);
     if (busy) return () => this.hold(task, { message: busy, alternatives: [] });
+    if (task.needsRoom) {
+      const short = this.deps.roomShort?.(film, task.needsRoom);
+      if (short) return () => this.hold(task, { message: short, alternatives: [] });
+      delete task.needsRoom;
+    }
     const { agent, model, effort } = work.seat;
     // Another maker does not know this session: it starts from the film's files and the whole order.
     if (task.session && task.session.agent !== agent) {
@@ -882,6 +989,9 @@ export class TeamRunner {
     delete task.asked;
     delete task.mayStay;
     delete task.workDir;
+    // What the owner wrote up to here is in this turn's prompt; whoever hears of this change learns that it is read.
+    const read = task.next;
+    task.unread?.clear();
     Object.assign(work, { state: "working", now: "Thinking", startedAt: work.startedAt ?? new Date().toISOString() } satisfies Partial<Work>);
     this.changed(film);
 
@@ -905,10 +1015,19 @@ export class TeamRunner {
     const takenBack = await this.closeWrites(task, ran.ok && !ran.cancelled) ? TAKEN_BACK : "";
     if (ran.cancelled) return () => this.end(task, "stopped");
     if (ran.ok) {
-      delete task.next;
+      // Only what was in the prompt is read; what came during the turn stays for the next one.
+      const later = task.next?.slice(read?.length ?? 0).trimStart();
+      const kept = [takenBack, later].filter(Boolean).join("\n\n");
+      if (kept) task.next = kept;
+      else delete task.next;
       for (const job of ended) job.told = true;
       const { asked } = task;
-      if (takenBack) task.next = takenBack;
+      const short = task.needsRoom && this.deps.roomShort?.(film, task.needsRoom);
+      if (short && !asked) {
+        task.next = [task.next, "There is room on the disk again. Check the film now."].filter(Boolean).join("\n\n");
+        return () => this.hold(task, { message: short, alternatives: [] });
+      }
+      delete task.needsRoom;
       if (asked && !this.waitsForWords(task)) return () => this.needOwner(task, asked, task.choices);
       // A question of the Lead stands beside the words, never in their place.
       if (asked) return () => { work.result = asked; this.askAboutScript(task, task.choices); };
@@ -948,8 +1067,14 @@ export class TeamRunner {
       task.work.result = lastWords;
       return this.askAboutScript(task);
     }
+    // The owner wrote while this turn ran: the Lead reads it before the wish can end.
+    if (task.unread?.size) {
+      Object.assign(task.work, { state: "waiting", now: "Reading what you wrote" } satisfies Partial<Work>);
+      return this.changed(task.film);
+    }
     if (jobs.some((job) => changedFilm(job.work))) task.work.readyToExport = true;
-    if (task.changedFilm && this.deps.teams.read(task.film).stops.beforeExport) {
+    // With the other shape still to come, the owner looks at both when the last one is ready.
+    if (task.changedFilm && this.deps.teams.read(task.film).stops.beforeExport && this.followersOf(task.work.id).length === 0) {
       delete task.changedFilm;
       task.work.result = lastWords;
       return this.needOwner(task, EXPORT_QUESTION);
@@ -990,7 +1115,7 @@ export class TeamRunner {
     if (task.folder) fs.rmSync(task.folder, { recursive: true, force: true });
     for (const key of ["now", "question", "choices", "script", "alternatives", "sceneId"] as const) delete work[key];
     Object.assign(work, { state, endedAt: new Date().toISOString(), ...(result ? { result } : {}) } satisfies Partial<Work>);
-    for (const key of ["folder", "workDir", "session", "next", "asked", "choices", "held", "awaits", "record", "sheet", "measured", "mayStay"] as const) delete task[key];
+    for (const key of ["folder", "workDir", "session", "next", "asked", "choices", "held", "awaits", "unread", "needsRoom", "record", "sheet", "measured", "mayStay"] as const) delete task[key];
     if (!work.change && !this.jobsOf(work.id).some((job) => isUnfinished(job.work))) this.dropCopies(task);
     this.changed(task.film);
     const lead = work.by ? this.find(work.by) : undefined;

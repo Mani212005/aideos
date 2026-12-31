@@ -45,6 +45,8 @@ export interface NewMessage {
   moment?: ChatMoment;
   /** Pictures as data URLs. */
   pictures: Array<{ kind: ChatPicture["kind"]; dataUrl: string }>;
+  /** The owner writes to the team, also when nobody of it works right now. */
+  toTeam?: boolean;
 }
 
 /** What the agent does now, in the owner's words, by the tool it uses. */
@@ -99,6 +101,19 @@ function leaveToTeam(filmId: string): void {
   const working = teamRunner().workingOn(filmId);
   if (working) throw new ChatRefusal(409, `${working} Do this when they are ready, or stop them first.`);
 }
+
+// Gives a message to the team's Lead and keeps it in the conversation. False when no team is at the film.
+function tellTeam(filmId: string, message: ChatMessage): boolean {
+  const at = message.moment ? `\n(Written while looking at ${formatDurationSec(message.moment.atSec, "floor")}.)` : "";
+  const lead = teamRunner().tell(filmId, `${message.text}${at}`, message.id);
+  if (!lead) return false;
+  const conversation = readConversation(filmId);
+  conversation.messages.push({ ...message, toTeam: lead, state: "answered", endedAt: message.at });
+  writeConversation(filmId, conversation);
+  return true;
+}
+
+const WORDS_ONLY = "The team takes words only. Take your pictures out, then send.";
 
 // Changes one stored message.
 function update(filmId: string, messageId: string, patch: Partial<ChatMessage>): void {
@@ -496,6 +511,8 @@ export function viewChat(filmId: string, agent: AgentRunner = agentRunner()): Ch
   const { messages, session } = readConversation(filmId);
   const status = agent.status();
   const shown = messages.map((message) => {
+      const atTeam = message.toTeam ? teamRunner().heard(filmId, message.toTeam, message.id) : null;
+      if (atTeam) return { ...message, atTeam };
       if (live?.messageId === message.id) return { ...message, doing: live.doing, answer: live.said.trim() };
       // A run ends with the Studio process: a message still marked as open belongs to one that was closed.
       const open = message.state === "working" || (message.state === "waiting" && status.running === undefined && status.queued === 0);
@@ -510,17 +527,15 @@ export function viewChat(filmId: string, agent: AgentRunner = agentRunner()): Ch
 /** Takes a message and hands it to the agent. A message that came before is not taken twice. */
 export function sendMessage(filmId: string, input: NewMessage, agent: AgentRunner = agentRunner()): void {
   if (!readFilm(filmId)) throw new ChatRefusal(404, `There is no film "${filmId}".`);
-  const runner = ready(agent);
   if (readConversation(filmId).messages.some((one) => one.id === input.id)) return;
-  leaveToTeam(filmId);
-  take(filmId, {
-    id: input.id,
-    at: new Date().toISOString(),
-    text: input.text,
-    ...(input.moment ? { moment: input.moment } : {}),
-    pictures: input.pictures.map(({ kind, dataUrl }) => ({ kind, file: savePicture(filmId, dataUrl) })),
-    state: "waiting",
-  }, runner);
+  const message: ChatMessage = { id: input.id, at: new Date().toISOString(), text: input.text, ...(input.moment ? { moment: input.moment } : {}), pictures: [], state: "waiting" };
+  // While a team works, what the owner writes goes to its Lead: a message is always taken.
+  if (input.toTeam || teamRunner().workingOn(filmId)) {
+    if (input.pictures.some(({ kind }) => kind === "reference")) throw new ChatRefusal(409, WORDS_ONLY);
+    if (tellTeam(filmId, message)) return;
+  }
+  const runner = ready(agent);
+  take(filmId, { ...message, pictures: input.pictures.map(({ kind, dataUrl }) => ({ kind, file: savePicture(filmId, dataUrl) })) }, runner);
 }
 
 // Stores a new message and hands it to the agent.
@@ -535,15 +550,18 @@ function take(filmId: string, message: ChatMessage, runner: AgentRunner): void {
 export function sendComments(filmId: string, messageId: string, ids: readonly string[], agent: AgentRunner = agentRunner(), { words = "", references = [] }: { words?: string; references?: readonly string[] } = {}): void {
   const { messages } = viewChat(filmId, agent);
   if (messages.some((one) => one.id === messageId)) return;
-  leaveToTeam(filmId);
+  const forTeam = teamRunner().workingOn(filmId) !== null;
+  if (forTeam && references.length > 0) throw new ChatRefusal(409, WORDS_ONLY);
   const comments = commentsToSend(filmId, ids, messages);
-  const runner = ready(agent);
+  const runner = forTeam ? null : ready(agent);
   const pictures = comments.flatMap(({ picture, number }): ChatPicture[] => (picture ? [{ kind: "moment", file: picture, comment: number }] : []));
   for (const { file } of pictures) sendCommentPicture(filmId, file);
   pictures.push(...references.map((dataUrl): ChatPicture => ({ kind: "reference", file: savePicture(filmId, dataUrl) })));
   // Marked first, so a comment is never open and on its way at the same time.
   markSent(filmId, ids, messageId);
-  take(filmId, { id: messageId, at: new Date().toISOString(), text: [...comments.map(asLine), ...(words ? [words] : [])].join("\n"), ...(words ? { words } : {}), comments, pictures, state: "waiting" }, runner);
+  const message: ChatMessage = { id: messageId, at: new Date().toISOString(), text: [...comments.map(asLine), ...(words ? [words] : [])].join("\n"), ...(words ? { words } : {}), comments, pictures, state: "waiting" };
+  if (runner) take(filmId, message, runner);
+  else tellTeam(filmId, message);
 }
 
 // A comment as one line of the message it goes out with.

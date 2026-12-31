@@ -51,6 +51,8 @@ const workSchema = z.object({
   }).optional(),
   readyToExport: z.literal(true).optional(),
   scriptAccepted: z.literal(true).optional(),
+  makes: z.enum(["long", "reel"]).optional(),
+  after: z.string().optional(),
 });
 
 /** The folder with the copies that take a piece of work back. */

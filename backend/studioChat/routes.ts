@@ -40,6 +40,7 @@ const newMessage = z.object({
     script: z.enum(["full", "short"]).optional(),
   }).optional(),
   pictures: z.array(z.object({ kind: z.enum(["moment", "reference"]), dataUrl: z.string() })).max(MAX_CHAT_PICTURES).default([]),
+  toTeam: z.boolean().optional(),
 });
 
 // /api/chat/<film>, /api/chat/<film>/<message>/stop, undo, again, say, leave or put, /api/chat/<film>/picture/<file>.

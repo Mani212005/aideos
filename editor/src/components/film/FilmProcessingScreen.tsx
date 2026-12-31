@@ -22,6 +22,7 @@ import type { AgentId, Job } from "../../../../backend/agentRun/connectionTypes"
 import type { Work } from "../../../../backend/team/types";
 import { useElapsed } from "../../state/useElapsed";
 import { useStudioReadOnly } from "../../state/studioAccess";
+import { useRoomShort } from "../../state/useRoomShort";
 import { formatTimecode } from "../../utils/time";
 import { Goldfish } from "../Goldfish";
 import { ReelPanel } from "../ReelPanel";
@@ -44,6 +45,8 @@ export interface FilmProcessingScreenProps {
   onInstead: (job: Job, agent: AgentId, model?: string) => void;
   onConnectMaker: () => void;
   startingTeam: boolean;
+  /** Who will do the jobs, shown wherever a button starts them; null until the makers are known. */
+  crew: string | null;
 }
 
 // Icon representing one real step's state using only design-system colour tokens.
@@ -108,6 +111,9 @@ function StepMarker({ state }: { state: ProcessingStep["state"] }) {
   );
 }
 
+/** The states whose main button puts the team to work. */
+const STARTS_TEAM: ReadonlySet<string> = new Set(["ready_to_make", "restarted", "stopped", "failed", "disk_full", "maker_blocked"]);
+
 /** Real processing and next-action screen for the Film page. */
 export function FilmProcessingScreen({
   filmId,
@@ -125,9 +131,11 @@ export function FilmProcessingScreen({
   onInstead,
   onConnectMaker,
   startingTeam,
+  crew,
 }: FilmProcessingScreenProps) {
   const readOnly = useStudioReadOnly();
   const [reelOpen, setReelOpen] = useState(false);
+  const roomShort = useRoomShort();
   const working = view.kind === "working" && !view.asking && !view.stuck;
   const elapsed = useElapsed(view.startedAt, view.kind === "working");
   const showElapsed = view.kind === "working" && Boolean(view.startedAt);
@@ -517,6 +525,8 @@ export function FilmProcessingScreen({
               </Button>
             ) : null}
           </div>
+          {roomShort && STARTS_TEAM.has(view.kind) ? <p role="status" className="font-sans text-sm text-ink" data-testid="processing-room">{roomShort}</p> : null}
+          {crew && STARTS_TEAM.has(view.kind) ? <p className="font-sans text-sm text-ink-soft" data-testid="processing-crew">{crew}</p> : null}
         </section>
       </div>
 

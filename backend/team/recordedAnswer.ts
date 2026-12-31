@@ -18,9 +18,9 @@ import { DISK_FULL_MESSAGE, isDiskFullError, type RecordedAnswerOutcome } from "
  */
 export async function tryUseRecordedTake(
   filmId: string,
-  opts: { recogniser?: BoothChild; align?: VoiceBoothAligner } = {},
+  opts: { recogniser?: BoothChild; align?: VoiceBoothAligner; kind?: "long" | "short" } = {},
 ): Promise<RecordedAnswerOutcome> {
-  const takes = recordedTakes(packageDir(filmId));
+  const takes = recordedTakes(packageDir(filmId)).filter(({ id }) => !opts.kind || id.startsWith(`${opts.kind}-`));
   if (takes.length === 0) return { status: "no_takes" };
 
   let bestMissing: { takeId: string; linesToRecord: LineToRecord[]; message: string } | null = null;
@@ -32,6 +32,7 @@ export async function tryUseRecordedTake(
         filmId,
         takeId: take.id,
         asSpoken: true,
+        onlyScript: true,
         ...(opts.recogniser ? { recogniser: opts.recogniser } : {}),
         ...(opts.align ? { align: opts.align } : {}),
       });
@@ -56,4 +57,9 @@ export async function tryUseRecordedTake(
   if (bestMissing) return { status: "missing_lines", ...bestMissing };
   if (lastNeedsAction) return { status: "needs_action", ...lastNeedsAction };
   return { status: "no_takes" };
+}
+
+/** Uses a waiting recording of one shape of a film, and says whether that shape now speaks with it. */
+export async function shapeTakeOf(filmId: string, shape: "long" | "reel", opts: { recogniser?: BoothChild; align?: VoiceBoothAligner } = {}): Promise<boolean> {
+  return (await tryUseRecordedTake(filmId, { ...opts, kind: shape === "reel" ? "short" : "long" })).status === "attached";
 }
