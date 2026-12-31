@@ -1,7 +1,7 @@
 /**
  * File Description: Read reasons for off-beat cuts through the actual beat command.
  * Inputs and outputs: Saved shot ids and reasons -> the explanation printed beside each matching cut.
- * Used by: backend/proof/pictures.ts.
+ * Used by: backend/journeys/formatReaders.journey.ts.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
