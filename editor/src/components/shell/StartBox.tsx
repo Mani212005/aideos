@@ -90,8 +90,9 @@ export function StartBox({ filmIds, agent, who, seat, trouble, connections, onSt
         if (progress.error) throw new Error(progress.error);
         setStep(progress.step);
         if (progress.film) {
+          const opened = await started.current(progress.film, null);
           finish();
-          if (await started.current(progress.film, null)) {
+          if (opened) {
             setStory("");
             setClipFile(null);
             setClipConsent(false);

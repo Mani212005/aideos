@@ -124,7 +124,8 @@ function checkRoom(pkg: string, originalBytes: number, copyBytes: number, second
   const needed = copyBytes + (derivedBytes ?? Math.ceil(seconds * DERIVED_BYTES_PER_SECOND) + DERIVED_FIXED_BYTES) + limits.diskReserveBytes;
   const free = freeBytes(assetsDir(pkg));
   if (free < needed) {
-    throw new AssetRefusal("disk-full", `Free at least ${Math.ceil((needed - free) / 1048576)} MB. This needs about ${formatBytes(needed)} (including ${formatBytes(limits.diskReserveBytes)} kept free) and ${formatBytes(free)} is free`);
+    if (derivedBytes !== undefined) throw new AssetRefusal("disk-full", `Free at least ${Math.ceil((needed - free) / 1048576)} MB to add this video and keep 1 GB free.`);
+    throw new AssetRefusal("disk-full", `not enough free disk: this needs about ${formatBytes(needed)} (including ${formatBytes(limits.diskReserveBytes)} kept free) and ${formatBytes(free)} is free`);
   }
 }
 

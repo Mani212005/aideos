@@ -288,8 +288,8 @@ export async function startFilmFromRawClip(
     }, "the owner in the Studio");
 
     const film = compileRawClipFilm(cutlist, keptWords);
-    const savedFilm = writeFilm(filmId, film, { baseRev: null, owner: true });
     writeJsonAtomic(path.join(rawClipDir, CUTLIST_FILE), cutlist);
+    const savedFilm = writeFilm(filmId, film, { baseRev: null, owner: true });
     setActiveFilm(filmId);
 
     return { film: savedFilm, cutlist };

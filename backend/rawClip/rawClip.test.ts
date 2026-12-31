@@ -246,23 +246,41 @@ test("another Studio request answers during a running cleanup and Cancel leaves 
   assert.ok(address && typeof address === "object");
   const origin = `http://127.0.0.1:${address.port}`;
   const headers = { origin, "sec-fetch-site": "same-origin" };
-  const id = crypto.randomUUID();
-  const status = `${origin}/api/raw-clip/jobs/${id}`;
-  const upload = fetch(`${origin}/api/raw-clip/start?filename=running.mp4&job=${id}`, {
-    method: "POST", headers, body: bytes,
-  });
-  const deadline = Date.now() + 15_000;
-  let step = "";
-  while (Date.now() < deadline) {
-    const state = await (await fetch(status)).json() as { step?: string; error?: string; film?: unknown };
-    if (state.film || (state.error && state.step)) break;
-    step = state.step ?? "";
-    if (step === "repeats") break;
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-  assert.equal(step, "repeats", "the worker reached cuts and the server answered before the film was ready");
-  const cancel = await fetch(status, { method: "DELETE", headers });
+  const start = () => {
+    const id = crypto.randomUUID();
+    const tab = new AbortController();
+    const status = `${origin}/api/raw-clip/jobs/${id}`;
+    const upload = fetch(`${origin}/api/raw-clip/start?filename=running.mp4&job=${id}`, {
+      method: "POST", headers, body: bytes, signal: tab.signal,
+    });
+    return { status, upload, tab };
+  };
+  const waitFor = async (url: string, wanted: "repeats" | "ready") => {
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      const response = await fetch(url);
+      const state = await response.json() as { step?: string; error?: string; film?: { id: string } };
+      if (response.ok && state.error) throw new Error(state.error);
+      if (state.film) {
+        assert.equal(wanted, "ready", "Studio must answer while the worker is still finding repeats");
+        return state.film.id;
+      }
+      if (state.step === wanted) return state.step;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    throw new Error("No response at step " + wanted);
+  };
+  const first = start();
+  await waitFor(first.status, "repeats");
+  const cancel = await fetch(first.status, { method: "DELETE", headers });
   assert.equal((await cancel.json() as { step: string }).step, "cancelled");
-  assert.equal((await upload).ok, false);
+  assert.equal((await first.upload).ok, false);
   assert.deepEqual(fs.readdirSync(root), []);
+
+  const second = start();
+  await waitFor(second.status, "repeats");
+  second.tab.abort();
+  await assert.rejects(second.upload, { name: "AbortError" });
+  const filmId = await waitFor(second.status, "ready");
+  assert.equal(readRawClipCutlist(filmId)?.filmId, filmId);
 });
