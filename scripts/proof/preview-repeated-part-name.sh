@@ -38,7 +38,7 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
 (async () => {
   let target;
-  for (let i = 0; i < 80 && !target; i++) {
+  for (let i = 0; i < 200 && !target; i++) {
     target = await fetch(`http://127.0.0.1:${cdp}/json/list`).then((r) => r.json()).then((l) => l.find((p) => p.type === "page")).catch(() => null);
     if (!target) await wait(150);
   }
