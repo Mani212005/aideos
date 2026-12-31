@@ -89,6 +89,16 @@ export async function takeRecording(filmId: string, takeId: string, { readScript
   return send<VoiceBoothAttachResult>("/api/voice-booth/attach", jsonInit("POST", { filmId, takeId, asSpoken, ...(readScript ? { script: readScript } : {}) }), "The recording could not be used.");
 }
 
+/** Starts the local voice service when it sleeps. Refuses with a sentence the owner can read. */
+export async function wakeVoice(): Promise<void> {
+  await send<{ ok: boolean }>("/api/voice-service/wake", jsonInit("POST", {}), "Your voice could not wake up.");
+}
+
+/** Has a voice speak the script to be listened to; the film stays as it is. */
+export async function previewScript(filmId: string, script: string, voice: string, format: "long" | "reel"): Promise<{ audioBase64: string; durationSec: number }> {
+  return send<{ audioBase64: string; durationSec: number }>("/api/generate-voiceover", jsonInit("POST", { script, voice, projectId: filmId, format, preview: true }), "Could not make the voice.");
+}
+
 /** Has a voice speak the script (Full film or Short). The answer holds the film the server timed to it, or the reason why nothing was spoken. */
 export async function speakScript(
   filmId: string,
@@ -96,6 +106,8 @@ export async function speakScript(
   voice: string,
   replaceOwnRecording = false,
   format: "long" | "reel" = "long",
+  /** The owner has listened to this voice and uses it, so the team goes on as after a recording. */
+  accepted = false,
 ): Promise<{
   ok: boolean;
   status: number;
@@ -103,7 +115,7 @@ export async function speakScript(
 }> {
   const answer = await reply<Spoken & Refusal & { reelFilm?: Film; shortStatus?: string; needsScenes?: boolean; plainTemplateNotice?: boolean; notice?: string }>(
     "/api/generate-voiceover",
-    jsonInit("POST", { script, voice, projectId: filmId, format, ...(replaceOwnRecording ? { replaceOwnRecording } : {}) }),
+    jsonInit("POST", { script, voice, projectId: filmId, format, ...(replaceOwnRecording ? { replaceOwnRecording } : {}), ...(accepted ? { accepted } : {}) }),
   );
   // A good answer that cannot be read says so; a refusal that cannot be read has no reason to show.
   if (answer.ok) answerOf(answer);

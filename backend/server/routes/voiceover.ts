@@ -27,7 +27,8 @@ import { probeDuration } from "../../media/probe";
 import { writeScriptWithLog, writeShortScriptWithLog } from "../../narrationLog";
 import { narratingVoiceKey, resampleLinear } from "../../voiceLines";
 import { narrationGapsAt } from "../../../src/dl/pacingProfile";
-import { assembleSegments, DEFAULT_ASSEMBLE_OPTIONS, deriveShotDurations, padShortScenes } from "../../pcm";
+import { assembleSegments, DEFAULT_ASSEMBLE_OPTIONS, deriveShotDurations, encodeWav, padShortScenes } from "../../pcm";
+import { wakeVoiceService } from "../../vcdService";
 import { traceBus } from "../../agentBridge/index";
 import { MIN_SCENE_DURATION_SEC, type Film } from "../../../src/dl/schema";
 import { getVideosDir } from "../../videoPackageLoader";
@@ -85,6 +86,10 @@ interface GenerateVoiceoverBody {
   spokenTextOverride?: string;
   language?: string;
   replaceOwnRecording?: unknown;
+  /** Speaks the lines to be listened to and changes nothing of the film. The lines are kept, so using the voice afterwards speaks the same takes. */
+  preview?: unknown;
+  /** The owner listened and said yes: the team goes on, as it does after a recording. */
+  accepted?: unknown;
 }
 
 /** What the route says back: a status and a JSON body. */
@@ -108,6 +113,8 @@ interface VoiceoverRequest {
   /** True when the film is spoken by the owner's own recording and the owner said it may be replaced. */
   replacesOwnRecording: boolean;
   narrationRate: number;
+  preview: boolean;
+  accepted: boolean;
 }
 
 /** The narration that was made and published, with what the answer needs to say about it. */
@@ -173,7 +180,8 @@ function readVoiceoverRequest(body: unknown, videosDir: string): { answer: Answe
   }
 
   // Another voice replaces the owner's own recording only on their clear word.
-  const replacesOwnRecording = ownVoiceState(pkgDir, format === "reel" ? "short" : "film") !== null;
+  const preview = (body as GenerateVoiceoverBody).preview === true;
+  const replacesOwnRecording = !preview && ownVoiceState(pkgDir, format === "reel" ? "short" : "film") !== null;
   if (replacesOwnRecording && (body as GenerateVoiceoverBody).replaceOwnRecording !== true) {
     return {
       answer: {
@@ -192,13 +200,15 @@ function readVoiceoverRequest(body: unknown, videosDir: string): { answer: Answe
     request: {
       projectId, format, script, voice, requestedLanguage, narrationLinesToSpeak, cleanText, intakeNotices, pkgDir, replacesOwnRecording,
       narrationRate: filmNarrationRate(projectId),
+      preview,
+      accepted: (body as GenerateVoiceoverBody).accepted === true,
     },
   };
 }
 
-/** Records the lines in the chosen voice, checks that the film can follow the result, publishes it and writes its record. Throws what the voice, the film or the checks refuse with. */
-async function makeNarration(request: VoiceoverRequest): Promise<MadeNarration> {
-  const { projectId, format, voice, requestedLanguage, narrationLinesToSpeak, cleanText, pkgDir, replacesOwnRecording, narrationRate } = request;
+/** Speaks the lines in the chosen voice, reusing those already spoken, and joins them with the film's pauses. Nothing of the film changes. */
+async function speakNarration(request: VoiceoverRequest) {
+  const { format, voice, requestedLanguage, narrationLinesToSpeak, pkgDir, narrationRate } = request;
   const outDir = format === "reel" ? path.join(pkgDir, "reel") : pkgDir;
   if (format === "reel") fs.mkdirSync(outDir, { recursive: true });
   const deepgramKey = environment.DEEPGRAM_API_KEY || '';
@@ -248,6 +258,14 @@ async function makeNarration(request: VoiceoverRequest): Promise<MadeNarration> 
     }),
     MIN_SCENE_DURATION_SEC,
   );
+  return { assembled, outDir, cacheVoiceKey, resolvedVcdVoiceId, resolvedVcdLanguage, lineResult, lineSummary, otherVoices };
+}
+
+/** Records the lines in the chosen voice, checks that the film can follow the result, publishes it and writes its record. Throws what the voice, the film or the checks refuse with. */
+async function makeNarration(request: VoiceoverRequest): Promise<MadeNarration> {
+  const { projectId, format, voice, cleanText, pkgDir, replacesOwnRecording } = request;
+  const isClonedVoice = isVcdStudioVoice(voice);
+  const { assembled, outDir, cacheVoiceKey, resolvedVcdVoiceId, resolvedVcdLanguage, lineResult, lineSummary, otherVoices } = await speakNarration(request);
   const lines = assembled.segments.map((segment) => segment.text);
   if (format === "reel") {
     const mismatch = drawnShortMismatch(projectId, assembled.segments.length, "voice");
@@ -425,6 +443,13 @@ export function handleVoiceoverRoute(req: IncomingMessage, res: ServerResponse, 
   // The folder is read on each request, after the Studio has loaded .env.
   const videosDir = getVideosDir();
 
+  if (url === '/api/voice-service/wake' && req.method === 'POST') {
+    void wakeVoiceService()
+      .then((woken) => sendJson(res, woken.ok ? 200 : 503, woken))
+      .catch((err) => sendJson(res, 503, { ok: false, error: err instanceof Error ? err.message : String(err) }));
+    return true;
+  }
+
   // Handle /api/generate-voiceover (AI Voice Synthesis with My voice [vcd] / Kokoro / Deepgram / macOS TTS)
   if (url === '/api/generate-voiceover' && req.method === 'POST') {
     void readBody(req).then(async (body) => {
@@ -438,6 +463,16 @@ export function handleVoiceoverRoute(req: IncomingMessage, res: ServerResponse, 
       let made: MadeNarration;
       try {
         try {
+          if (read.request.preview) {
+            const { assembled, otherVoices } = await speakNarration(read.request);
+            sendJson(res, 200, {
+              ok: true,
+              audioBase64: encodeWav(assembled.samples, assembled.sampleRate).toString("base64"),
+              durationSec: assembled.totalSec,
+              otherVoices,
+            });
+            return;
+          }
           made = await makeNarration(read.request);
         } catch (err) {
           const failed = answerForFailure(err);
@@ -445,6 +480,10 @@ export function handleVoiceoverRoute(req: IncomingMessage, res: ServerResponse, 
           return;
         }
         const done = await finishVoiceover(read.request, made);
+        if (read.request.accepted && done.status === 200) {
+          const team = await teamRunner().startWithAcceptedVoice(projectId, read.request.format === "reel" ? "short" : "long");
+          if (team.refused) (done.body as Record<string, unknown>).teamRefused = team.refused;
+        }
         sendJson(res, done.status, done.body);
       } finally {
         generatingVoiceover.delete(projectId);

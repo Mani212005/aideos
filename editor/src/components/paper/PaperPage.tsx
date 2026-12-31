@@ -31,7 +31,9 @@ import type { VoiceBoothAttachResult } from "../../../../backend/audio/voiceBoot
 import { useStudioReadOnly } from "../../state/studioAccess";
 import { useBoothVoiceFollowing } from "../useBoothVoiceFollowing";
 import { useBoothTakes } from "../useBoothTakes";
-import { Button, SkeletonRows, Spinner } from "../ui";
+import { Button, SegmentedTabs, SkeletonRows, Spinner } from "../ui";
+import { madeVoiceName } from "./voiceChoice";
+import { useVoiceChoice } from "./useVoiceChoice";
 import {
   flattenPaperLines,
   formatClock,
@@ -347,6 +349,22 @@ export function PaperPage({
   });
 
   const activeTake = activeShape === "reel" ? takes.shortTake : takes.longTake;
+  const [voiceChoice, setVoiceChoice] = useVoiceChoice(film.id, activeShape, film.production?.narrator);
+  const voiceName = madeVoiceName(scripts.selectedVoice, scripts.selectedVoiceLabel);
+  const speaker = voiceName.speaks ?? voiceName.side;
+  const madeTake = voiceChoice === "voice" && scripts.madeVoice
+    ? { takeId: scripts.madeVoice.id, rawUrl: scripts.madeVoice.url, masterUrl: scripts.madeVoice.url, metrics: { rawDurationSec: scripts.madeVoice.durationSec, masterDurationSec: scripts.madeVoice.durationSec } }
+    : null;
+
+  // Uses the voice the owner listened to; the film then goes on as after a recording.
+  const takeMadeVoice = async (replaceOwn: boolean) => {
+    onBeforeAttach?.();
+    const used = await scripts.handleSpeakScript(replaceOwn);
+    if (!used) return;
+    if (used.teamRefused) onNotify("warn", used.teamRefused);
+    onSelectFormat(activeShape);
+    onGoToCut();
+  };
   const activeCursor = Math.min(cursorByShape[activeShape] ?? 0, Math.max(0, flatLines.length - 1));
   const trackedGlobalIndex = nonEmptyGlobalIndices[trackedDeckIndex] ?? activeCursor;
   const highlightedLineIndex = isRecording
@@ -521,7 +539,7 @@ export function PaperPage({
 
   // Start or stop recording directly on the page.
   const beginRecording = useCallback(() => {
-    if (readOnly || stats.wordCount === 0 || takes.processing) return;
+    if (readOnly || stats.wordCount === 0 || takes.processing || voiceChoice === "voice") return;
     if (scripts.dirty[activeShape]) {
       void scripts.saveShapeNow(activeShape);
     }
@@ -550,6 +568,7 @@ export function PaperPage({
     stats.wordCount,
     takes,
     trackingMode,
+    voiceChoice,
   ]);
 
   const handleRetake = useCallback(() => {
@@ -681,7 +700,7 @@ export function PaperPage({
     <div className="pp-shell" data-testid="paper-page">
       <div
         ref={frameRef}
-        className={`pp-frame${isRecording ? " pp-live pp-reading" : ""}${activeTake ? " pp-review" : ""}`}
+        className={`pp-frame${isRecording ? " pp-live pp-reading" : ""}${activeTake || madeTake ? " pp-review" : ""}`}
         aria-label="Script and voice"
         data-testid="paper-frame"
       >
@@ -1054,22 +1073,26 @@ export function PaperPage({
             voiceGroups={scripts.voiceGroups}
             savedVoiceOnly={scripts.savedVoiceOnly}
             selectedVoice={scripts.selectedVoice}
-            selectedVoiceLabel={scripts.selectedVoiceLabel}
-            onPickVoice={scripts.pickVoice}
+            onPickVoice={(voice) => {
+              scripts.pickVoice(voice);
+              setVoiceChoice("voice");
+            }}
             voiceProblem={scripts.voiceProblem}
             voiceReady={scripts.voiceReady}
             tryingVoice={scripts.tryingVoice}
             onTryVoiceAgain={() => void scripts.tryVoiceAgain()}
             generating={scripts.generating}
-            askToReplace={scripts.askToReplace}
-            onCancelReplace={() => scripts.setAskToReplace(null)}
-            onSpeakScript={(replaceOwn) => void scripts.handleSpeakScript(replaceOwn)}
+            onSpeakScript={() => {
+              setOpenMenu("");
+              setVoiceChoice("voice");
+              void scripts.makeVoice();
+            }}
             onClose={() => setOpenMenu("")}
           />
         )}
 
         {/* Fixed-height bottom bar: Idle | Recording | Polishing | Take Review (0 px shift) */}
-        <footer className="pp-foot" data-testid="paper-footer">
+        <footer className={`pp-foot${isRecording || activeTake || madeTake || takes.processing ? "" : " pp-foot-choice"}`} data-testid="paper-footer">
           {takes.processing ? (
             <div className="pp-take" role="status" data-testid="pp-polishing">
               <Spinner />
@@ -1089,9 +1112,33 @@ export function PaperPage({
               onUse={() => void takes.attachTake(activeTake)}
               onDone={onGoToCut}
             />
+          ) : madeTake && !isRecording ? (
+            <PaperTakeBar
+              take={madeTake}
+              takeNumber={1}
+              voiceName={speaker}
+              replaceQuestion={scripts.askToReplace ? { text: scripts.askToReplace, onKeep: () => scripts.setAskToReplace(null), onReplace: () => void takeMadeVoice(true) } : undefined}
+              filmName={filmName}
+              teamWaits={teamWaits}
+              compareMode="master"
+              onCompareMode={() => {}}
+              attaching={scripts.generating}
+              attached={undefined}
+              onRetake={scripts.discardMadeVoice}
+              onUse={() => void takeMadeVoice(false)}
+              onDone={onGoToCut}
+            />
           ) : (
             <>
               <div className="pp-voice">
+                {isRecording ? null : (
+                  <SegmentedTabs
+                    ariaLabel="Who speaks this script"
+                    items={[{ value: "record", label: "I record it" }, { value: "voice", label: voiceName.side }]}
+                    value={voiceChoice}
+                    onChange={setVoiceChoice}
+                  />
+                )}
                 {isRecording ? (
                   <>
                     <time className="pp-timer" data-testid="pp-rec-timer">
@@ -1105,13 +1152,14 @@ export function PaperPage({
                       })}
                     </div>
                   </>
+                ) : voiceChoice === "voice" ? (
+                  voiceName.speaks ? <span className="pp-status pp-speaks" data-testid="pp-speaks">{voiceName.speaks} speaks</span> : null
                 ) : savedLabel ? (
                   <span className="pp-status" data-testid="pp-saved-status">
                     <Check className="h-4 w-4" aria-hidden />
                     <span>{savedLabel} in use</span>
                   </span>
                 ) : (
-                  <>
                     <button
                       type="button"
                       className="pp-mic-btn"
@@ -1122,16 +1170,21 @@ export function PaperPage({
                       <Mic className="h-4 w-4 shrink-0" aria-hidden />
                       <span className="pp-mic-label">{activeDeviceLabel}</span>
                     </button>
-                    <div className="pp-meter" aria-hidden="true">
-                      {METER_BARS.map((height, idx) => (
-                        <i key={idx} style={{ height: `${height}px` }} />
-                      ))}
-                    </div>
-                  </>
                 )}
               </div>
 
-              <button
+              {voiceChoice === "voice" && !isRecording ? (
+                <button
+                  type="button"
+                  className="pp-record pp-make"
+                  data-testid="pp-make-btn"
+                  disabled={readOnly || scripts.loading || scripts.making !== null || stats.wordCount === 0}
+                  onClick={() => void scripts.makeVoice()}
+                >
+                  {scripts.making ? <Spinner /> : null}
+                  <span role="status">{scripts.making === "waking" ? "Waking your voice..." : scripts.making ? "Making the voice..." : "Make the voice"}</span>
+                </button>
+              ) : <button
                 type="button"
                 className="pp-record"
                 data-pp-record
@@ -1156,7 +1209,7 @@ export function PaperPage({
                     <span>Record</span>
                   </>
                 )}
-              </button>
+              </button>}
 
               <div className="pp-right">
                 <div className="pp-estimate" title="Estimated reading time" data-testid="pp-read-time">
