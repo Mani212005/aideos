@@ -274,7 +274,22 @@ journey("live stream survives frozen tab, cancelled leave, back/forward cache, a
     await tab1.waitFor(`document.querySelector('header [title="film-1"]')`, "tab 1 to open", TAB_LOAD_TIMEOUT_MS);
     await tab2.goto(`${server.url}?film=film-2&livePingMs=${pingMs}#script`, 200);
     await tab2.waitFor(`document.querySelector('header [title="film-2"]')`, "tab 2 to open", TAB_LOAD_TIMEOUT_MS);
-    assert.equal(await liveStreamCount(), 1, "tab 1 and tab 2 must share 1 live stream");
+    // The server learns that a stream closed a moment after the browser closes it, so the count is waited for.
+    const assertOneStream = async (why: string): Promise<void> => {
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline && (await liveStreamCount()) !== 1) await new Promise((r) => setTimeout(r, 100));
+      assert.equal(await liveStreamCount(), 1, why);
+    };
+    await assertOneStream("tab 1 and tab 2 must share 1 live stream");
+
+    // A tab too busy to answer the pings is dropped by the worker and must join again, not stay silent for good.
+    await tab1.eval(`(() => { const end = Date.now() + ${pingMs * 10}; while (Date.now() < end); })()`);
+    await saveFilmTitle(server.url, "film-1", "Film 1 After Busy");
+    await tab1.waitFor(
+      `document.querySelector('header')?.innerText.includes("Film 1 After Busy")`,
+      "tab 1 to rejoin after being too busy to answer",
+      TAB_LOAD_TIMEOUT_MS,
+    );
 
     // 1. Frozen tab: freeze hidden tab 1 longer than 3 ping intervals so the worker prunes its port,
     // mutate film-1 while frozen, unfreeze via CDP, and verify tab 1 both catches up and stays live.
@@ -295,7 +310,7 @@ journey("live stream survives frozen tab, cancelled leave, back/forward cache, a
       "tab 1 to receive subsequent live updates after unfreezing",
       TAB_LOAD_TIMEOUT_MS,
     );
-    assert.equal(await liveStreamCount(), 1, "frozen-tab recovery must still share 1 upstream stream");
+    await assertOneStream("frozen-tab recovery must still share 1 upstream stream");
 
     // 2. Cancelled leave: firing beforeunload must not close the SharedWorker port.
     await tab1.send("Page.bringToFront");

@@ -148,7 +148,15 @@ journey("Your films cross deletes safely with Undo, hides built-in examples, syn
       return true;
     })()`);
     assert.equal(undoClicked, true, 'expected "Undo" button on the "Alpha Demo deleted" toast');
-    await page1.waitFor(`Boolean(document.querySelector('[data-film="alpha-demo"]'))`, "Alpha Demo restored");
+    try {
+      await page1.waitFor(`Boolean(document.querySelector('[data-film="alpha-demo"]'))`, "Alpha Demo restored");
+    } catch (error) {
+      // Say what Undo met: the notices it raised and what is on disk now.
+      const notices = await page1.eval<string>(`[...document.querySelectorAll('[data-toast-id]')].map((el) => el.innerText).join(" | ")`);
+      const folder = path.join(workDir, "alpha-demo");
+      const onDisk = fs.existsSync(folder) ? fs.readdirSync(folder).join(", ") : "no folder";
+      throw new Error(`${(error as Error).message}; notices: ${notices || "none"}; videos/alpha-demo: ${onDisk}`, { cause: error });
+    }
 
     // 7. Agent deletion proposal: shows confirmation card on Your films; Keep dismisses without deleting, Delete removes with Undo.
     const prevVideosDir = environment.AIDEOS_VIDEOS_DIR;

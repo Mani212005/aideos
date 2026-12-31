@@ -15,6 +15,7 @@ import { hasShortScriptFile, readNarrationLog, readScriptText, readShortScriptTe
 import { buildShortScenesFromScript, ShortDesignedError } from "../../audio/voiceBooth/attachTake";
 import { shortLines } from "../../audio/voiceBooth/filmLines";
 import { readFilm } from "../../pipeline/filmStore";
+import { isDeletedFilm } from "../../pipeline/filmTrash";
 import { undoShortSnapshot } from "../../reelCut/shortUndo";
 import { hasOwnShortFilm, readReelFilm } from "../../reelCut/store";
 import { heardLines } from "../../pipeline/recordedNarration";
@@ -176,6 +177,10 @@ export function handleScriptsRoute(req: IncomingMessage, res: ServerResponse, ur
 
     if (req.method === 'POST') {
       void readBody(req).then((body) => {
+        if (isDeletedFilm(scriptId)) {
+          sendJson(res, 404, { ok: false, error: `"${scriptId}" was deleted, so its script was not saved. Undo the delete first.` });
+          return;
+        }
         const { script, format } = (body as { script?: string; format?: "long" | "reel" } | null) || {};
         const targetFormat = format === 'reel' || queryFormat === 'reel' ? 'reel' : 'long';
         // A plain-text story is converted here (no agent); a tagged script is stored exactly as sent.
