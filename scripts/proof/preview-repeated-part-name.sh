@@ -19,6 +19,8 @@ const drawing = `${dir}/visuals/nodes.svg`;
 fs.writeFileSync(drawing, fs.readFileSync(drawing, "utf8").replace("</svg>", '<g id="node-a"/><g id="node-b"/></svg>'));
 NODE
 
+xdotool type --delay 15 -- 'echo "A drawing uses a part name twice; then a change that cannot be drawn"'
+xdotool key Return
 (cd editor && ./node_modules/.bin/vite --port "$PORT" --strictPort --host 127.0.0.1) >"$RUNNER_TEMP/vite-proof.log" 2>&1 &
 SERVER_PID=$!
 CHROME_BIN=$(command -v google-chrome || command -v chromium || command -v chromium-browser)
@@ -57,7 +59,7 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
     for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
   };
   const button = (name) => `[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === ${JSON.stringify(name)})`;
-  const scene = 'document.querySelector(\'button[aria-label^="Scene 2"]\')';
+  const play = 'document.querySelector(\'button[aria-label="Play video"]\')';
   const ready = 'document.querySelector("[data-film-preview]")?.dataset.previewState === "ready"';
 
   await send("Browser.grantPermissions", { permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
@@ -65,16 +67,17 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
   await wait(500);
   // 1. A drawing that names two parts twice plays.
   await until(ready, "the film");
-  await click(scene);
-  await wait(1200);
-  await click('document.querySelector(\'button[aria-label="Play video"]\')');
-  await wait(3500);
+  await wait(1000);
+  await click(play);
+  await wait(4000);
   // 2. A change that cannot be drawn: the last picture stays, with one sentence.
   const good = fs.readFileSync(drawing, "utf8");
   fs.writeFileSync(drawing, good.slice(0, 200));
   await js("location.reload()");
   await wait(500);
   await until(`Boolean(${button("Copy details")})`, "the sentence");
+  await wait(1500);
+  await click(play);
   await wait(3000);
   await click(button("Copy details"));
   await wait(2000);
@@ -82,7 +85,7 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
   fs.writeFileSync(drawing, good);
   await click(button("Retry"));
   await until(`${ready} && !${button("Retry")}`, "the film again");
-  await click(scene);
+  await click(play);
   await wait(3000);
   ws.close();
 })().catch((error) => { console.error(error); process.exit(1); });
