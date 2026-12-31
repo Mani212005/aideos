@@ -99,3 +99,26 @@ test("a picture keeps its provenance record, and a prompt that asks for a logo f
   fs.rmSync(path.join(resolvePackageDir(SLUG), raster.src.replace(`videos/${SLUG}/`, "").replace(/\.png$/, ".json")));
   assert.match(errors(checkFilmDesign(film).findings, "provenance").map((f) => f.message).join("\n"), /has no readable record beside it/);
 });
+
+test("a picture drawn past one and a half times its pixels is named with its scene and the size it needs, as advice", () => {
+  const film = builtFilm();
+  const scene = film.scene as unknown as Scene;
+  const asset = scene.props.find((one) => one.raster)!;
+  // The fixture's own pictures are enlarged already; each case looks at its own.
+  const small = (where: string) => checkFilmDesign(film).findings.filter((f) => f.rule === "resolution" && f.where === where);
+  asset.scale = 6;
+  const [finding, ...others] = small(asset.assetId);
+  assert.deepEqual([others.length, finding.severity, finding.where], [0, "warning", asset.assetId]);
+  assert.match(finding.message, new RegExp(`${asset.raster!.width}x${asset.raster!.height} pixels are drawn at .*in scene \\d+ \\("[^"]+"\\).*at least \\d+x\\d+ pixels`));
+
+  asset.scale = 0.5;
+  const png = path.join(resolvePackageDir(SLUG), "visuals", "tiny.png");
+  fs.mkdirSync(path.dirname(png), { recursive: true });
+  fs.writeFileSync(png, encodePng(orbPicture()));
+  const lay = (scale: number) => { film.overlayClips = [{ id: "over", position: 0, start: 0, end: 2, opacity: 1, kind: "image", payload: { src: `videos/${SLUG}/visuals/tiny.png`, scale } }]; };
+  lay(1);
+  assert.deepEqual(small("over"), []);
+  lay(5);
+  assert.deepEqual(small("over").map((f) => f.severity), ["warning"]);
+  assert.match(small("over")[0].message, /from scene 1 /);
+});
