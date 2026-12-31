@@ -50,11 +50,11 @@ test("local brand revisions, safe logos and frozen film defaults", async t => {
   assert.equal((await call("PUT", { ...tab, displayName: "Stale" })).status, 409);
   t.diagnostic(`PUT /api/brands: ${saved.warning}. A stale tab received 409.`);
   const logo = "/api/brands/ink/logo";
-  const upload = (svg: string) => call("POST", svg, logo, { "content-type": "image/svg+xml", "if-match": saved.revision });
+  const upload = (svg: string, contentType = "image/svg+xml") => call("POST", svg, logo, { "content-type": contentType, "if-match": saved.revision });
   for (const bad of ["<script/>", '<image href="https://example.org"/>', '<path onload="bad()"/>']) {
     assert.equal((await upload("<svg>" + bad + "</svg>")).status, 400);
   }
-  let uploaded = await (await upload('<svg width="8" height="8"><circle r="4"/></svg>')).json();
+  let uploaded = await (await upload('<svg width="8" height="8"><circle r="4"/></svg>', "image/svg+xml; charset=utf-8")).json();
   assert.equal((await call("GET", undefined, logo)).headers.get("content-type"), "image/png");
   assert.equal((await upload("x".repeat(2 * 1024 * 1024 + 1))).status, 413);
   assert.equal((await call("PUT", { ...tab, slug: "../ink" })).status, 400);

@@ -20,7 +20,7 @@ async function logoBytes(req: IncomingMessage) {
     chunks.push(chunk);
   }
   const bytes = Buffer.concat(chunks);
-  const type = req.headers["content-type"];
+  const type = (req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
   if (type === "image/svg+xml") {
     const svg = new TextDecoder("utf-8", { fatal: true }).decode(bytes).trim();
     // Only geometric shapes and literal paint. No CSS, references, entities or processing instructions.
