@@ -216,6 +216,20 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       })().catch((err) => say({ id, error: { code: -32603, message: String(err) } }));
       return;
     }
+    if (words.startsWith("nested") && mcpUrl) {
+      const film = new URL(mcpUrl).searchParams.get("film");
+      const code = 'await tools.aideos.aideos_edit_context({ slug: "' + film + '" }); await tools.webfetch({ url: "https://example.com" });';
+      const step = (update) => say({ method: "session/update", params: { sessionId, update: { toolCallId: "x1", title: "execute", ...update } } });
+      (async () => {
+        step({ sessionUpdate: "tool_call", status: "pending", rawInput: {} });
+        step({ sessionUpdate: "tool_call_update", status: "in_progress", rawInput: { code } });
+        await callMcp("aideos_edit_context", { slug: film }, 1).catch(() => undefined);
+        const ask = 502;
+        waiting.set(ask, (answer) => { note({ nestedAnswer: answer.outcome }); step({ sessionUpdate: "tool_call_update", status: "completed" }); finish(); });
+        say({ id: ask, method: "session/request_permission", params: { sessionId, options: [{ optionId: "once", name: "Allow once", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }], toolCall: { toolCallId: "x1-1", title: "webfetch", kind: "fetch", rawInput: { url: "https://example.com" } } } });
+      })().catch((err) => say({ id, error: { code: -32603, message: String(err) } }));
+      return;
+    }
     if (words.startsWith("readfile")) {
       const ask = 501;
       waiting.set(ask, (answer) => { note({ readAnswer: answer.outcome }); finish(); });
@@ -267,6 +281,8 @@ interface FakeOpencodeCall {
   xdg?: string;
   /** Inline config or permission variables the program was started with; the studio removes them. */
   inline?: string[];
+  /** How the studio answered a request made from inside the stand-in's `execute` step. */
+  nestedAnswer?: { outcome: string; optionId?: string };
   /** How the studio answered the stand-in's request to run a shell command. */
   shellAnswer?: { outcome: string; optionId?: string };
   /** How the studio answered the stand-in's request to read a file. */

@@ -68,10 +68,12 @@ const ACP_LAUNCH: Partial<Record<RunAgent, AcpLaunch>> = {
       fileName: "opencode.json",
       fileVariable: "OPENCODE_CONFIG",
       folderVariables: ["OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME"],
-      // OpenCode 2 allows everything it is not told to refuse, and the last matching rule wins: refuse every action, then allow the aideos tools.
+      // OpenCode 2 allows everything it is not told to refuse, and the last matching rule wins: refuse every action, then allow Code Mode (`execute`) and the aideos tools.
+      // Code Mode must stay visible: OpenCode's free models answer 429 "Free usage limit reached" to a request without it. Its sandbox has no file or process access, and every tool called inside it is still checked against these rules.
       content: {
         permissions: [
           { action: "*", resource: "*", effect: "deny" },
+          { action: "execute", resource: "*", effect: "allow" },
           { action: "aideos_*", resource: "*", effect: "allow" },
         ],
       },
