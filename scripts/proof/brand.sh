@@ -6,6 +6,6 @@ set -eu
 xdotool type --delay 32 -- '# Change the Ink brand and check that only new films pick up the edit.'
 xdotool key Return
 sleep 1
-xdotool type --delay 32 -- 'node --import tsx --test --test-reporter=spec backend/channels/brands.test.ts'
+xdotool type --delay 32 -- 'NO_COLOR=1 node --no-warnings --import tsx --test --test-reporter=spec backend/channels/brands.test.ts'
 xdotool key Return
-sleep 24
+sleep 17
