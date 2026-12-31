@@ -226,3 +226,59 @@ test("missing lines still refuse to start the team and return linesToRecord", as
   assert.equal(res.body.linesToRecord?.length, 2);
   assert.equal(runner.list(filmId).length, 0);
 });
+
+const SHORT_LINES = ["The harbor sleeps until the keeper wakes.", "One lamp is enough for every ship."];
+
+// A film wanted in both shapes, with a script for each.
+function makeBothShapes(filmId: string, folder: string) {
+  makeUndesignedFilm(filmId, folder, LONG_LINES, ["long", "reel"]);
+  fs.mkdirSync(path.join(folder, "reel"), { recursive: true });
+  fs.writeFileSync(path.join(folder, "reel", "script.md"), scriptOf(...SHORT_LINES));
+}
+
+test("both shapes recorded and one take used: the wide film is made and the Short follows by itself", async (t) => {
+  const filmId = "both-shapes-recorded";
+  const { folder, runner, until, turns } = await teamDesk(t, filmId, { prompt: jobPrompt });
+  makeBothShapes(filmId, folder);
+  seedSilentTake(folder, "short-20261230T130000Z-aaa111", SHORT_LINES);
+  // A later test take says nothing of the script.
+  seedSilentTake(folder, "short-20261230T130100Z-bbb222", ["yes yes yes yes yes"]);
+  seedSilentTake(folder, "long-20261230T130200Z-ccc333", LONG_LINES);
+
+  const res = await callAttach({ filmId, takeId: "long-20261230T130200Z-ccc333", asSpoken: true }, runner);
+  assert.equal(res.body.teamStarted, true);
+  const all = await until((work) => work.length === 2 && work[0].state === "working");
+  assert.deepEqual(all.map((work) => [work.makes, work.state]), [["long", "working"], ["reel", "waiting"]]);
+  assert.equal(all[1].after, all[0].id);
+  assert.equal(sha256File(path.join(folder, "reel", "voiceover.wav")) === sha256File(path.join(folder, "voice-booth", "takes", "short-20261230T130100Z-bbb222", "master.wav")), false);
+
+  turns[0].end("The wide film is made.");
+  const next = await until((work) => work[1].state === "working");
+  assert.equal(next[0].state, "done");
+  assert.match(turns[1].prompt, /tall Short/);
+});
+
+test("a Short voice that arrives while the team is at the wide film is queued, and a take that says nothing of the script changes nothing", async (t) => {
+  const filmId = "short-while-busy";
+  const { folder, runner, until } = await teamDesk(t, filmId);
+  makeBothShapes(filmId, folder);
+  seedSilentTake(folder, "long-20261230T140000Z-aaa111", LONG_LINES);
+  await callAttach({ filmId, takeId: "long-20261230T140000Z-aaa111", asSpoken: true }, runner);
+  await until((work) => work.length === 1 && work[0].state === "working");
+
+  seedSilentTake(folder, "short-20261230T140100Z-bbb222", SHORT_LINES);
+  const short = await callAttach({ filmId, takeId: "short-20261230T140100Z-bbb222", asSpoken: true }, runner);
+  assert.equal(short.body.teamStarted, true);
+  const queued = await until((work) => work.length === 2);
+  assert.deepEqual([queued[1].makes, queued[1].state, queued[1].after], ["reel", "waiting", queued[0].id]);
+
+  const voice = sha256File(path.join(folder, "reel", "voiceover.wav"));
+  seedSilentTake(folder, "short-20261230T140200Z-ccc333", ["yes yes yes yes yes"]);
+  const test = await callAttach({ filmId, takeId: "short-20261230T140200Z-ccc333", asSpoken: true }, runner);
+  assert.equal(test.body.captions.status, "waiting");
+  assert.match(test.body.captions.message, /was not used/);
+  assert.equal(sha256File(path.join(folder, "reel", "voiceover.wav")), voice);
+
+  runner.stopAll(filmId);
+  await until((work) => work.every((one) => one.state === "stopped"));
+});

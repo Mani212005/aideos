@@ -122,7 +122,14 @@ export interface Work {
   readyToExport?: true;
   /** True when the owner already approved the script and voice for this wish, so the script job is skipped and script approval is never asked again. */
   scriptAccepted?: true;
+  /** Of a Lead the Studio started from the owner's voice: the shape it makes. */
+  makes?: Shape;
+  /** Of such a Lead: the work of the other shape it comes after. It starts when that one is over. */
+  after?: string;
 }
+
+/** A shape of a film: the wide one, or the tall Short. */
+export type Shape = "long" | "reel";
 
 /** What the owner calls each job. */
 export const JOB_LABEL: Record<Job, string> = { orchestrator: "Lead", script: "Words", pictures: "Pictures", flow: "Movement", review: "Check" };

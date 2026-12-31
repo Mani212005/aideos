@@ -10,7 +10,7 @@ import { handleApprovalRoute } from "../filmApproval/routes";
 import type { StudioRouteDeps } from "../server/http";
 import { MAX_CHAT_TEXT } from "../studioChat/types";
 import { DISK_FULL_MESSAGE, isDiskFullError } from "./recordedIntent";
-import { tryUseRecordedTake } from "./recordedAnswer";
+import { tryUseRecordedTake, useTakeOf } from "./recordedAnswer";
 import { teamRunner, teamStore } from "./studioTeam";
 import type { TeamRunner } from "./teamRunner";
 import { stopsSchema, TeamRefusal, teamSchema, type TeamStore } from "./teamStore";
@@ -96,7 +96,7 @@ const ADDRESSES: Address[] = [
     methods: {
       POST: async ({ film, id, body, runner }) => {
         const answer = understood(answerBody, await body());
-        return [200, { work: "done" in answer ? runner().agree(film, id, answer.scriptRev) : await runner().answerWithRecording(film, id, answer.text, tryUseRecordedTake) }];
+        return [200, { work: "done" in answer ? runner().agree(film, id, answer.scriptRev) : await runner().answerWithRecording(film, id, answer.text, tryUseRecordedTake, useTakeOf) }];
       },
     },
   },

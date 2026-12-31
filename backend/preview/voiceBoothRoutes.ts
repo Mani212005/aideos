@@ -18,6 +18,7 @@ import { VoiceBoothNarrationNotFoundError, cleanFilmNarration, cleaningNow, proc
 import { VoiceBoothTakeNotFoundError, attachVoiceBoothTake, hearTake, whatWasSaid } from "../audio/voiceBooth/attachTake";
 import { TAKE_ID } from "../audio/voiceBooth/boothTypes";
 import { isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent } from "../studioRequest";
+import { useTakeOf } from "../team/recordedAnswer";
 import { teamRunner } from "../team/studioTeam";
 import type { TeamRunner } from "../team/teamRunner";
 import { resolvePackageDir } from "../videoPackageLoader";
@@ -281,7 +282,7 @@ export function handleVoiceBoothRoute(
         const runner = deps.team ?? teamRunner();
         const readyForTeam = payload.asSpoken === true && attached.captions.status !== "waiting" && !attached.linesToRecord?.length;
         const team = readyForTeam
-          ? await runner.startWithAcceptedVoice(payload.filmId, attached.takeKind)
+          ? await runner.startWithAcceptedVoice(payload.filmId, attached.takeKind, (film, shape) => useTakeOf(film, shape, { recogniser: deps.recogniser }))
           : { started: false, continued: false };
         if (!team.continued && !team.started) runner.reconsider(payload.filmId);
         deps.sendJson(res, 200, {

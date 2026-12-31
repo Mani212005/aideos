@@ -683,6 +683,12 @@ async function attachTake(opts: AttachRequest): Promise<VoiceBoothAttachResult> 
       return own.linesToRecord || own.captions.status === "waiting" ? result : log(result);
     }
   }
+  // The words were heard and none of the script's lines is among them: a test or another text never takes the place of a voice.
+  const scripted = takeKind === "short" ? shortLines(pkgDir) : filmLines(pkgDir);
+  if (!captions && words && words.length > 0 && scripted.length > 0 && fs.existsSync(dest) && !alreadyAttached) {
+    const stays = takeKind === "short" ? "The Short keeps its earlier voice." : "The film keeps its earlier voice.";
+    return { ...base, keptPreviousPath: null, captions: { status: "waiting", message: `This recording does not say the lines of the script, so it was not used. ${stays}` } };
+  }
   // Old-style take without line matching: check drawn Short scene count BEFORE copying anything into reel/.
   if (takeKind === "short") {
     const readCount = spokenLines(opts.readScript).length;
