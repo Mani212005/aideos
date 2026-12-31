@@ -75,6 +75,10 @@ export function handleScriptsRoute(req: IncomingMessage, res: ServerResponse, ur
           );
         }
       }
+      if (!fs.existsSync(pkgDir)) {
+        sendJson(res, 404, { error: `Project "${narrationId}" not found` });
+        return;
+      }
       if (isReel && !fs.existsSync(targetDir)) {
         sendJson(res, 200, {
           ok: true,
