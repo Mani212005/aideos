@@ -282,8 +282,9 @@ test("preview frame route escapes non-ASCII caption text in X-Aideos-Frame and a
   assert.equal(errRes.status, 500);
   assert.equal(errRes.headers.get("cache-control"), null);
   assert.equal(errRes.headers.get("x-aideos-frame"), null);
-  const errBody = (await errRes.json()) as { error: string };
-  assert.equal(errBody.error, "caption serialization failed");
+  const errBody = (await errRes.json()) as { error: string; details: string };
+  assert.equal(errBody.error, "This film cannot be shown right now.");
+  assert.equal(errBody.details, "caption serialization failed");
 });
 
 test("Cinema shot still cache hits on unchanged shots, refreshes real pixels on ground changes, and evicts LRU entries", async () => {
