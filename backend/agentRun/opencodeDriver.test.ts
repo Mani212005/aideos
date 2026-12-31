@@ -1,11 +1,13 @@
 /**
- * File Description: Exercises the OpenCode film chat against a local stand-in of its ACP server: a conversation that is continued and, when OpenCode has lost it, started anew once; free models working by default (preferring DeepSeek V4.1 Flash Free); shell and file-read requests refused on free models too; Stop; an old version; paid no-money recovery to a free model without marking OpenCode empty; free-model error recovery (gone, busy, rate limited, region, no tools); and the permission file written for each run and removed after it.
+ * File Description: Exercises the OpenCode film chat against a local stand-in of its ACP server: a conversation that is continued and, when OpenCode has lost it, started anew once; free models working by default (preferring DeepSeek V4.1 Flash Free); shell and file-read requests refused on free models too; Code Mode, where aideos tools arrive and any other nested tool is refused; Stop; an old version; paid no-money recovery to a free model without marking OpenCode empty; free-model error recovery (gone, busy, rate limited, region, no tools); and the permission file written for each run and removed after it.
  * Inputs and outputs: a stand-in `opencode` on a temporary PATH and a fixture film -> the stored conversation, the driver's outcome and what the stand-in was asked.
  * Used by: the backend unit suite.
  */
 import "../testSupport/fixtureVideosDir";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -18,10 +20,11 @@ import { agentEnvironment } from "./agents";
 import { probeAgent } from "./connectionProbes";
 import type { RunEvent } from "./driver";
 import { acpLaunchFor } from "./launchTable";
+import { handleMcpRequest } from "./mcpRoute";
 import { AgentRunner } from "./runner";
 
 // A folder with the stand-in, a runner that answers chat with OpenCode, and a fixture film to talk about.
-function setup(t: test.TestContext, name: string, model: string | null = "deepseek/deepseek-flash") {
+function setup(t: test.TestContext, name: string, model: string | null = "deepseek/deepseek-flash", toolPort = 1) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "aideos-opencode-chat-")));
   const asked = installFakeOpencode(dir);
   // A refused or failed run makes the studio ask every maker how it is doing; those questions must reach stand-ins, never the owner's own programs.
@@ -29,7 +32,7 @@ function setup(t: test.TestContext, name: string, model: string | null = "deepse
   const film = `opencode-${name}`;
   writeFixtureFilm(film, { ...readPackageFilm("hello-scene")!, id: film });
   const runner = new AgentRunner(path.join(dir, "choice.json"), { env: { PATH: dir }, chatDefault: "opencode" });
-  runner.noteStudioAddress({ address: "127.0.0.1", family: "IPv4", port: 1 });
+  runner.noteStudioAddress({ address: "127.0.0.1", family: "IPv4", port: toolPort });
   runner.choose("opencode", model ?? undefined);
   t.after(() => {
     runner.cancel();
@@ -120,7 +123,13 @@ test("shell and file-read requests on a free OpenCode model are refused under th
   assert.equal(asked().find((call) => call.readAnswer)?.readAnswer?.optionId, "reject");
   assert.deepEqual(
     asked().find((call) => call.method === "session/new")?.config,
-    { permissions: [{ action: "*", resource: "*", effect: "deny" }, { action: "aideos_*", resource: "*", effect: "allow" }] },
+    {
+      permissions: [
+        { action: "*", resource: "*", effect: "deny" },
+        { action: "execute", resource: "*", effect: "allow" },
+        { action: "aideos_*", resource: "*", effect: "allow" },
+      ],
+    },
     "strict permission file stays intact for free models",
   );
 
@@ -130,6 +139,29 @@ test("shell and file-read requests on a free OpenCode model are refused under th
   setTimeout(() => controller.abort(), 300);
   assert.equal((await hanging).stop, "cancelled");
   assert.ok(Date.now() - started < 2000, `Stop took ${Date.now() - started} ms`);
+});
+
+test("inside OpenCode's Code Mode an aideos tool arrives and is shown, and any other nested tool is refused", async (t) => {
+  const studio: { runner?: AgentRunner } = {};
+  const server = http.createServer((req, res) => void handleMcpRequest(req, res, studio.runner!));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => void server.close());
+  const { dir, asked, film, runner } = setup(t, "nested", "opencode/deepseek-v4.1-flash-free", (server.address() as AddressInfo).port);
+  studio.runner = runner;
+  const reply = await say(film, runner, "nested, look at the film and a web page");
+  assert.equal(reply.state, "answered", reply.error ?? "");
+  assert.equal(asked().find((call) => call.nestedAnswer)?.nestedAnswer?.optionId, "reject");
+  const activity = runner.status().activity.map((line) => line.text);
+  assert.ok(activity.includes("edit_context opencode-nested"), "the aideos call made from inside execute reached the studio: " + JSON.stringify(activity));
+  assert.ok(activity.includes("refused: webfetch"), JSON.stringify(activity));
+
+  const events: RunEvent[] = [];
+  await runOpencode(dir, "nested", { PATH: dir }, (event) => events.push(event));
+  assert.deepEqual(
+    events.flatMap((event) => (event.type === "tool" ? [event.title] : [])),
+    ["execute", "aideos_edit_context", "aideos_edit_context"],
+    "the step is named after the aideos tool its code calls, not after execute",
+  );
 });
 
 test("no money on a paid OpenCode model offers Use a free model and resends the same message with it", async (t) => {
