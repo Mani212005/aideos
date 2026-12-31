@@ -26,6 +26,8 @@ export interface ConnectionModel {
   privacyNote?: string;
   /** True when this model was observed to refuse or lack support for the aideos tools. */
   noTools?: true;
+  /** True when this model cannot look at pictures (text-only model). */
+  noVision?: true;
 }
 
 /** OpenCode's official privacy page for Zen and free models. */
@@ -76,6 +78,33 @@ export function isNonChatModel(id: string, name = ""): boolean {
   return NON_CHAT_TOKEN.test(id) || NON_CHAT_TOKEN.test(name) || NON_CHAT_VIDEO_VARIANT.test(id) || NON_CHAT_VIDEO_VARIANT.test(name);
 }
 
+const VISION_MARKER = /(?:^|[-_/\s.:])(?:vl|vision|pixtral|omni|multimodal|janus|4v|4\.5v|4\.6v|gpt-4o|gpt-5|claude|gemini)(?:$|[-_/\s.:])/i;
+const TEXT_ONLY_OPENCODE =
+  /(?:^|[-_/\s.:])(?:deepseek|big-pickle|nemotron-3\.5-lightning|glm-4(?:\.[567])?|qwen[\d.]*-coder|qwen2\.5|qwen3|codestral|devstral|o1-mini|o3-mini|gpt-3\.5)(?:$|[-_/\s.:])/i;
+const TEXT_ONLY_CODEX = /(?:^|[-_/\s.:])(?:o1-mini|o3-mini|gpt-3\.5)(?:$|[-_/\s.:])/i;
+
+/** True when a model is known to be text-only and cannot look at pictures. */
+export function isTextOnlyModel(agent: AgentId, id: string, name = ""): boolean {
+  if (!id && !name) return false;
+  if (agent === "claude" || agent === "agy") return false;
+  if (agent === "codex") return TEXT_ONLY_CODEX.test(id) || TEXT_ONLY_CODEX.test(name);
+  if (VISION_MARKER.test(id) || VISION_MARKER.test(name)) return false;
+  return TEXT_ONLY_OPENCODE.test(id) || TEXT_ONLY_OPENCODE.test(name);
+}
+
+/** True when the model resolved for a seat can look at pictures; false when it is known to be text-only. */
+export function modelCanSeePictures(
+  seat: { agent: AgentId; model?: string },
+  connections: readonly Connection[],
+): boolean {
+  const connection = connections.find((one) => one.id === seat.agent);
+  const models = connection?.models ?? [];
+  const resolvedId = seat.model || modelForRun(seat.agent, undefined, models) || models.find((m) => m.usual)?.id;
+  const entry = models.find((m) => m.id === resolvedId);
+  if (entry?.noVision) return false;
+  return !isTextOnlyModel(seat.agent, entry?.id ?? resolvedId ?? "", entry?.name ?? "");
+}
+
 /** Picks the best free OpenCode model from a list (preferring DeepSeek V4.1 Flash Free while offered, and avoiding tool-incapable models when others exist). */
 export function preferredOpencodeFreeModel(models: readonly ConnectionModel[], excludeId?: string): ConnectionModel | undefined {
   const free = models.filter((m) => (m.free || isOpencodeFreeModel(m.id, m.name)) && m.id !== excludeId);
@@ -102,6 +131,7 @@ export function orderOpencodeModels(models: readonly ConnectionModel[]): Connect
       if (free) base.free = true;
       if (privacyNote) base.privacyNote = privacyNote;
       if (m.noTools) base.noTools = true;
+      if (m.noVision || isTextOnlyModel("opencode", m.id, m.name)) base.noVision = true;
       if (m.usual) base.usual = true;
       return base;
     });

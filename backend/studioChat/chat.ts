@@ -50,6 +50,7 @@ export interface NewMessage {
 /** What the agent does now, in the owner's words, by the tool it uses. */
 const DOING: Record<string, string> = {
   aideos_get_pictures: "Looking at your picture",
+  aideos_get_storyboard: "Looking at your storyboard",
   aideos_look_at_film: "Looking at the film",
   aideos_get_film: "Reading the film",
   aideos_read_file: "Reading how the film is made",

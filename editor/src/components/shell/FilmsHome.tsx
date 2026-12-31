@@ -40,6 +40,7 @@ export interface FilmsHomeProps {
   agent: string | null;
   who: StartBoxProps["who"];
   seat: StartBoxProps["seat"];
+  team: StartBoxProps["team"];
   trouble: StartBoxProps["trouble"];
   connections: StartBoxProps["connections"];
   onOpenTeam: StartBoxProps["onOpenTeam"];
@@ -80,6 +81,7 @@ export function FilmsHome({
   agent,
   who,
   seat,
+  team,
   trouble,
   connections,
   onOpenTeam,
@@ -290,7 +292,7 @@ export function FilmsHome({
           <section className="pb-12 pt-[clamp(104px,8vh,120px)] lg:pt-[clamp(24px,8vh,88px)]">
             <h1 className="text-balance text-center font-brand text-[clamp(36px,4.4vw,56px)] font-normal leading-[1.05] tracking-[-0.03em]">From an idea to a film</h1>
             <Panel className="mt-8 overflow-visible p-4 shadow-float focus-within:border-select">
-              <StartBox filmIds={filmIds} agent={agent} who={who} seat={seat} trouble={trouble} connections={connections} onStarted={onStarted} onOpenTeam={onOpenTeam} />
+              <StartBox filmIds={filmIds} agent={agent} who={who} seat={seat} team={team} trouble={trouble} connections={connections} onStarted={onStarted} onOpenTeam={onOpenTeam} />
             </Panel>
           </section>
         ) : <div className="h-8" />}

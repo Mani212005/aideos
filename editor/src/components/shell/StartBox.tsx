@@ -4,15 +4,22 @@
  * Used by: editor/src/components/shell/FilmsHome.tsx.
  */
 
-import { ArrowRight, Film as FilmIcon, Upload, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowRight, Film as FilmIcon, Grid2x2, Upload, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Connection } from "../../../../backend/agentRun/connectionTypes";
-import type { Seat } from "../../../../backend/team/types";
+import type { Seat, Team } from "../../../../backend/team/types";
 import type { Film } from "../../../../src/dl/schema";
+import {
+  checkOwnerStoryboardFiles,
+  isStartVideoFile,
+  OWNER_STORYBOARD_ACCEPT,
+} from "../../../../src/storyboard/ownerStoryboardTypes";
 import { clipProgress, startFromRawClip } from "../../state/rawClipRequests";
 import { startFilm } from "../../state/startFilm";
 import { TeamButton, type Who } from "../team/TeamButton";
+import { blindStoryboardSeats, type BlindStoryboardSeat } from "../team/teamModels";
 import { Button, Note, Spinner, Textarea } from "../ui";
+import { STORYBOARD_DRAG_MIME, StoryboardStrip, type StoryboardDraftPicture } from "./StoryboardStrip";
 import { VisionForm, finishedVision, type VisionDraft } from "./VisionForm";
 
 export interface StartBoxProps {
@@ -24,6 +31,8 @@ export interface StartBoxProps {
   who: Who;
   /** The current single-agent seat, shown on the team button in One agent mode. */
   seat: Seat | null;
+  /** The usual team seats, used to warn honestly when a seat cannot look at storyboard pictures. */
+  team?: Team | null;
   /** Why the seated maker cannot work now, if anything. */
   trouble: string | null;
   connections: readonly Connection[];
@@ -47,12 +56,28 @@ function formatFileSize(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
+function formatBlindWarning(who: Who, seats: readonly BlindStoryboardSeat[]): string {
+  if (who === "alone" || seats.length === 1) {
+    const only = seats[0];
+    const whoText = who === "team" && only.jobLabel ? `${only.modelLabel} (${only.jobLabel})` : only.modelLabel;
+    return `${whoText} cannot look at pictures, so it will not see your storyboard. Switch model or maker if you want it to follow your pictures.`;
+  }
+  const uniqueModels = [...new Set(seats.map((s) => s.modelLabel))];
+  if (uniqueModels.length === 1) {
+    const roles = seats.map((s) => s.jobLabel).filter(Boolean).join(", ");
+    return `${uniqueModels[0]} (${roles}) cannot look at pictures, so it will not see your storyboard. Switch model or maker if you want the film to follow your pictures.`;
+  }
+  const parts = seats.map((s) => (s.jobLabel ? `${s.jobLabel} (${s.modelLabel})` : s.modelLabel)).join(", ");
+  return `${parts} cannot look at pictures, so they will not see your storyboard. Switch model or maker if you want the film to follow your pictures.`;
+}
+
 /** The story field (or a dropped raw clip of yourself), the questions that follow an idea, and the Start button. */
-export function StartBox({ filmIds, agent, who, seat, trouble, connections, onStarted, onOpenTeam }: StartBoxProps) {
+export function StartBox({ filmIds, agent, who, seat, team = null, trouble, connections, onStarted, onOpenTeam }: StartBoxProps) {
   const [story, setStory] = useState("");
   const [draft, setDraft] = useState<VisionDraft>({});
   const [clipFile, setClipFile] = useState<File | null>(null);
   const [clipConsent, setClipConsent] = useState(false);
+  const [storyboard, setStoryboard] = useState<StoryboardDraftPicture[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [job, setJob] = useState(() => localStorage.getItem(IMPORT_KEY));
   const [step, setStep] = useState("copying");
@@ -62,16 +87,93 @@ export function StartBox({ filmIds, agent, who, seat, trouble, connections, onSt
   useEffect(() => { started.current = onStarted; }, [onStarted]);
   const [error, setError] = useState<string | null>(null);
   const clipInputRef = useRef<HTMLInputElement | null>(null);
+  const storyboardInputRef = useRef<HTMLInputElement | null>(null);
+  const storyboardRef = useRef<StoryboardDraftPicture[]>([]);
+  const objectUrlsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    storyboardRef.current = storyboard;
+  }, [storyboard]);
+
+  useEffect(() => {
+    const urls = objectUrlsRef.current;
+    return () => {
+      for (const url of urls) URL.revokeObjectURL(url);
+      urls.clear();
+    };
+  }, []);
+
+  const clearStoryboard = () => {
+    for (const item of storyboardRef.current) {
+      URL.revokeObjectURL(item.previewUrl);
+      objectUrlsRef.current.delete(item.previewUrl);
+    }
+    storyboardRef.current = [];
+    setStoryboard([]);
+  };
 
   const vision = finishedVision(draft);
   const hasStory = story.trim() !== "";
-  const canStart = clipFile ? clipConsent : Boolean(hasStory && vision);
+  const hasIdea = hasStory || storyboard.length > 0;
+  const canStart = clipFile ? clipConsent : Boolean(hasIdea && vision);
+  const blindSeats = useMemo(
+    () => (agent && storyboard.length > 0 && !clipFile ? blindStoryboardSeats(who, seat, team, connections) : []),
+    [agent, storyboard.length, clipFile, who, seat, team, connections],
+  );
 
   const attachClip = (file: File | null | undefined) => {
     if (!file) return;
     setError(null);
+    clearStoryboard();
     setClipFile(file);
     setClipConsent(false);
+  };
+
+  const attachStoryboardFiles = (fileList: FileList | readonly File[] | null | undefined) => {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    const current = storyboardRef.current;
+    const existingBytes = current.reduce((sum, item) => sum + item.file.size, 0);
+    const { accepted, errors } = checkOwnerStoryboardFiles(files, current.length, existingBytes);
+    if (errors.length > 0) {
+      const unique = [...new Set(errors)];
+      setError(unique.slice(0, 2).join(" "));
+    } else {
+      setError(null);
+    }
+    if (accepted.length === 0) return;
+    const added = accepted.map((file): StoryboardDraftPicture => {
+      const previewUrl = URL.createObjectURL(file);
+      objectUrlsRef.current.add(previewUrl);
+      return { id: crypto.randomUUID(), file, previewUrl };
+    });
+    const next = [...current, ...added];
+    storyboardRef.current = next;
+    setStoryboard(next);
+  };
+
+  const reorderStoryboard = (fromIndex: number, toIndex: number) => {
+    const current = storyboardRef.current;
+    if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= current.length || toIndex >= current.length) {
+      return;
+    }
+    const next = [...current];
+    const [moved] = next.splice(fromIndex, 1);
+    next.splice(toIndex, 0, moved);
+    storyboardRef.current = next;
+    setStoryboard(next);
+  };
+
+  const removeStoryboardItem = (id: string) => {
+    const current = storyboardRef.current;
+    const target = current.find((item) => item.id === id);
+    if (target) {
+      URL.revokeObjectURL(target.previewUrl);
+      objectUrlsRef.current.delete(target.previewUrl);
+    }
+    const next = current.filter((item) => item.id !== id);
+    storyboardRef.current = next;
+    setStoryboard(next);
   };
 
   useEffect(() => {
@@ -130,9 +232,12 @@ export function StartBox({ filmIds, agent, who, seat, trouble, connections, onSt
         return;
       }
       if (!vision) return;
-      if (await onStarted(await startFilm(story, vision, filmIds), agent && who === "team" ? story.trim() : null, "story")) {
+      const storyboardFiles = storyboard.map((item) => item.file);
+      const teamWish = story.trim() || (storyboardFiles.length > 0 ? "Make a film from my storyboard." : "");
+      if (await onStarted(await startFilm(story, vision, filmIds, storyboardFiles), agent && who === "team" ? teamWish : null, "story")) {
         setStory("");
         setDraft({});
+        clearStoryboard();
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -169,6 +274,7 @@ export function StartBox({ filmIds, agent, who, seat, trouble, connections, onSt
     <form
       className={`flex flex-col gap-4 rounded-lg transition-colors${dragOver ? " bg-sunken" : ""}`}
       onDragOver={(e) => {
+        if (e.dataTransfer.types.includes(STORYBOARD_DRAG_MIME)) return;
         if (e.dataTransfer.types.includes("Files")) {
           e.preventDefault();
           setDragOver(true);
@@ -176,10 +282,19 @@ export function StartBox({ filmIds, agent, who, seat, trouble, connections, onSt
       }}
       onDragLeave={() => setDragOver(false)}
       onDrop={(e) => {
+        if (e.dataTransfer.types.includes(STORYBOARD_DRAG_MIME)) return;
         e.preventDefault();
         setDragOver(false);
-        const file = e.dataTransfer.files?.[0];
-        if (file) attachClip(file);
+        const files = Array.from(e.dataTransfer.files ?? []);
+        if (files.length === 0) return;
+        const videoFile = files.find(isStartVideoFile);
+        if (videoFile) {
+          attachClip(videoFile);
+          return;
+        }
+        if (!clipFile) {
+          attachStoryboardFiles(files);
+        }
       }}
       onSubmit={(e) => {
         e.preventDefault();
@@ -199,6 +314,20 @@ export function StartBox({ filmIds, agent, who, seat, trouble, connections, onSt
         }}
       />
 
+      <input
+        ref={storyboardInputRef}
+        type="file"
+        accept={OWNER_STORYBOARD_ACCEPT}
+        multiple
+        className="hidden"
+        data-testid="start-storyboard-input"
+        onChange={(e) => {
+          const files = e.target.files ? Array.from(e.target.files) : [];
+          e.target.value = "";
+          attachStoryboardFiles(files);
+        }}
+      />
+
       <Textarea
         id="start-story"
         aria-label="Story"
@@ -215,6 +344,26 @@ export function StartBox({ filmIds, agent, who, seat, trouble, connections, onSt
         }
         disabled={busy}
       />
+
+      {!clipFile && storyboard.length > 0 ? (
+        <StoryboardStrip
+          items={storyboard}
+          disabled={busy}
+          onReorder={reorderStoryboard}
+          onRemove={removeStoryboardItem}
+        />
+      ) : null}
+
+      {blindSeats.length > 0 ? (
+        <Note tone="warn" role="status" data-testid="storyboard-no-vision-warning">
+          <div className="flex flex-wrap items-center justify-between gap-2 font-sans">
+            <span className="min-w-0 flex-1">{formatBlindWarning(who, blindSeats)}</span>
+            <Button type="button" tone="default" size="xs" className="shrink-0" disabled={busy} onClick={onOpenTeam}>
+              {who === "team" ? "Change team" : "Change model"}
+            </Button>
+          </div>
+        </Note>
+      ) : null}
 
       {clipFile ? (
         <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-sunken px-3 py-2.5" data-testid="start-clip-card">
@@ -249,14 +398,14 @@ export function StartBox({ filmIds, agent, who, seat, trouble, connections, onSt
             <span>This is my own clip (or everyone in it agreed).</span>
           </label>
         </div>
-      ) : hasStory ? (
+      ) : hasIdea ? (
         <VisionForm draft={draft} onChange={setDraft} disabled={busy} />
       ) : null}
 
       {error ? <Note tone="danger">{error}</Note> : null}
 
       <div className="flex flex-wrap items-center justify-end gap-3">
-        <div className="mr-auto flex min-w-0 items-center gap-2">
+        <div className="mr-auto flex min-w-0 flex-wrap items-center gap-2">
           {agent && !clipFile ? (
             <TeamButton who={who} seat={seat} trouble={trouble} connections={connections} onOpen={onOpenTeam} />
           ) : null}
@@ -273,8 +422,21 @@ export function StartBox({ filmIds, agent, who, seat, trouble, connections, onSt
               Drop a video of yourself
             </Button>
           ) : null}
+          {!clipFile ? (
+            <Button
+              type="button"
+              tone="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={() => storyboardInputRef.current?.click()}
+              data-testid="start-storyboard-btn"
+            >
+              <Grid2x2 className="h-3.5 w-3.5" aria-hidden />
+              {storyboard.length > 0 ? "Add more pictures" : "Add your storyboard"}
+            </Button>
+          ) : null}
         </div>
-        {!clipFile && hasStory && !vision ? <p role="status" className="text-xs text-ink-mute">Pick a channel and a voice to start.</p> : null}
+        {!clipFile && hasIdea && !vision ? <p role="status" className="text-xs text-ink-mute">Pick a channel and a voice to start.</p> : null}
         {clipFile && !clipConsent ? <p role="status" className="text-xs text-ink-mute">Tick the consent box to start.</p> : null}
         <Button type="submit" tone="primary" size="lg" className="min-w-28" disabled={busy || !canStart} data-testid="start-submit-btn">
           {busy ? <Spinner /> : <ArrowRight size={18} aria-hidden />}

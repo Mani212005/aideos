@@ -39,6 +39,9 @@ export const DEFAULT_BODY_LIMIT_BYTES = 32 * 1024 * 1024;
 /** The largest upload body: a media file as base64 inside JSON, which must still fit one string in memory. */
 export const UPLOAD_BODY_LIMIT_BYTES = 256 * 1024 * 1024;
 
+/** The largest new-project body: enough for up to 64 MB of base64-encoded owner storyboard pictures plus the script and vision answers. */
+const OWNER_STORYBOARD_BODY_LIMIT_BYTES = 96 * 1024 * 1024;
+
 /** Thrown when a request body is larger than its route allows. */
 export class BodyTooLargeError extends Error {
   readonly status = 413;
@@ -54,6 +57,7 @@ export class BodyTooLargeError extends Error {
 export function bodyLimitFor(requestUrl: string | undefined): number {
   const pathname = (requestUrl ?? "").split("?")[0];
   if (pathname === "/api/assets/upload" || pathname === "/api/raw-clip/start") return ASSET_UPLOAD_BODY_LIMIT_BYTES;
+  if (pathname === "/api/projects/new") return OWNER_STORYBOARD_BODY_LIMIT_BYTES;
   // A chat message carries its pictures in the request itself.
   return pathname === "/api/media/upload" || pathname.startsWith("/api/chat/") ? UPLOAD_BODY_LIMIT_BYTES : DEFAULT_BODY_LIMIT_BYTES;
 }

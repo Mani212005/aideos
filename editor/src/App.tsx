@@ -713,6 +713,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         agent={seat ? name : null}
                         who={startWho}
                         seat={seat}
+                        team={team.team}
                         trouble={trouble}
                         connections={makers.connections ?? []}
                         onOpenTeam={() => openTank({ step: "team", mode: startWho, onMode: setStartWho })}
