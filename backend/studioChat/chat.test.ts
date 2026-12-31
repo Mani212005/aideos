@@ -378,7 +378,8 @@ test("a comment says so when the film was cut before its moment, and Claude is t
 const NEW_SCRIPT = "[NARRATION]\nThe sky is not blue by itself.\n\n[NARRATION]\nSunlight scatters in the air.";
 const tools = (...steps: Array<[string, unknown]>) => `use the tools ${JSON.stringify(steps)}`;
 const read: [string, unknown] = ["aideos_read_file", { path: "script.md" }];
-const write: [string, unknown] = ["aideos_write_script", { content: NEW_SCRIPT }];
+const write: [string, unknown] = ["aideos_write_script", { content: NEW_SCRIPT, part: "full" }];
+const writeShort = (content = NEW_SCRIPT): [string, unknown] => ["aideos_write_script", { content, part: "short" }];
 const ownWords = "[NARRATION]\nMy own first line.\n";
 
 test("the chat puts a whole script into a film without a voice, and one Undo takes it back", async (t) => {
@@ -432,4 +433,36 @@ test("a film with a voice takes no new script from the chat", async (t) => {
   const message = await say(tools(write));
   assert.match(message.answer ?? "", /has a voice already/);
   assert.equal(fs.existsSync(path.join(pkg, "script.md")), false);
+});
+
+test("on the empty Short tab the script goes into the Short, also when the full film has a voice, and one Undo takes it back", async (t) => {
+  const { film, pkg, runner, calls, last } = await desk(t);
+  const full = path.join(pkg, "script.md"), short = path.join(pkg, "reel", "script.md");
+  fs.writeFileSync(full, ownWords);
+  fs.writeFileSync(path.join(pkg, "voiceover.wav"), "a recording");
+  sendMessage(film, { id: "m-test-short", text: tools(writeShort()), moment: { atSec: 1, format: "long", script: "short" }, pictures: [] }, runner);
+  await runner.whenIdle();
+  assert.match(calls()[0].prompt, /Script page open, on the Short tab\.[^]*full film's script is written\. The Short's script is empty/);
+  assert.match(fs.readFileSync(short, "utf8"), /Sunlight scatters in the air\./);
+  assert.equal(fs.readFileSync(full, "utf8"), ownWords);
+  assert.deepEqual([last().change?.title, last().change?.scriptParts], ["The Short's script", ["short"]]);
+  undoMessage(film, "m-test-short");
+  assert.equal(fs.existsSync(short), false);
+  assert.equal(fs.readFileSync(full, "utf8"), ownWords);
+});
+
+test("a Short with a voice or the owner's words is left alone, and talk to the owner never becomes narration", async (t) => {
+  const { pkg, say } = await desk(t);
+  const short = path.join(pkg, "reel", "script.md");
+  const chatter = await say(tools(writeShort(`[NARRATION]\nHere is the revised short script:\n\n${NEW_SCRIPT}`)));
+  assert.match(chatter.answer ?? "", /is talk to the owner/);
+  assert.equal(fs.existsSync(short), false);
+  fs.mkdirSync(path.dirname(short), { recursive: true });
+  fs.writeFileSync(short, ownWords);
+  const unasked = await say(tools(["aideos_read_file", { path: "reel/script.md" }], writeShort()));
+  assert.match(unasked.answer ?? "", /reel\/script\.md holds the owner's own saved words/);
+  fs.writeFileSync(path.join(pkg, "reel", "voiceover.wav"), "a recording");
+  const voiced = await say(tools(writeShort()));
+  assert.match(voiced.answer ?? "", /the Short has a voice already/);
+  assert.equal(fs.readFileSync(short, "utf8"), ownWords);
 });

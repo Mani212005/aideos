@@ -25,6 +25,7 @@ import { planSpokenLine, respeakFromRecording, speakLine, stopWaiting, waitForRe
 import { designChangedSince } from "../voiceVersions";
 import { getVideosDir } from "../videoPackageLoader";
 import { dropLegacyFilmBlocks, parseFilm, type Film } from "../../src/dl/schema";
+import { shortScriptNow } from "../shortScript";
 import { putScriptBack, readScriptText, type ScriptCopy } from "../narrationLog";
 import { describeChange } from "./changes";
 import { commentsToSend, markSent, settleComments, showComments } from "./comments";
@@ -32,7 +33,7 @@ import { chatPrompt, chatRulesHash } from "./prompt";
 import { speaking } from "./speaking";
 import { ChatRefusal } from "./refusal";
 import { forgetChat, noteAfter, readAfter, readConversation, readScriptNote, readSnapshot, noteScriptWrite, savePicture, sendCommentPicture, takeSnapshot, unbuiltOfChat, writeConversation } from "./store";
-import type { ChatChange, ChatMessage, ChatMoment, ChatPicture, ChatView, SentComment, SpokenLinePlan, SpokenProposal } from "./types";
+import type { ChatChange, ChatMessage, ChatMoment, ChatPicture, ChatView, ScriptPart, SentComment, SpokenLinePlan, SpokenProposal } from "./types";
 import { sha256Hex } from "../sha256";
 
 /** What the owner sends. */
@@ -82,8 +83,8 @@ interface Live {
   rulesHash?: string;
   /** What it writes into the film. */
   writes: AgentWrites;
-  /** The script as it last read or wrote it; a write is refused when the file differs. */
-  script?: string;
+  /** Each script as it last read or wrote it; a write is refused when the file differs. */
+  scripts: Partial<Record<ScriptPart, string>>;
 }
 
 let live: Live | null = null;
@@ -138,13 +139,25 @@ function ownChange(steps: AgentWrites["steps"]): ChatMessage["change"] {
   };
 }
 
-// The change of a message with the script it wrote, which the film itself does not show.
+const PARTS: readonly ScriptPart[] = ["full", "short"];
+const SCRIPT_TITLE: Record<ScriptPart, string> = { full: "the script", short: "the Short's script" };
+
+/** The folder that holds one of a film's scripts. */
+export function wordsDir(filmId: string, part: ScriptPart): string {
+  return part === "short" ? path.join(filmFolder(filmId), "reel") : filmFolder(filmId);
+}
+
+// The change of a message with the scripts it wrote, which the film itself does not show.
 function withScript(filmId: string, messageId: string, change: ChatMessage["change"]): ChatMessage["change"] {
-  const note = readScriptNote(filmId, messageId);
   const now = readStoredFilm(filmId);
-  if (!note || !now || note.after === (note.before.script ?? "")) return change;
-  if (change) return { ...change, title: `${change.title}, the script`, script: "too" };
-  return { title: "The script", fromSec: 0, toSec: 0, stretches: [], afterRev: now.rev, script: "only" };
+  const scriptParts = PARTS.filter((part) => {
+    const note = readScriptNote(filmId, messageId, part);
+    return note !== null && note.after !== (note.before.script ?? "");
+  });
+  if (!now || !scriptParts.length) return change;
+  const written = scriptParts.map((part) => SCRIPT_TITLE[part]).join(" and ");
+  if (change) return { ...change, title: `${change.title}, ${written}`, script: "too", scriptParts };
+  return { title: `${written[0].toUpperCase()}${written.slice(1)}`, fromSec: 0, toSec: 0, stretches: [], afterRev: now.rev, script: "only", scriptParts };
 }
 
 // Hands a message to the agent. False when no agent can take it.
@@ -164,14 +177,15 @@ function enqueue(filmId: string, messageId: string, runner: AgentRunner, retryPr
       const paints = AGENT_PAINTS[agent];
       const rulesHash = chatRulesHash(paints);
       const replacedRules = session !== undefined && conversation.session?.rulesHash !== rulesHash;
-      live = { filmId, messageId, doing: "Thinking", said: "", agent, rulesHash, writes: new AgentWrites(filmId, unbuiltOfChat(filmId)) };
+      const hasWords = { full: Boolean(readScriptText(wordsDir(filmId, "full")).trim()), short: Boolean(shortScriptNow(filmFolder(filmId), filmId).script.trim()) };
+      live = { filmId, messageId, doing: "Thinking", said: "", agent, rulesHash, scripts: {}, writes: new AgentWrites(filmId, unbuiltOfChat(filmId)) };
       update(filmId, messageId, { state: "working", startedAt: new Date().toISOString(), agentLabel: CONNECTION_LABEL[agent] });
       return {
         prompt: retryPrompt
           ? session !== undefined
             ? retryPrompt
-            : `${chatPrompt(stored.film, message, conversation.messages.slice(0, index), false, { paints })}\n\n${retryPrompt}`
-          : chatPrompt(stored.film, message, conversation.messages.slice(0, index), session !== undefined, { paints, replacedRules }),
+            : `${chatPrompt(stored.film, message, conversation.messages.slice(0, index), false, { paints, hasWords })}\n\n${retryPrompt}`
+          : chatPrompt(stored.film, message, conversation.messages.slice(0, index), session !== undefined, { paints, replacedRules, hasWords }),
         folder: agentFolder(filmId),
         session,
       };
@@ -299,21 +313,22 @@ export function askedAbout(filmId: string): readonly string[] {
   return earlier.pop()?.clashes ?? [];
 }
 
-/** The script as the running message last read or wrote it, or undefined when it has not. */
-export function scriptRead(filmId: string): string | undefined {
-  return live?.filmId === filmId ? live.script : undefined;
+/** A script as the running message last read or wrote it, or undefined when it has not. */
+export function scriptRead(filmId: string, part: ScriptPart): string | undefined {
+  return live?.filmId === filmId ? live.scripts[part] : undefined;
 }
 
-/** Notes what the running message read in script.md. */
-export function noteScriptRead(filmId: string, text: string): void {
-  if (live?.filmId === filmId) live.script = text;
+/** Notes what the running message read in a script. */
+export function noteScriptRead(filmId: string, part: ScriptPart, text: string): void {
+  if (live?.filmId === filmId) live.scripts[part] = text;
 }
 
-/** Notes that the running message wrote script.md, with the words from before it for Undo. */
-export function noteScriptWritten(filmId: string, before: ScriptCopy): void {
+/** Notes that the running message wrote a script, with the words from before it for Undo. */
+export function noteScriptWritten(filmId: string, part: ScriptPart, before: ScriptCopy): void {
   if (live?.filmId !== filmId) return;
-  live.script = readScriptText(filmFolder(filmId));
-  noteScriptWrite(filmId, live.messageId, { before, after: live.script });
+  const after = readScriptText(wordsDir(filmId, part));
+  live.scripts[part] = after;
+  noteScriptWrite(filmId, live.messageId, part, { before, after });
 }
 
 /** Notes that the owner's own words were kept in the running message. */
@@ -562,12 +577,13 @@ export function undoMessage(filmId: string, messageId: string): void {
   // A changed drawing leaves the film's revision as it was, so later messages are asked too.
   const changedLater = messages.slice(at + 1).some((one) => one.change && !one.change.undone) || changedByTeam(filmId, message.endedAt);
   if (changedLater) throw new ChatRefusal(409, "The film was changed again after this, and undoing it here would lose that. Undo the later change first.");
-  const script = message.change.script ? readScriptNote(filmId, messageId) : null;
-  if (message.change.script && !script) throw new ChatRefusal(409, "The script from before this change is no longer kept.");
-  if (script && readScriptText(filmFolder(filmId)) !== script.after) throw new ChatRefusal(409, "You changed the script after this, and undoing it here would lose that. Say in the chat what should go back.");
-  if (script && message.change.script === "only") {
+  const scripts = (message.change.script ? message.change.scriptParts ?? ["full" as const] : []).map((part) => ({ part, note: readScriptNote(filmId, messageId, part) }));
+  if (scripts.some(({ note }) => !note)) throw new ChatRefusal(409, "The script from before this change is no longer kept.");
+  if (scripts.some(({ part, note }) => readScriptText(wordsDir(filmId, part)) !== note?.after)) throw new ChatRefusal(409, "You changed the script after this, and undoing it here would lose that. Say in the chat what should go back.");
+  const putScriptsBack = () => scripts.forEach(({ part, note }) => note && putScriptBack(wordsDir(filmId, part), note.before));
+  if (message.change.script === "only") {
     // The film itself holds nothing of this message, so later edits of the film stay.
-    putScriptBack(filmFolder(filmId), script.before);
+    putScriptsBack();
     update(filmId, messageId, { change: { ...message.change, undone: true } });
     return;
   }
@@ -576,7 +592,7 @@ export function undoMessage(filmId: string, messageId: string): void {
   // A design nobody has built yet does not show in the film. Undoing a new line brings the design from before it back.
   if (message.spoken?.state === "said" && designChangedSince(filmFolder(filmId), now.film)) throw new ChatRefusal(409, "The design of the film was changed again after this, and undoing it here would lose that. Say in the chat what should go back.");
   putFilmBack(filmId, before, now.rev);
-  if (script) putScriptBack(filmFolder(filmId), script.before);
+  putScriptsBack();
   update(filmId, messageId, { change: { ...message.change, undone: true } });
 }
 

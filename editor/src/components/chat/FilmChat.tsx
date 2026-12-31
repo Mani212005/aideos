@@ -93,6 +93,7 @@ interface MessageProps {
   onStop: () => void;
   onUndo: () => void;
   onSee: (atSec: number) => void;
+  onOpenScript: (shape: "long" | "reel") => void;
   /** Plays the film from where it changed. */
   onWatch: (atSec: number) => void;
   onAnswer: (text: string) => void;
@@ -114,7 +115,7 @@ function takesOver(messages: ChatMessage[], index: number): string | null {
 }
 
 // What the owner wrote, and what came of it.
-function Message({ takesOver: newcomer, message, comments, filmId, name, last, busy, onStop, onUndo, onSee, onWatch, onAnswer, onAgain, onInstead, onSay, onLeave, onRecord }: MessageProps) {
+function Message({ takesOver: newcomer, message, comments, filmId, name, last, busy, onStop, onUndo, onSee, onOpenScript, onWatch, onAnswer, onAgain, onInstead, onSay, onLeave, onRecord }: MessageProps) {
   const working = message.state === "working";
   const elapsed = useElapsed(message.startedAt, working);
   const { change, moment } = message;
@@ -162,11 +163,13 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
         <div data-testid="chat-change" tabIndex={-1} className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-2 pl-3 outline-hidden">
           <div className="min-w-0 flex-1">
             <p className={cn("font-sans text-sm font-semibold", change.undone && "text-ink-soft line-through")}>{change.title}</p>
-            <p className="font-sans text-xs text-ink-soft">{change.undone ? "Undone. The film is as it was before." : change.script === "only" ? "Changed. Read it on the Script page." : `Changed, ${formatTimecode(change.fromSec)} to ${formatTimecode(change.toSec)}`}</p>
+            <p className="font-sans text-xs text-ink-soft">{change.undone ? `Undone. The ${change.script === "only" ? "script" : "film"} is as it was before.` : change.script === "only" ? change.scriptParts?.includes("short") ? "On the Short tab." : "On the Script page." : `Changed, ${formatTimecode(change.fromSec)} to ${formatTimecode(change.toSec)}`}</p>
           </div>
           {change.undone ? null : (
             <>
-              {change.script === "only" ? null : <Button size="sm" onClick={() => onWatch(change.fromSec)} title="Play the film from here"><Play className="h-3.5 w-3.5" aria-hidden /> See it</Button>}
+              {change.script === "only"
+                ? <Button size="sm" onClick={() => onOpenScript(change.scriptParts?.includes("short") ? "reel" : "long")} title="Open it on the Script page">{change.scriptParts?.includes("short") ? "Open the Short" : "Open the script"}</Button>
+                : <Button size="sm" onClick={() => onWatch(change.fromSec)} title="Play the film from here"><Play className="h-3.5 w-3.5" aria-hidden /> See it</Button>}
               <Button size="sm" onClick={onUndo} disabled={busy}><Undo2 className="h-3.5 w-3.5" aria-hidden /> Undo</Button>
             </>
           )}
@@ -239,6 +242,7 @@ export interface FilmChatProps {
   comments: FilmComments;
   /** Shows a moment of the film. */
   onSee: (atSec: number) => void;
+  onOpenScript: (shape: "long" | "reel") => void;
   /** Plays the film from a moment. */
   onWatch: (atSec: number) => void;
   /** Asks whether the change of a message shall be taken back. */
@@ -248,7 +252,7 @@ export interface FilmChatProps {
   onClose: () => void;
 }
 
-export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport, maker, connections, onSeat, film, comments, onSee, onWatch, onUndo, onRecord, onClose }: FilmChatProps) {
+export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport, maker, connections, onSeat, film, comments, onSee, onOpenScript, onWatch, onUndo, onRecord, onClose }: FilmChatProps) {
   const { name, seat, trouble, connecting, missing, wish: open, asking, teamWorks, chatTone, word } = maker;
   const { busy } = chat;
   const [problem, setProblem] = useState<string | null>(null);
@@ -302,6 +306,7 @@ export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport
       onStop={() => void run(chat.stop(message.id))}
       onUndo={() => { setProblem(null); onUndo(message); }}
       onSee={onSee}
+      onOpenScript={onOpenScript}
       onWatch={onWatch}
       onAnswer={say}
       onAgain={() => void run(chat.again(message.id))}

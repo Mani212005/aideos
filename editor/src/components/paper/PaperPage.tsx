@@ -25,6 +25,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import type { ShownScript } from "../../state/useShownScript";
 import type { Film } from "../../../../src/dl/schema";
 import type { LineToRecord } from "../../../../backend/ownVoice";
 import type { VoiceBoothAttachResult } from "../../../../backend/audio/voiceBooth/boothTypes";
@@ -75,6 +76,11 @@ export interface PaperPageProps {
   onAskForDesign: (shape?: ScriptShape) => void;
   onNotify: (tone: "success" | "warn" | "danger" | "info", message: string) => void;
   onUndoHandle?: (handle: PaperScriptUndo | null) => void;
+  /** Told which tab is open. */
+  onShape?: (shape: ScriptShape) => void;
+  /** A tab to open and read again, asked for from outside the page. */
+  wanted?: ShownScript | null;
+  onShown?: () => void;
 }
 
 interface PaperLineRowProps {
@@ -189,6 +195,9 @@ export function PaperPage({
   onAskForDesign,
   onNotify,
   onUndoHandle,
+  onShape,
+  wanted,
+  onShown,
 }: PaperPageProps) {
   const readOnly = useStudioReadOnly();
   const [activeShape, setActiveShape] = useState<ScriptShape>(() => (bothShapes && initialShape === "reel" ? "reel" : "long"));
@@ -537,6 +546,17 @@ export function PaperPage({
       if (scrollRef.current) scrollRef.current.scrollTop = scrollByShapeRef.current[next] ?? 0;
     });
   }, [activeShape, isRecording, scripts]);
+
+  useEffect(() => { onShape?.(activeShape); }, [activeShape, onShape]);
+  // The chat wrote or took back a script: open its tab and read it at once.
+  useEffect(() => {
+    if (!wanted) return;
+    if (wanted.shape === "long" || bothShapes) switchShape(wanted.shape);
+    void scripts.refreshNarration(wanted.shape);
+    onShown?.();
+    // Only a new request moves the page; the other values are read as they are then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wanted]);
 
   // Start or stop recording directly on the page.
   const beginRecording = useCallback(() => {

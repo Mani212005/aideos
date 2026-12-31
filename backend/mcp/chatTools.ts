@@ -9,8 +9,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { DesignBuildStatus } from "../designSpec/build";
 import { copyScript, readScriptText } from "../narrationLog";
-import { packageDir } from "../pipeline/filmStore";
-import { askedAbout, currentMessage, mayChangeOwnerWords, noteCarriedOut, noteClashes, noteKeptWords, noteScriptRead, noteScriptWritten, offerChoices, offerSpokenLine, scriptRead, watchFilm } from "../studioChat/chat";
+import { askedAbout, currentMessage, mayChangeOwnerWords, noteCarriedOut, noteClashes, noteKeptWords, noteScriptRead, noteScriptWritten, offerChoices, offerSpokenLine, scriptRead, watchFilm, wordsDir } from "../studioChat/chat";
 import { picturePath, pictureType } from "../studioChat/store";
 import { MAX_COMMENTS_SENT } from "../studioChat/types";
 import { registerDesignTools } from "./designTools";
@@ -18,7 +17,8 @@ import { registerEditTools } from "./editTools";
 import { afterFailedBuild, MAX_FIND_BYTES, registerFilmFileTools } from "./filmFileTools";
 import { type Content, guarded, reply } from "./reply";
 import { registerTakeTools } from "./takeTools";
-import { registerScriptTool, registerSpokenLineTool, SCRIPT } from "./wordTools";
+import { registerScriptTool, registerSpokenLineTool, SCRIPT, SHORT_SCRIPT } from "./wordTools";
+import type { ScriptPart } from "../studioChat/types";
 
 /** The arguments by which a tool can name the film it works on. */
 export const FILM_ARGUMENTS = ["filmId", "slug", "film"] as const;
@@ -36,17 +36,18 @@ function holdToFilm(server: McpServer, film: string, lastBuild: () => DesignBuil
       if (other) return reply(`This chat is about the film "${film}" and may not touch "${String(args[other])}".`, true);
       watchFilm(film, "before");
       // The script as it was before the call: a save of the owner in between is then noticed, and Undo has the words to put back.
-      const readsScript = name === "aideos_read_file" && args.path === SCRIPT, writesScript = name === "aideos_write_script";
-      const script = readsScript ? readScriptText(packageDir(film)) : undefined;
-      const copy = writesScript ? copyScript(packageDir(film)) : undefined;
+      const reads: ScriptPart | undefined = name !== "aideos_read_file" ? undefined : args.path === SCRIPT ? "full" : args.path === SHORT_SCRIPT ? "short" : undefined;
+      const writes: ScriptPart | undefined = name !== "aideos_write_script" ? undefined : args.part === "short" ? "short" : "full";
+      const script = reads ? readScriptText(wordsDir(film, reads)) : undefined;
+      const copy = writes ? copyScript(wordsDir(film, writes)) : undefined;
       let failed = true;
       let takenBack: boolean;
       let out: ReturnType<typeof reply>;
       try {
         out = await run(args, extra);
         failed = out.isError === true;
-        if (!failed && script !== undefined) noteScriptRead(film, script);
-        if (!failed && copy) noteScriptWritten(film, copy);
+        if (!failed && reads && script !== undefined) noteScriptRead(film, reads, script);
+        if (!failed && writes && copy) noteScriptWritten(film, writes, copy);
       } finally {
         // At once, before a save of the owner can come in between: the film as it is now is the agent's own work.
         takenBack = watchFilm(film, "after", { tool: name, failed });
@@ -87,7 +88,7 @@ export function createChatMcpServer(film: string, options: { handoverDirs?: read
   );
 
   registerSpokenLineTool(server, offerSpokenLine);
-  registerScriptTool(server, () => scriptRead(film), () => mayChangeOwnerWords(film), () => noteKeptWords(film));
+  registerScriptTool(server, { lastRead: (part) => scriptRead(film, part), ownerApproved: () => mayChangeOwnerWords(film), keptWords: () => noteKeptWords(film), writesShort: true });
 
   server.registerTool(
     "aideos_comments_done",

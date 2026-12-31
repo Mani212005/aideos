@@ -37,6 +37,7 @@ const newMessage = z.object({
     format: z.enum(["long", "reel"]),
     selected: z.array(z.string().max(300)).max(20).optional(),
     point: z.object({ x: fraction, y: fraction }).optional(),
+    script: z.enum(["full", "short"]).optional(),
   }).optional(),
   pictures: z.array(z.object({ kind: z.enum(["moment", "reference"]), dataUrl: z.string() })).max(MAX_CHAT_PICTURES).default([]),
 });

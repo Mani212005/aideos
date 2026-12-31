@@ -54,6 +54,8 @@ export interface ChatMoment {
   selected?: string[];
   /** The spot they clicked in the picture, as fractions of its width and height. */
   point?: { x: number; y: number };
+  /** The tab of the Script page they have open; absent when they are somewhere else. */
+  script?: ScriptPart;
 }
 
 /** One picture of a message: the film as the owner saw it, or a reference they added. */
@@ -78,7 +80,12 @@ export interface ChatChange {
   undone?: boolean;
   /** The message wrote the script: "only" when it changed nothing else, so it has no moment in the film. */
   script?: "only" | "too";
+  /** Which scripts it wrote; a message from before the Short could be written wrote the full one. */
+  scriptParts?: ScriptPart[];
 }
+
+/** One of a film's two scripts: the full (wide) film's or the Short's. */
+export type ScriptPart = "full" | "short";
 
 /** What changing a line would do, for the owner to read before it happens. */
 export interface SpokenLinePlan {
