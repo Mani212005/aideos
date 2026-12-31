@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Film } from "../../src/dl/schema";
 import { copyFilm, filmFolder, mirrorFile, readCopy, type Snapshot } from "../filmWatch/filmCopy";
+import type { ScriptCopy } from "../narrationLog";
 import { writeJsonAtomic } from "../fsAtomic";
 import type { RunAgent } from "../agentRun/agents";
 import { z } from "zod";
@@ -175,4 +176,21 @@ export function readAfter(filmId: string, messageId: string): Film | null {
 /** The copy taken before a message, or null when it is gone. */
 export function readSnapshot(filmId: string, messageId: string): Snapshot | null {
   return readCopy(copyFolder(filmId, messageId));
+}
+
+/** What a message wrote into script.md: the words from before it, and the words as it left them. */
+export interface ScriptNote {
+  before: ScriptCopy;
+  after: string;
+}
+
+/** Keeps what a message wrote into script.md beside the copy from before it. A second write of the same message keeps the first "before". */
+export function noteScriptWrite(filmId: string, messageId: string, note: ScriptNote): void {
+  writeJsonAtomic(path.join(copyFolder(filmId, messageId), "script.json"), { ...note, before: readScriptNote(filmId, messageId)?.before ?? note.before });
+}
+
+/** What a message wrote into script.md, or null when it wrote nothing or the copy is gone. */
+export function readScriptNote(filmId: string, messageId: string): ScriptNote | null {
+  const file = path.join(copyFolder(filmId, messageId), "script.json");
+  return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as ScriptNote) : null;
 }

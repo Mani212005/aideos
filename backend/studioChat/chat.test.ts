@@ -374,3 +374,62 @@ test("a comment says so when the film was cut before its moment, and Claude is t
   await runner.whenIdle();
   assert.match(calls()[0].prompt, /The film has changed since this comment was placed[^]*1\.00 seconds into what was scene 1/);
 });
+
+const NEW_SCRIPT = "[NARRATION]\nThe sky is not blue by itself.\n\n[NARRATION]\nSunlight scatters in the air.";
+const tools = (...steps: Array<[string, unknown]>) => `use the tools ${JSON.stringify(steps)}`;
+const read: [string, unknown] = ["aideos_read_file", { path: "script.md" }];
+const write: [string, unknown] = ["aideos_write_script", { content: NEW_SCRIPT }];
+const ownWords = "[NARRATION]\nMy own first line.\n";
+
+test("the chat puts a whole script into a film without a voice, and one Undo takes it back", async (t) => {
+  const { film, pkg, say } = await desk(t);
+  const file = path.join(pkg, "script.md");
+  const message = await say(tools(write));
+  assert.match(fs.readFileSync(file, "utf8"), /Sunlight scatters in the air\./);
+  assert.deepEqual([message.change?.title, message.change?.script], ["The script", "only"]);
+  undoMessage(film, message.id);
+  assert.equal(fs.existsSync(file), false, "the film had no script file before");
+});
+
+test("the owner's saved script is never replaced without their yes", async (t) => {
+  const { pkg, say } = await desk(t);
+  const file = path.join(pkg, "script.md");
+  fs.writeFileSync(file, ownWords);
+  const unread = await say(tools(write));
+  assert.match(unread.answer ?? "", /read script\.md first/);
+  const unasked = await say(tools(read, write));
+  assert.match(unasked.answer ?? "", /holds the owner's own saved words/);
+  assert.equal(fs.readFileSync(file, "utf8"), ownWords);
+  assert.equal(unasked.change, undefined);
+  await say(tools(read, write, ["aideos_ask_owner", { answers: ["Yes, replace my words", "No"] }]));
+  const yes = await say(tools(read, write));
+  assert.match(yes.answer ?? "", /Written: 2 spoken lines/);
+});
+
+test("a save of the owner between reading and writing is refused, and an Undo keeps what they changed later", async (t) => {
+  const { film, pkg, bin, runner, say, last } = await desk(t);
+  const file = path.join(pkg, "script.md");
+  fs.writeFileSync(file, "[NARRATION]\nThe first line.\n");
+  sendMessage(film, { id: "m-test-stale", text: tools(read, ["wait for", "saved"], write), pictures: [] }, runner);
+  while (!fs.existsSync(path.join(bin, "waiting-for-saved"))) await new Promise((r) => setTimeout(r, 20));
+  fs.writeFileSync(file, ownWords);
+  fs.writeFileSync(path.join(bin, "saved"), "");
+  await runner.whenIdle();
+  assert.match(last().answer ?? "", /the owner changed the script since you read it/);
+  assert.equal(fs.readFileSync(file, "utf8"), ownWords);
+
+  fs.rmSync(file);
+  fs.rmSync(path.join(pkg, "narration_log.json"), { force: true });
+  const written = await say(tools(write));
+  fs.writeFileSync(file, ownWords);
+  assert.throws(() => undoMessage(film, written.id), /You changed the script after this/);
+  assert.equal(fs.readFileSync(file, "utf8"), ownWords);
+});
+
+test("a film with a voice takes no new script from the chat", async (t) => {
+  const { pkg, say } = await desk(t);
+  fs.writeFileSync(path.join(pkg, "voiceover.wav"), "a recording");
+  const message = await say(tools(write));
+  assert.match(message.answer ?? "", /has a voice already/);
+  assert.equal(fs.existsSync(path.join(pkg, "script.md")), false);
+});

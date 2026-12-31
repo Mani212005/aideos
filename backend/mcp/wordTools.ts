@@ -36,6 +36,7 @@ export function registerScriptTool(
   server: McpServer,
   lastRead: () => string | undefined,
   ownerApproved?: () => boolean,
+  keptWords?: () => void,
 ): void {
   server.registerTool(
     "aideos_write_script",
@@ -58,6 +59,7 @@ export function registerScriptTool(
       }
       const existingLines = scriptLines(now);
       if (hasOwnerSavedWords(pkg) && !sameSpokenLines(existingLines, lines) && !ownerApproved?.()) {
+        keptWords?.();
         return reply("Nothing was written: script.md holds the owner's own saved words. Keep their spoken [NARRATION] lines word for word and put visual or on-screen notes in [VISUAL] or [ON SCREEN] beside each paragraph. To change their spoken words, propose the exact change with aideos_ask_owner and wait for their yes first.", true);
       }
       writeScriptWithLog(pkg, script, "agent");

@@ -76,6 +76,8 @@ export interface ChatChange {
   /** The revision the film had when the agent was done; a later edit makes a plain undo unsafe. */
   afterRev: string;
   undone?: boolean;
+  /** The message wrote the script: "only" when it changed nothing else, so it has no moment in the film. */
+  script?: "only" | "too";
 }
 
 /** What changing a line would do, for the owner to read before it happens. */
@@ -111,6 +113,8 @@ type ChatState = "waiting" | "working" | "answered" | "failed" | "stopped";
 
 /** One message of the owner and what came of it. */
 export interface ChatMessage {
+  /** The script tool refused to change the owner's own words in this message, so the answer to its question may allow it. */
+  keptWords?: boolean;
   id: string;
   at: string;
   text: string;

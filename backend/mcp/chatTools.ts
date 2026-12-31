@@ -1,5 +1,5 @@
 /**
- * File Description: The tools the Studio's film chat adds for its agent: see the pictures of the message, offer other words for a spoken line, and put a question with ready answers to the owner. Together with the tools that work on a film they are everything a chat agent has, for one film only.
+ * File Description: The tools the Studio's film chat adds for its agent: see the pictures of the message, write the script of a film nobody has spoken yet, offer other words for a spoken line, and put a question with ready answers to the owner. Together with the tools that work on a film they are everything a chat agent has, for one film only.
  * Inputs and outputs: MCP tool calls naming the film -> pictures, a stored offer or a stored question.
  * Used by: backend/agentRun/mcpRoute.ts.
  */
@@ -8,7 +8,9 @@ import fs from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { DesignBuildStatus } from "../designSpec/build";
-import { askedAbout, currentMessage, noteCarriedOut, noteClashes, offerChoices, offerSpokenLine, watchFilm } from "../studioChat/chat";
+import { copyScript, readScriptText } from "../narrationLog";
+import { packageDir } from "../pipeline/filmStore";
+import { askedAbout, currentMessage, mayChangeOwnerWords, noteCarriedOut, noteClashes, noteKeptWords, noteScriptRead, noteScriptWritten, offerChoices, offerSpokenLine, scriptRead, watchFilm } from "../studioChat/chat";
 import { picturePath, pictureType } from "../studioChat/store";
 import { MAX_COMMENTS_SENT } from "../studioChat/types";
 import { registerDesignTools } from "./designTools";
@@ -16,7 +18,7 @@ import { registerEditTools } from "./editTools";
 import { afterFailedBuild, MAX_FIND_BYTES, registerFilmFileTools } from "./filmFileTools";
 import { type Content, guarded, reply } from "./reply";
 import { registerTakeTools } from "./takeTools";
-import { registerSpokenLineTool } from "./wordTools";
+import { registerScriptTool, registerSpokenLineTool, SCRIPT } from "./wordTools";
 
 /** The arguments by which a tool can name the film it works on. */
 export const FILM_ARGUMENTS = ["filmId", "slug", "film"] as const;
@@ -33,12 +35,18 @@ function holdToFilm(server: McpServer, film: string, lastBuild: () => DesignBuil
       const other = names.find((argument) => args[argument] !== film);
       if (other) return reply(`This chat is about the film "${film}" and may not touch "${String(args[other])}".`, true);
       watchFilm(film, "before");
+      // The script as it was before the call: a save of the owner in between is then noticed, and Undo has the words to put back.
+      const readsScript = name === "aideos_read_file" && args.path === SCRIPT, writesScript = name === "aideos_write_script";
+      const script = readsScript ? readScriptText(packageDir(film)) : undefined;
+      const copy = writesScript ? copyScript(packageDir(film)) : undefined;
       let failed = true;
       let takenBack: boolean;
       let out: ReturnType<typeof reply>;
       try {
         out = await run(args, extra);
         failed = out.isError === true;
+        if (!failed && script !== undefined) noteScriptRead(film, script);
+        if (!failed && copy) noteScriptWritten(film, copy);
       } finally {
         // At once, before a save of the owner can come in between: the film as it is now is the agent's own work.
         takenBack = watchFilm(film, "after", { tool: name, failed });
@@ -79,6 +87,7 @@ export function createChatMcpServer(film: string, options: { handoverDirs?: read
   );
 
   registerSpokenLineTool(server, offerSpokenLine);
+  registerScriptTool(server, () => scriptRead(film), () => mayChangeOwnerWords(film), () => noteKeptWords(film));
 
   server.registerTool(
     "aideos_comments_done",

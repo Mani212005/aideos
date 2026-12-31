@@ -162,11 +162,11 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
         <div data-testid="chat-change" tabIndex={-1} className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-2 pl-3 outline-hidden">
           <div className="min-w-0 flex-1">
             <p className={cn("font-sans text-sm font-semibold", change.undone && "text-ink-soft line-through")}>{change.title}</p>
-            <p className="font-sans text-xs text-ink-soft">{change.undone ? "Undone. The film is as it was before." : `Changed, ${formatTimecode(change.fromSec)} to ${formatTimecode(change.toSec)}`}</p>
+            <p className="font-sans text-xs text-ink-soft">{change.undone ? "Undone. The film is as it was before." : change.script === "only" ? "Changed. Read it on the Script page." : `Changed, ${formatTimecode(change.fromSec)} to ${formatTimecode(change.toSec)}`}</p>
           </div>
           {change.undone ? null : (
             <>
-              <Button size="sm" onClick={() => onWatch(change.fromSec)} title="Play the film from here"><Play className="h-3.5 w-3.5" aria-hidden /> See it</Button>
+              {change.script === "only" ? null : <Button size="sm" onClick={() => onWatch(change.fromSec)} title="Play the film from here"><Play className="h-3.5 w-3.5" aria-hidden /> See it</Button>}
               <Button size="sm" onClick={onUndo} disabled={busy}><Undo2 className="h-3.5 w-3.5" aria-hidden /> Undo</Button>
             </>
           )}
