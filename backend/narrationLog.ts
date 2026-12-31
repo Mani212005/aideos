@@ -101,6 +101,8 @@ export function hasOwnerSavedWords(pkgDir: string): boolean {
  * returns no entries. Returns only the entries this call added.
  */
 export function syncNarrationLog(pkgDir: string, source: NarrationSource, now: Date = new Date()): NarrationLogEntry[] {
+  // Never recreate a deleted film folder (or a missing reel folder) when syncing its log.
+  if (!fs.existsSync(pkgDir)) return [];
   const lines = narrationLines(readScriptText(pkgDir));
   const log = readNarrationLog(pkgDir);
   if (!log) {
