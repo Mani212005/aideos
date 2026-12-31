@@ -4,7 +4,7 @@
  * Used by: editor/src/App.tsx.
  */
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronLeft, X } from "lucide-react";
 import type { Connection, Job } from "../../../../backend/agentRun/connectionTypes";
 import { JOBS, type Seat, type Team } from "../../../../backend/team/types";
@@ -101,6 +101,27 @@ export function FishTank({
     };
   }, []);
 
+  // Keep focus inside the dialog when switching steps, without stealing focus from an already-focused input.
+  const focusSoon = useCallback((selector: string) => {
+    if (focusRafRef.current !== null) cancelAnimationFrame(focusRafRef.current);
+    focusRafRef.current = requestAnimationFrame(() => {
+      focusRafRef.current = null;
+      if (dialogRef.current?.contains(document.activeElement) && document.activeElement?.matches("input, textarea, select")) return;
+      (dialogRef.current?.querySelector<HTMLElement>(selector) ?? dialogRef.current)?.focus({ preventScroll: true });
+    });
+  }, []);
+
+  useEffect(() => () => {
+    if (focusRafRef.current !== null) cancelAnimationFrame(focusRafRef.current);
+  }, []);
+
+  const goBackToTeam = useCallback((focusJob?: Job) => {
+    setSeatProblem(null);
+    setStep("team");
+    if (focusJob) focusSoon(`[data-fish-job="${focusJob}"]`);
+    else focusSoon("[data-first]");
+  }, [focusSoon]);
+
   // Also handle Escape on window in case focus dropped to body (for example after a stepper button became disabled).
   useEffect(() => {
     if (first) return;
@@ -114,28 +135,7 @@ export function FishTank({
     };
     window.addEventListener("keydown", onWindowKeyDown);
     return () => window.removeEventListener("keydown", onWindowKeyDown);
-  }, [first, step, editingJob, onClose]);
-
-  // Keep focus inside the dialog when switching steps, without stealing focus from an already-focused input.
-  const focusSoon = (selector: string) => {
-    if (focusRafRef.current !== null) cancelAnimationFrame(focusRafRef.current);
-    focusRafRef.current = requestAnimationFrame(() => {
-      focusRafRef.current = null;
-      if (dialogRef.current?.contains(document.activeElement) && document.activeElement?.matches("input, textarea, select")) return;
-      (dialogRef.current?.querySelector<HTMLElement>(selector) ?? dialogRef.current)?.focus({ preventScroll: true });
-    });
-  };
-
-  useEffect(() => () => {
-    if (focusRafRef.current !== null) cancelAnimationFrame(focusRafRef.current);
-  }, []);
-
-  const goBackToTeam = (focusJob?: Job) => {
-    setSeatProblem(null);
-    setStep("team");
-    if (focusJob) focusSoon(`[data-fish-job="${focusJob}"]`);
-    else focusSoon("[data-first]");
-  };
+  }, [first, step, editingJob, onClose, goBackToTeam]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === "Escape") {

@@ -4,7 +4,14 @@
  * Used by: editor/src/state/liveEvents.ts.
  */
 
-type ServerEventName = "connected" | "step" | "film_updated" | "films_changed" | "team_work" | "test_swim";
+type ServerEventName =
+  | "connected"
+  | "step"
+  | "film_updated"
+  | "films_changed"
+  | "team_work"
+  | "versions_changed"
+  | "test_swim";
 
 interface TabMessage {
   type: "subscribe" | "unsubscribe" | "pong" | "check" | "configure" | "bye" | "clear_steps";
@@ -42,6 +49,7 @@ const SERVER_EVENTS: readonly ServerEventName[] = [
   "film_updated",
   "films_changed",
   "team_work",
+  "versions_changed",
   "test_swim",
 ];
 

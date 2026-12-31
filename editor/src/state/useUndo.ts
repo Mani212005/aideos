@@ -11,9 +11,10 @@ import { messageName } from "../components/chat/filmWords";
 import type { FilmChat } from "./useFilmChat";
 import type { FilmProject } from "./useFilmProject";
 import type { FilmTeam } from "./useFilmTeam";
+import type { VersionUndoHandle } from "./useFilmVersions";
 
 /** What an Undo takes back, by its name; null when it was made outside this page and has none. */
-type UndoTarget = { name: string | null; scriptOnly?: boolean } & ({ messageId: string } | { at: number });
+type UndoTarget = { name: string | null; scriptOnly?: boolean } & ({ messageId: string } | { at: number } | { versionUndo: true });
 
 /** The question on screen. */
 interface UndoQuestion {
@@ -47,14 +48,40 @@ function newestChange({ lastStep, cleanRev }: FilmProject, messages: ChatMessage
 }
 
 /** Keeps the one question of Undo. */
-export function useUndo(project: FilmProject, chat: FilmChat, team: FilmTeam, readOnly: boolean): Undo {
+export function useUndo(
+  project: FilmProject,
+  chat: FilmChat,
+  team: FilmTeam,
+  readOnly: boolean,
+  versionUndo: VersionUndoHandle | null = null,
+): Undo {
   const [question, setQuestion] = useState<UndoQuestion | null>(null);
   // Set at once, so a second press of the button in the same moment is not a second Undo.
   const working = useRef(false);
-  const next = readOnly || project.isLoading ? null : newestChange(project, chat.messages);
+  const next: UndoTarget | null =
+    readOnly || project.isLoading
+      ? null
+      : versionUndo
+        ? { versionUndo: true, name: versionUndo.label }
+        : newestChange(project, chat.messages);
 
   const open = (target: UndoTarget | null) => {
-    if (target && !question) setQuestion({ target, working: false, refusal: null });
+    if (!target || question || working.current) return;
+    // Undoing a version restore keeps a safety copy in Saved versions, so undo right away without a scary "can't be reverted" question.
+    if ("versionUndo" in target && versionUndo) {
+      working.current = true;
+      void versionUndo
+        .undo()
+        .catch((error: unknown) => (error instanceof Error ? error.message : String(error)))
+        .then((refusal) => {
+          if (refusal) setQuestion({ target, working: false, refusal });
+        })
+        .finally(() => {
+          working.current = false;
+        });
+      return;
+    }
+    setQuestion({ target, working: false, refusal: null });
   };
   const { undoStep, undoMessage } = project, { undo: undoInChat } = chat, { undo: undoWork, wishes } = team;
   const confirm = () => {
@@ -62,7 +89,11 @@ export function useUndo(project: FilmProject, chat: FilmChat, team: FilmTeam, re
     working.current = true;
     const { target } = question;
     setQuestion({ target, working: true, refusal: null });
-    const done = "messageId" in target ? undoMessage(target.messageId, () => (wishes.some(({ lead, jobs }) => [lead, ...jobs].some(({ id }) => id === target.messageId)) ? undoWork : undoInChat)(target.messageId)) : undoStep(target);
+    const done = "versionUndo" in target
+      ? (versionUndo ? versionUndo.undo() : Promise.resolve("Nothing to undo."))
+      : "messageId" in target
+        ? undoMessage(target.messageId, () => (wishes.some(({ lead, jobs }) => [lead, ...jobs].some(({ id }) => id === target.messageId)) ? undoWork : undoInChat)(target.messageId))
+        : undoStep(target);
     void done
       .catch((error: unknown) => (error instanceof Error ? error.message : String(error)))
       .then((refusal) => setQuestion(refusal ? { target, working: false, refusal } : null))

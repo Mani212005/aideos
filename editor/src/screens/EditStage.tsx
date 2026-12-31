@@ -40,6 +40,10 @@ import { useWatching } from "../preview/useWatching";
 import { useTimelinePane } from "../state/useTimelinePane";
 import { formatTimecode } from "../utils/time";
 import type { PreviewController } from "../preview/previewController";
+import type { FilmVersions } from "../state/useFilmVersions";
+import { VersionsShelf } from "../components/versions/VersionsShelf";
+import { VersionStageBanner } from "../components/versions/VersionStageBanner";
+import { VersionCompareStage } from "../components/versions/VersionCompareStage";
 
 export interface EditStageProps {
   film: Film;
@@ -77,6 +81,8 @@ export interface EditStageProps {
   comments: FilmComments | null;
   /** True while Test Swim or Settings covers the workspace, hiding floating popups and blocking stray clicks/keys. */
   covered?: boolean;
+  /** Saved Versions Side Shelf and read-only preview/compare state. */
+  versions?: FilmVersions;
 }
 
 /** Preview plus timeline: the stage where the film is actually cut. */
@@ -105,6 +111,7 @@ export function EditStage({
   teamMakes,
   comments,
   covered = false,
+  versions,
 }: EditStageProps) {
   const readOnly = useStudioReadOnly();
   const areaRef = useRef<HTMLDivElement>(null);
@@ -126,6 +133,11 @@ export function EditStage({
   const [captionDraft, setCaptionDraft] = useState<Film | null>(null);
   const [previewHost, setPreviewHost] = useState<HTMLDivElement | null>(null);
   const previewFilm = useMemo(() => captionDraft ? { ...activeSourceFilm, captionPlacement: captionDraft.captionPlacement, shots: activeSourceFilm.shots.map((s) => ({ ...s, captionPlacement: captionDraft.shots.find((draftShot) => draftShot.id === s.id)?.captionPlacement })) } : activeSourceFilm, [captionDraft, activeSourceFilm]);
+  const viewingOldFilm = useMemo(() => {
+    if (!versions?.viewing) return null;
+    if (format === "reel" && versions.viewing.reelFilm) return versions.viewing.reelFilm;
+    return versions.viewing.film;
+  }, [versions?.viewing, format]);
   const { watching, fullScreen, setWatch, toggleFullScreen } = useWatching(previewHost);
 
   // A different film or format has a different caption, so nothing stays selected across the switch.
@@ -193,10 +205,15 @@ export function EditStage({
   const words = useMemo(() => comments?.words ?? wordParts(film), [comments?.words, film]);
   const scenes = useMemo(() => comments?.scenes ?? sceneParts(film, words), [comments?.scenes, film, words]);
 
+  const currentDurationSec = previewDelivery
+    ? previewDelivery.totalFrames / previewDelivery.fps
+    : project.durationSec;
+  const currentPictureKey = `${pictureVersion}-${project.cleanRev ?? ""}-${film.theme?.background ?? ""}-${film.title ?? ""}-${film.shots.length}`;
+
   // A voice does not repair this, so it is said before one is made.
   const fault = useMemo(() => (isReady ? null : whyNotShown(film)), [film, isReady]);
 
-  if (!isReady) {
+  if (!isReady && !viewingOldFilm) {
     const missingShapeTitle = otherFormatReady
       ? format === "long" ? "The wide film has no voice yet" : "The Short has no voice yet"
       : "Your film shows up here";
@@ -230,6 +247,16 @@ export function EditStage({
           </div>}
         </div>
         {reelOpen ? <ReelPanel key={film.id} filmId={film.id} onClose={() => setReelOpen(false)} onPreviewStart={() => preview.pause()} /> : null}
+        {!readOnly && versions?.open ? (
+          <VersionsShelf
+            film={film}
+            reelFilm={reelFilm}
+            durationSec={currentDurationSec}
+            pictureKey={currentPictureKey}
+            versions={versions}
+            onPauseLive={preview.pause}
+          />
+        ) : null}
       </div>
     );
   }
@@ -272,7 +299,7 @@ export function EditStage({
 
   return (
     <div inert={covered} aria-hidden={covered || undefined} className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+      <div className={cn("relative flex min-h-0 flex-1 overflow-hidden", versions?.open && "@max-[740px]/film:flex-col")}>
         {!readOnly && clipsOpen ? (
           <div className="relative flex w-72 shrink-0 flex-col overflow-hidden border-r border-line bg-paper-2">
             <PanelClose onClose={() => setClipsOpen(false)} />
@@ -287,6 +314,21 @@ export function EditStage({
         ) : null}
 
         <div ref={areaRef} className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          {versions?.viewing && versions.compareMode && viewingOldFilm ? (
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden max-md:fixed max-md:inset-0 max-md:z-40 max-md:bg-sunken">
+              <VersionStageBanner versions={versions} />
+              <VersionCompareStage
+                oldFilm={viewingOldFilm}
+                currentFilm={previewFilm}
+                oldLabel={versions.viewing.version.name}
+                format={format}
+                initialFrame={currentFrame}
+                refreshKey={pictureVersion}
+              />
+            </div>
+          ) : (
+          <>
+          {versions?.viewing ? <VersionStageBanner versions={versions} /> : null}
           <div
             data-preview-host
             data-film-host
@@ -294,7 +336,7 @@ export function EditStage({
             ref={setPreviewHost}
             className={cn("flex min-h-0 flex-1 items-center justify-center bg-sunken p-4 pb-2 text-ink", watching ? "fixed inset-0 z-[80]" : "relative")}
           >
-            {!api.hasVisibleVisuals ? (
+            {!api.hasVisibleVisuals && !viewingOldFilm ? (
               <div className="flex max-w-sm flex-col items-center gap-2 p-6 text-center">
                 <EyeOff className="h-6 w-6 text-ink-soft" />
                 <p className="font-sans text-sm font-semibold text-ink">
@@ -304,15 +346,15 @@ export function EditStage({
                   Show a lane with its eye icon.
                 </p>
               </div>
-            ) : previewTimeline ? (
+            ) : previewTimeline || viewingOldFilm ? (
               <FilmPreviewCanvas
                 controller={preview}
-                film={previewFilm}
+                film={viewingOldFilm ?? previewFilm}
                 format={format}
                 controls
                 controlsEnd={
                   <>
-                    {watching ? null : (
+                    {watching || viewingOldFilm ? null : (
                       <Button size="sm" tone="ghost" disabled={readOnly} active={captionsSelected} aria-pressed={captionsSelected} className="shrink-0" onClick={() => { preview.pause(); comments?.cancel(); setCaptionsSelected(!captionsSelected); }} title="Move the captions">
                         <Subtitles className="h-4 w-4" />
                         <span className="hidden [@container(min-width:560px)]:inline">Captions</span>
@@ -327,10 +369,10 @@ export function EditStage({
                     </Button>
                   </>
                 }
-                clickToPlay={!captionsSelected && (watching || !comments)}
-                refreshKey={pictureVersion}
+                clickToPlay={!captionsSelected && (watching || Boolean(viewingOldFilm) || !comments)}
+                refreshKey={viewingOldFilm ? `${pictureVersion}-${versions?.viewing?.version.id}` : pictureVersion}
                 showHudOverlay={hudOverlay}
-                overlay={comments && !watching && !covered ? <CommentPins comments={comments} moving={isPlaying} /> : null}
+                overlay={comments && !watching && !covered && !viewingOldFilm ? <CommentPins comments={comments} moving={isPlaying} /> : null}
               />
             ) : (
               <p className="p-6 text-center font-sans text-sm text-ink-soft">
@@ -338,6 +380,8 @@ export function EditStage({
               </p>
             )}
           </div>
+          </>
+          )}
 
           {pane.folded ? null : (
             <div
@@ -439,6 +483,16 @@ export function EditStage({
         ) : null}
         {!readOnly && mixOpen ? <SoundtrackPanel key={film.id} film={film} format={format} selectedSection={mixSection} onCommit={project.commit} onClose={() => setMixOpen(false)} onPreview={() => preview.pause()} /> : null}
         {reelOpen ? <ReelPanel key={film.id} filmId={film.id} onClose={() => setReelOpen(false)} onPreviewStart={() => preview.pause()} /> : null}
+        {!readOnly && versions?.open ? (
+          <VersionsShelf
+            film={film}
+            reelFilm={reelFilm}
+            durationSec={currentDurationSec}
+            pictureKey={currentPictureKey}
+            versions={versions}
+            onPauseLive={preview.pause}
+          />
+        ) : null}
       </div>
       <CinemaLookScout
         open={lookScoutOpen && !covered}

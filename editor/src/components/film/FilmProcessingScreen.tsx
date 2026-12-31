@@ -138,7 +138,7 @@ export function FilmProcessingScreen({
     >
       <div
         data-testid={view.kind === "no_voice" ? "missing-format-voice" : undefined}
-        className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-3 py-3 sm:justify-center sm:p-8"
+        className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-3 py-3 sm:justify-center-safe sm:p-8"
       >
         <section
           aria-labelledby="film-processing-heading"

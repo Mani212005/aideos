@@ -43,6 +43,8 @@ import { useStudioShortcuts } from "./state/useStudioShortcuts";
 import { ChatEdge } from "./components/chat/ChatEdge";
 import { ChatOpener } from "./components/chat/ChatOpener";
 import { useShownScript } from "./state/useShownScript";
+import { VersionsShelf } from "./components/versions/VersionsShelf";
+import { useFilmVersions } from "./state/useFilmVersions";
 import { WordsPage } from "./components/team/WordsPage";
 import { FilmProcessingScreen } from "./components/film/FilmProcessingScreen";
 import { deriveFilmScreen, makeFilmWishPrompt } from "./components/film/filmProcessingState";
@@ -172,8 +174,23 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     setLater, firstStart,
   } = studioMakers;
   const { name, seat, trouble, wish } = maker;
-  const undo = useUndo(project, chat, team, readOnly);
   const script = useShownScript(film.id, chat.messages, stage === "script");
+  const latestWish = team.wishes.at(-1) ?? null;
+  const [readyDismissedForWishId, setReadyDismissedForWishId] = useState<string | null>(null);
+  const [roughDraftFor, setRoughDraftFor] = useState<{ filmId: string; format: "long" | "reel" } | null>(null);
+  const [versionPictureBump, setVersionPictureBump] = useState(0);
+  const versions = useFilmVersions(
+    film === PLACEHOLDER_FILM ? "" : film.id,
+    project,
+    readOnly,
+    project.versionsVersion,
+    useCallback(() => {
+      setVersionPictureBump((n) => n + 1);
+      setRoughDraftFor(null);
+      setReadyDismissedForWishId(latestWish?.lead.id ?? null);
+    }, [latestWish]),
+  );
+  const undo = useUndo(project, chat, team, readOnly, versions.versionUndo);
   useStudioShortcuts({
     isLoading: project.isLoading,
     readOnly,
@@ -193,8 +210,6 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const made = longReady || shortReady;
   const bothShapes = !shortOnly && film.production?.formats?.length !== 1;
   const [linesToRecord, setLinesToRecord] = useState<LineToRecord[]>([]);
-  const [roughDraftFor, setRoughDraftFor] = useState<{ filmId: string; format: "long" | "reel" } | null>(null);
-  const [readyDismissedForWishId, setReadyDismissedForWishId] = useState<string | null>(null);
   const [seenWorkingWishId, setSeenWorkingWishId] = useState<string | null>(null);
   const [attachNotice, setAttachNotice] = useState<{ filmId: string; result: VoiceBoothAttachResult } | null>(null);
   const [teamRefused, setTeamRefused] = useState<{ filmId: string; message: string } | null>(null);
@@ -245,7 +260,6 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
       !(activeFormatReady && activeFormatLinesMissing === 0) &&
       waitingScript.needs !== "nothing",
   );
-  const latestWish = team.wishes.length > 0 ? team.wishes[team.wishes.length - 1] : null;
   const missingVoiceFault = useMemo(
     () => (activeFormatReady ? null : whyNotShown(activeRenderFilm)),
     [activeFormatReady, activeRenderFilm],
@@ -296,7 +310,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
       seenWorkingWishId,
     ],
   );
-  const showProcessingScreen = stage === "cut" && !showWordsPage && filmScreen.mode === "processing";
+  const showProcessingScreen = stage === "cut" && !showWordsPage && filmScreen.mode === "processing" && !versions.viewing;
   const activeAttachNotice =
     attachNotice &&
     attachNotice.filmId === film.id &&
@@ -451,6 +465,13 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
               if (!prev) dismissComments();
               return !prev;
             })}
+            versionsOpen={versions.open}
+            versionsCount={versions.versions.length}
+            onVersions={() => {
+              setSettingsOpen(false);
+              if (stage !== "cut") setStage("cut");
+              versions.toggleOpen();
+            }}
             exportJob={exportJob.job}
             exporting={exportJob.active}
             exportDisabledReason={!made ? "Record the film's voice before exporting" : showWordsPage ? "Approve the script before exporting" : null}
@@ -528,7 +549,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                 </div>
               ) : null}
 
-              <main key={stage} className="nb-enter relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-paper">
+              <main key={stage} className="nb-enter @container/film relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-paper">
                 {project.isLoading ? (
                   <Panel className="m-workspace flex-1 p-panel">
                     <SkeletonRows rows={6} />
@@ -597,29 +618,41 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                       </div>
                     ) : null}
                     {showProcessingScreen && filmScreen.mode === "processing" ? (
-                      <FilmProcessingScreen
-                        filmId={film.id}
-                        view={filmScreen.view}
-                        onGoToScript={openRecord}
-                        onSelectFormat={selectFormat}
-                        onWatchRoughDraft={() => setRoughDraftFor({ filmId: film.id, format })}
-                        onWatchFinished={handleWatchFinished}
-                        onRunCheck={handleRunCheckFromProcessing}
-                        onExport={handleExportFromProcessing}
-                        onStartTeam={() => void handleStartTeamFromFilm()}
-                        onStopTeam={(lead) => void team.stop(lead.id)}
-                        onAnswer={(work, text) => void team.answer(work.id, text)}
-                        onInstead={(job, chosenAgent, model) => void team.instead(job, chosenAgent, model)}
-                        onConnectMaker={() => {
-                          setTeamRefused(null);
-                          openTank({ step: "makers" });
-                        }}
-                        startingTeam={startingTeam}
-                      />
+                      <div className="flex min-h-0 min-w-0 flex-1 @max-[740px]/film:flex-col">
+                        <FilmProcessingScreen
+                          filmId={film.id}
+                          view={filmScreen.view}
+                          onGoToScript={openRecord}
+                          onSelectFormat={selectFormat}
+                          onWatchRoughDraft={() => setRoughDraftFor({ filmId: film.id, format })}
+                          onWatchFinished={handleWatchFinished}
+                          onRunCheck={handleRunCheckFromProcessing}
+                          onExport={handleExportFromProcessing}
+                          onStartTeam={() => void handleStartTeamFromFilm()}
+                          onStopTeam={(lead) => void team.stop(lead.id)}
+                          onAnswer={(work, text) => void team.answer(work.id, text)}
+                          onInstead={(job, chosenAgent, model) => void team.instead(job, chosenAgent, model)}
+                          onConnectMaker={() => {
+                            setTeamRefused(null);
+                            openTank({ step: "makers" });
+                          }}
+                          startingTeam={startingTeam}
+                        />
+                        {!readOnly && versions.open ? (
+                          <VersionsShelf
+                            film={film}
+                            reelFilm={hasOwnShort ? project.reelFilm : null}
+                            durationSec={project.durationSec}
+                            pictureKey={`${pictureVersion}-${versionPictureBump}-${project.cleanRev}`}
+                            versions={versions}
+                            onPauseLive={preview.pause}
+                          />
+                        ) : null}
+                      </div>
                     ) : null}
-                    {stage === "cut" && !showWordsPage && filmScreen.mode === "editor" && (
+                    {stage === "cut" && !showWordsPage && (filmScreen.mode === "editor" || versions.viewing) && (
                       <>
-                        {filmScreen.roughDraftBanner ? (
+                        {filmScreen.mode === "editor" && filmScreen.roughDraftBanner ? (
                           <div
                             role="status"
                             data-testid="rough-draft-banner"
@@ -661,7 +694,8 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                           changed={changed}
                           atWork={atWork}
                           teamMakes={wish !== null}
-                          pictureVersion={pictureVersion}
+                          pictureVersion={`${pictureVersion}-${versionPictureBump}`}
+                          versions={versions}
                           comments={chatFilmId && !workspaceCovered ? comments : null}
                           covered={workspaceCovered}
                         />
