@@ -227,7 +227,7 @@ function mapJobStep(
 
 /** Builds the ordered, honest step list from the real film state and team work items. */
 export function buildProcessingSteps(input: {
-  activeFilm: Pick<Film, "scene" | "design" | "shots">;
+  activeFilm: Pick<Film, "scene" | "design" | "shots" | "production">;
   formatReady: boolean;
   linesToRecordCount: number;
   wish: Wish | null;
