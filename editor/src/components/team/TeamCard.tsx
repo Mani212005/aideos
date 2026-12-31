@@ -215,13 +215,12 @@ function Ask({ job, title, text, copy, warn = false, children }: { job: Job; tit
   return (
     <div data-testid="team-asks" className={cn("nb-row flex flex-col gap-2.5 rounded-lg border p-3.5 font-sans text-sm", warn ? "border-warn" : "border-select")}>
       <p className="flex items-center gap-2 font-semibold text-ink"><GoldfishMini job={job} className="h-7 w-7" />{title}</p>
-      {text ? (
-        <div className={cn("group/copy relative", copy && "pr-7")}>
-          <p className="whitespace-pre-line break-words text-ink">{text}</p>
-          {copy ? <CopyButton text={text} label={copy} always={warn} className="-right-1 top-0" /> : null}
-        </div>
-      ) : null}
-      <div className="flex flex-wrap gap-1.5 empty:hidden">{children}</div>
+      {/* The copy button stands beside the text and comes after the answers for the keyboard and screen readers. */}
+      <div className="group/copy relative flex flex-col gap-2.5 empty:hidden">
+        {text ? <p className={cn("whitespace-pre-line break-words text-ink", copy && "pr-7")}>{text}</p> : null}
+        <div className="flex flex-wrap gap-1.5 empty:hidden">{children}</div>
+        {text && copy ? <CopyButton text={text} label={copy} always={warn} className="-right-1 top-0" /> : null}
+      </div>
     </div>
   );
 }

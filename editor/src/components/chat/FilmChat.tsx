@@ -58,6 +58,15 @@ function SpokenLine({ spoken, busy, onSay, onLeave, onRecord, onSee }: { spoken:
   if (spoken.state === "said") return null;
   if (spoken.state === "left") return <p className="font-sans text-xs text-ink-soft">The line stays as it was.</p>;
   const recording = spoken.state === "recording";
+  const decision =
+    spoken.state === "speaking" ? (
+      <p role="status" className="flex items-center gap-2 text-ink-soft"><Spinner /> Speaking the new line</p>
+    ) : (
+      <div className="flex flex-wrap gap-1.5">
+        <Button size="sm" tone="primary" disabled={busy} onClick={recording ? onRecord : onSay}>{spoken.needsRecording ? "Record this line" : "Change it"}</Button>
+        <Button size="sm" disabled={busy} onClick={onLeave}>Leave it</Button>
+      </div>
+    );
   return (
     <div data-testid="chat-spoken" className="flex flex-col gap-3 rounded-lg border border-line p-3 font-sans text-sm">
       <button type="button" onClick={() => onSee(spoken.atSec)} className="self-start font-semibold text-ink hover:underline" title="Go to this scene">Scene {spoken.scene}, the spoken words</button>
@@ -66,15 +75,7 @@ function SpokenLine({ spoken, busy, onSay, onLeave, onRecord, onSee }: { spoken:
         <div><dt className="text-xs text-ink-soft">New</dt><dd className="break-words text-ink">{spoken.after}</dd></div>
       </dl>
       <p className="text-xs text-ink-soft">{recording ? "This line waits for your recording. Until then the film says the old one." : effectOf(spoken)}{spoken.shortKeepsOld ? " The Short has its own cut and keeps the old words until you make it again." : ""}</p>
-      {spoken.problem ? <Problem>{spoken.problem}</Problem> : null}
-      {spoken.state === "speaking" ? (
-        <p role="status" className="flex items-center gap-2 text-ink-soft"><Spinner /> Speaking the new line</p>
-      ) : (
-        <div className="flex flex-wrap gap-1.5">
-          <Button size="sm" tone="primary" disabled={busy} onClick={recording ? onRecord : onSay}>{spoken.needsRecording ? "Record this line" : "Change it"}</Button>
-          <Button size="sm" disabled={busy} onClick={onLeave}>Leave it</Button>
-        </div>
-      )}
+      {spoken.problem ? <Problem actions={decision}>{spoken.problem}</Problem> : decision}
     </div>
   );
 }
@@ -177,7 +178,6 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
         <Note tone="danger" className="relative pr-9">
           <span className="flex flex-col items-start gap-2">
             <span>{message.error}</span>
-            <CopyButton text={errorCopyText(message)} label="Copy the error" always className="right-1.5 top-1.5" />
             <span className="flex flex-wrap gap-1.5">
               {change ? null : message.alternatives?.map((other) => (
                 <Button
@@ -192,6 +192,7 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
               ))}
               <Button size="xs" onClick={onAgain} disabled={busy}>Send again</Button>
             </span>
+            <CopyButton text={errorCopyText(message)} label="Copy the error" always className="right-1.5 top-1.5" />
           </span>
         </Note>
       ) : null}
