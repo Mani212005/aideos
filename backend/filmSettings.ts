@@ -11,6 +11,7 @@ import fs from "node:fs";
 import { NO_CHANNEL, type VisionAnswers, type VoiceAnswer } from "../src/vision";
 import { CADENCE_SPECS, hasOwnSettings, type Cadence, type Narrator, type ProductionControls } from "../src/dl/productionControls";
 import { channelRules, ruleSettings, RULE_SETTINGS, type ChannelRules, type RuleSettings } from "./channels/rules";
+import type { ChannelProfile } from "./channels/schema";
 import { loadChannelProfile } from "./channels/store";
 import { readFilm } from "./pipeline/filmStore";
 import { savedProductionControls } from "./pipeline/runState";
@@ -87,6 +88,22 @@ export function canApplyFallbackCadence(cadence: Cadence, manifestFps: number | 
   return Array.isArray(manifestFps) ? manifestFps.every((fps) => fps === expected) : manifestFps === expected;
 }
 
+// Only a new film reads live facts. A saved film without a brand stays that way.
+export function filmBrandDefaults(profile: ChannelProfile | null, resumeSlug?: string): ProductionControls["brand"] {
+  if (resumeSlug) {
+    const film = readFilm(resumeSlug);
+    if (film) return film.production?.brand;
+    const saved = savedProductionControls(resumeSlug);
+    if (saved) return saved.brand;
+  }
+  if (!profile?.brand) return undefined;
+  const { brand, displayName, slug, publishing } = profile;
+  return {
+    ...brand, displayName, slug,
+    endCard: { handle: brand.handles?.youtube ?? publishing.youtubeHandle ?? "", ...brand.endCard },
+  };
+}
+
 // Completes the settings of a film. A channel rule wins over what was asked, and says so; visual.cadence is the fallback when no rule or film request sets cadence and no existing manifest declares another fps.
 export function settleFilm(
   answers: VisionAnswers | undefined,
@@ -100,16 +117,7 @@ export function settleFilm(
   const notes = RULE_SETTINGS
     .filter((key) => settings[key] !== undefined && asked?.[key] !== undefined && asked[key] !== settings[key])
     .map((key) => `${key} is ${settings[key]}, not ${typeof asked![key] === "object" ? "what this film asked" : asked![key]}: the ${from[key]} rule of channel "${answers.channel}" says so.`);
-  const saved = options?.resumeSlug && (readFilm(options.resumeSlug) ?? savedProductionControls(options.resumeSlug));
-  const brand = wanted?.brand ?? (saved
-    ? ("id" in saved ? saved.production?.brand : saved.brand)
-    : profile?.brand && {
-      ...profile.brand, displayName: profile.displayName, slug: profile.slug,
-      endCard: {
-        handle: profile.brand.handles?.youtube ?? profile.publishing.youtubeHandle ?? "",
-        ...profile.brand.endCard,
-      },
-    });
+  const brand = wanted?.brand ?? filmBrandDefaults(profile, options?.resumeSlug);
   const hasCard = brand?.endCard && (brand.endCard.handle || Object.keys(brand.endCard).some(key => key !== "handle"));
   const channelCadence = profile?.visual.cadence;
   const fallbackCadence = channelCadence && canApplyFallbackCadence(channelCadence, options?.manifestFps) ? channelCadence : undefined;

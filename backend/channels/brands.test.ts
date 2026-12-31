@@ -48,6 +48,7 @@ test("local brand revisions, safe logos and frozen film defaults", async t => {
   const saved = await (await call("PUT", { ...tab, brand })).json();
   assert.equal(saved.warning, "Hard to read on this colour");
   assert.equal((await call("PUT", { ...tab, displayName: "Stale" })).status, 409);
+  t.diagnostic(`PUT /api/brands: ${saved.warning}. A stale tab received 409.`);
   const logo = "/api/brands/ink/logo";
   const upload = (svg: string) => call("POST", svg, logo, { "content-type": "image/svg+xml", "if-match": saved.revision });
   for (const bad of ["<script/>", '<image href="https://example.org"/>', '<path onload="bad()"/>']) {
@@ -66,6 +67,7 @@ test("local brand revisions, safe logos and frozen film defaults", async t => {
     assert.equal(response.status, 200);
     uploaded = await response.json();
   }
+  t.diagnostic("Logo uploads accepted PNG, WebP and SVG. Active SVG and oversized files were rejected.");
   const vision = { channel: "ink", voice: "other-voice", feeling: "calm", audience: "all", music: "none", style: "free", shape: "wide", extra: "none" };
   async function make(title: string) {
     const result = await call("POST", { title, vision }, "/api/projects/new");
@@ -83,8 +85,12 @@ test("local brand revisions, safe logos and frozen film defaults", async t => {
   const original = ir();
   assert.match(JSON.stringify(original), /"headline":"First"/);
   assert.equal((await call("PUT", { slug: "ink", revision: uploaded.revision, brand: { endCard: { headline: "Second" } } })).status, 200);
-  assert.equal((await make("second-brand-film")).production?.brand?.endCard?.headline, "Second");
+  const after = await make("second-brand-film");
+  assert.equal(after.production?.brand?.endCard?.headline, "Second");
+  t.diagnostic(`POST /api/projects/new: ${before.id} has "${before.production?.brand?.endCard?.headline}", ${brandVoiceKey(before)}, ${before.accent}`);
+  t.diagnostic(`After editing Ink: ${after.id} has "${after.production?.brand?.endCard?.headline}"`);
   assert.deepEqual(ir(), original);
+  t.diagnostic("Reloaded the first film. Its entire long-format Render IR still matches.");
   fs.writeFileSync(resolveChannelProfilePath("old"), "{");
   assert.deepEqual((await (await call("GET")).json()).broken, ["old"]);
   assert.equal((await call("PUT", { slug: "old", revision: legacy.revision })).status, 400);

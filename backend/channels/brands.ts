@@ -64,7 +64,8 @@ export function listBrands() {
 
 export function createBrand(input: unknown) {
   const { displayName, brand } = z.strictObject({ displayName: name, brand: editable.default({}) }).parse(input);
-  const slug = slugify(displayName) || randomUUID();
+  const candidate = slugify(displayName);
+  const slug = candidate && candidate !== "none" ? candidate : randomUUID();
   const file = checkedPath(slug);
   if (fs.existsSync(file)) throw new BrandConflict("That name is taken.");
   const profile = parseChannelProfile({

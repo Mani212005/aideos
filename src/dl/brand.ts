@@ -14,7 +14,7 @@ export const brandFacts = z.object({
   colours: z.object({ accent: colour, ink: colour.optional(), paper: colour.optional() }).optional(),
   fonts: z.array(word).max(12).optional(),
   endCard: z.object({
-    label: line.optional(), headline: line.optional(), handle: z.string().trim().max(40).optional(),
+    label: line.optional(), headline: line.optional(), handle: z.string().trim().max(80).optional(),
     like: line.max(16).optional(), subscribe: line.max(16).optional(), spokenLine: z.string().trim().max(120).optional(),
   }).optional(),
   voice: z.object({ provider: z.enum(["vcd", "kokoro", "say", "tone"]), id: word }).optional(),
@@ -24,4 +24,4 @@ export const brandFacts = z.object({
   logo: z.string().regex(/^[a-f0-9]{64}\.png$/).optional(),
 });
 
-export const filmBrand = brandFacts.extend({ displayName: word, slug: word });
+export const filmBrand = brandFacts.extend({ displayName: word, slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/) });
