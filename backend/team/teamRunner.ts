@@ -70,6 +70,8 @@ export interface TeamRunnerDeps {
   busyWith: (film: string) => string | null;
   prompt: (film: string, work: Work) => string;
   checkFilm: typeof checkFilm;
+  /** The sentence for a check that has to wait for room on the disk, or null when there is room. */
+  roomShort?: (film: string, format: FilmCheck["format"]) => string | null;
   /** Attaches the newest usable recording when the owner says in chat that they recorded it. */
   useRecording?: (film: string) => Promise<RecordedAnswerOutcome>;
   tmpDir?: string;
@@ -107,6 +109,8 @@ interface Task {
   told?: boolean;
   /** Of a Lead: it ended its turn and is called again when its jobs are over. */
   awaits?: boolean;
+  /** Set when the disk had no room to draw the film: this work goes on once there is. */
+  needsRoom?: FilmCheck["format"];
   /** Of a Lead: the messages the owner wrote that no turn of it has read yet. */
   unread?: Set<string>;
   /** Of a Lead: how many jobs it gave since the owner last said something. */
@@ -744,6 +748,10 @@ export class TeamRunner {
       wish.checks = Math.max(0, (wish.checks ?? 1) - 1);
       delete work.check;
       this.changed(film);
+      if (!signal.aborted && "refused" in outcome && outcome.shortOfRoom && this.deps.roomShort?.(film, check.format)) {
+        task.needsRoom = check.format;
+        return "The film is not checked yet, because this Mac has no room to draw it. The film itself is ready. Do not check again: say in one line what you did and end your turn. The Studio calls you again when there is room.";
+      }
       return "refused" in outcome ? outcome.refused : "The check was stopped.";
     }
     const { percent: _done, waits: _waited, ...judged } = check;
@@ -965,6 +973,11 @@ export class TeamRunner {
     if (refused) return () => this.hold(task, refused);
     const busy = this.deps.busyWith(film);
     if (busy) return () => this.hold(task, { message: busy, alternatives: [] });
+    if (task.needsRoom) {
+      const short = this.deps.roomShort?.(film, task.needsRoom);
+      if (short) return () => this.hold(task, { message: short, alternatives: [] });
+      delete task.needsRoom;
+    }
     const { agent, model, effort } = work.seat;
     // Another maker does not know this session: it starts from the film's files and the whole order.
     if (task.session && task.session.agent !== agent) {
@@ -1009,6 +1022,12 @@ export class TeamRunner {
       else delete task.next;
       for (const job of ended) job.told = true;
       const { asked } = task;
+      const short = task.needsRoom && this.deps.roomShort?.(film, task.needsRoom);
+      if (short && !asked) {
+        task.next = [task.next, "There is room on the disk again. Check the film now."].filter(Boolean).join("\n\n");
+        return () => this.hold(task, { message: short, alternatives: [] });
+      }
+      delete task.needsRoom;
       if (asked && !this.waitsForWords(task)) return () => this.needOwner(task, asked, task.choices);
       // A question of the Lead stands beside the words, never in their place.
       if (asked) return () => { work.result = asked; this.askAboutScript(task, task.choices); };
@@ -1096,7 +1115,7 @@ export class TeamRunner {
     if (task.folder) fs.rmSync(task.folder, { recursive: true, force: true });
     for (const key of ["now", "question", "choices", "script", "alternatives", "sceneId"] as const) delete work[key];
     Object.assign(work, { state, endedAt: new Date().toISOString(), ...(result ? { result } : {}) } satisfies Partial<Work>);
-    for (const key of ["folder", "workDir", "session", "next", "asked", "choices", "held", "awaits", "unread", "record", "sheet", "measured", "mayStay"] as const) delete task[key];
+    for (const key of ["folder", "workDir", "session", "next", "asked", "choices", "held", "awaits", "unread", "needsRoom", "record", "sheet", "measured", "mayStay"] as const) delete task[key];
     if (!work.change && !this.jobsOf(work.id).some((job) => isUnfinished(job.work))) this.dropCopies(task);
     this.changed(task.film);
     const lead = work.by ? this.find(work.by) : undefined;

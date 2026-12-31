@@ -6,12 +6,16 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { deliveryTimeline } from "../../src/dl/delivery";
 import { connectionManager } from "../agentRun/connections";
 import { CONNECTION_LABEL, type AgentId } from "../agentRun/connectionTypes";
 import { agentRunner, RUN_LIMITS } from "../agentRun/runner";
 import { runSeat } from "../agentRun/seatRun";
 import { environment } from "../env";
 import { checkFilm } from "../filmCheck/studioCheck";
+import { lastCheckWaitsSentence } from "../diskRoom";
+import { readPackageFilm } from "../pipeline/filmStore";
+import { readReelFilm } from "../reelCut/store";
 import { takeBackAfterKill } from "../filmWatch/agentWrites";
 import { readConversation, unbuiltOfChat } from "../studioChat/store";
 import { speaking } from "../studioChat/speaking";
@@ -58,6 +62,16 @@ function busyWith(film: string): string | null {
   return running?.filmId === film ? `${running.agentLabel} is working on this film now. The team can start afterwards.` : null;
 }
 
+// How long the film is in one of its shapes, or undefined while that cannot be told.
+function filmSeconds(film: string, format: "long" | "reel"): number | undefined {
+  try {
+    const doc = format === "reel" ? readReelFilm(film) : readPackageFilm(film);
+    return doc ? deliveryTimeline(doc, format).totalFrames / doc.fps : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The Studio server's teams at work. */
 export function teamRunner(): TeamRunner {
   runner ??= new TeamRunner({
@@ -72,6 +86,7 @@ export function teamRunner(): TeamRunner {
     busyWith,
     prompt: jobPrompt,
     checkFilm,
+    roomShort: (film, format) => lastCheckWaitsSentence(filmSeconds(film, format)),
   });
   return runner;
 }

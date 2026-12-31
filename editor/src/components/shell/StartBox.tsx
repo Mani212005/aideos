@@ -18,6 +18,7 @@ import { clipProgress, startFromRawClip } from "../../state/rawClipRequests";
 import { startFilm } from "../../state/startFilm";
 import { TeamButton, type Who } from "../team/TeamButton";
 import { blindStoryboardSeats, type BlindStoryboardSeat } from "../team/teamModels";
+import { useRoomShort } from "../../state/useRoomShort";
 import { Button, Note, Spinner, Textarea } from "../ui";
 import { STORYBOARD_DRAG_MIME, StoryboardStrip, type StoryboardDraftPicture } from "./StoryboardStrip";
 import { VisionForm, finishedVision, type VisionDraft } from "./VisionForm";
@@ -217,6 +218,7 @@ export function StartBox({ filmIds, agent, who, teamPicked, seat, team = null, t
   }, [job]);
 
   // Makes the film from either the dropped raw clip or the typed idea, or shows why it failed.
+  const roomShort = useRoomShort();
   const start = async () => {
     if (!canStart || busy) return;
     setBusy(true);
@@ -441,6 +443,7 @@ export function StartBox({ filmIds, agent, who, teamPicked, seat, team = null, t
           ) : null}
         </div>
         {!clipFile && hasIdea && !vision ? <p role="status" className="text-xs text-ink-mute">Pick a channel and a voice to start.</p> : null}
+        {roomShort ? <p role="status" className="text-xs text-warn" data-testid="start-room">{roomShort}</p> : null}
         {clipFile && !clipConsent ? <p role="status" className="text-xs text-ink-mute">Tick the consent box to start.</p> : null}
         <Button type="submit" tone="primary" size="lg" className="min-w-28" disabled={busy || !canStart} data-testid="start-submit-btn">
           {busy ? <Spinner /> : <ArrowRight size={18} aria-hidden />}

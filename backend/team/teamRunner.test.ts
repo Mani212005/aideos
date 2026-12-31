@@ -14,6 +14,8 @@ import { takeProgramSlot } from "../agentRun/programSlots";
 import type { runSeat } from "../agentRun/seatRun";
 import { TeamRunner, type SeatRefusal } from "./teamRunner";
 import { TeamStore } from "./teamStore";
+import { loadFixtureFilm } from "../testSupport/fixtureFilms";
+import { writeFixtureFilm } from "../testSupport/writeFixtureFilm";
 import type { Seat, Team, Work } from "./types";
 
 type Outcome = Awaited<ReturnType<typeof runSeat>>;
@@ -41,7 +43,7 @@ async function freePlaces(): Promise<number> {
 }
 
 // A film with a team of stand-ins.
-function team(t: test.TestContext, film: string) {
+function team(t: test.TestContext, film: string, more: Partial<ConstructorParameters<typeof TeamRunner>[0]> = {}) {
   const folder = path.join(TEST_VIDEOS_DIR, film);
   fs.mkdirSync(folder);
   const teams = new TeamStore({ usualFile: path.join(folder, "usual.json"), everyone: () => ({ agent: "claude" }), refuseChoice: async () => null });
@@ -62,6 +64,7 @@ function team(t: test.TestContext, film: string) {
     checkFilm: async () => ({ refused: "no film is drawn in this test" }),
     prompt: (_film, work) => `ORDER ${work.what}`,
     tmpDir: folder,
+    ...more,
   });
   const runner = make();
   t.after(async () => {
@@ -330,4 +333,23 @@ test("Team at work: what the owner writes while the Lead works is read at its ne
   assert.equal(state(lead).state, "done");
   assert.equal(runner.heard("work-told", lead, "m-one"), null);
   assert.equal(runner.tell("work-told", "one more", "m-two"), null, "no team is at the film any more");
+});
+
+test("Team at work: a check with no room on the disk waits, starts no agent meanwhile, and runs once there is room", async (t) => {
+  let short: string | null = "The last check waits for space.";
+  const { runner, turns, start, state } = team(t, "work-room", { roomShort: () => short, checkFilm: async () => ({ refused: "no room", shortOfRoom: true as const }) });
+  writeFixtureFilm("work-room", loadFixtureFilm("fixture-canvas-a"));
+  const lead = await start("orchestrator", "make it");
+  assert.match(String(await runner.check(lead, "long")), /no room to draw it/);
+  await turns[0].end({ output: "The film is made." });
+  assert.deepEqual([state(lead).state, state(lead).now], ["waiting", "The last check waits for space."]);
+  runner.reconsider();
+  await settled();
+  assert.equal(turns.length, 1, "no agent is started while there is still no room");
+
+  short = null;
+  runner.reconsider();
+  await settled();
+  assert.equal(state(lead).state, "working");
+  assert.match(turns[1].options.prompt, /There is room on the disk again\. Check the film now\./);
 });

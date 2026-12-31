@@ -22,6 +22,7 @@ import type { AgentId, Job } from "../../../../backend/agentRun/connectionTypes"
 import type { Work } from "../../../../backend/team/types";
 import { useElapsed } from "../../state/useElapsed";
 import { useStudioReadOnly } from "../../state/studioAccess";
+import { useRoomShort } from "../../state/useRoomShort";
 import { formatTimecode } from "../../utils/time";
 import { Goldfish } from "../Goldfish";
 import { ReelPanel } from "../ReelPanel";
@@ -134,6 +135,7 @@ export function FilmProcessingScreen({
 }: FilmProcessingScreenProps) {
   const readOnly = useStudioReadOnly();
   const [reelOpen, setReelOpen] = useState(false);
+  const roomShort = useRoomShort();
   const working = view.kind === "working" && !view.asking && !view.stuck;
   const elapsed = useElapsed(view.startedAt, view.kind === "working");
   const showElapsed = view.kind === "working" && Boolean(view.startedAt);
@@ -523,6 +525,7 @@ export function FilmProcessingScreen({
               </Button>
             ) : null}
           </div>
+          {roomShort && STARTS_TEAM.has(view.kind) ? <p role="status" className="font-sans text-sm text-ink" data-testid="processing-room">{roomShort}</p> : null}
           {crew && STARTS_TEAM.has(view.kind) ? <p className="font-sans text-sm text-ink-soft" data-testid="processing-crew">{crew}</p> : null}
         </section>
       </div>

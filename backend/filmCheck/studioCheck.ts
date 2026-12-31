@@ -39,7 +39,7 @@ interface CheckDetails {
 }
 
 /** How a check ended: judged, or not carried out. */
-export type CheckOutcome = { faults: string[]; sheet: Sheet; details?: CheckDetails } | { refused: string };
+export type CheckOutcome = { faults: string[]; sheet: Sheet; details?: CheckDetails } | { refused: string; shortOfRoom?: true };
 
 /** One check to carry out. */
 export interface CheckOrder {
@@ -153,7 +153,8 @@ async function draw({ film, format, round, signal, onPercent, onProgress }: Chec
         },
       };
     }
-    return { refused: whyNot(last && "error" in last ? last.error : "the checking program ended without a word") };
+    const error = last && "error" in last ? last.error : "the checking program ended without a word";
+    return { refused: whyNot(error), ...(error.includes("RENDER_DISK_LOW") ? { shortOfRoom: true as const } : {}) };
   } finally {
     untrack();
     // A drawn film takes hundreds of megabytes; once judged, only its stills sheet and failed evidence frames stay.
