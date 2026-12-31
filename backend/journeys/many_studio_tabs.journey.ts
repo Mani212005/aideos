@@ -274,11 +274,15 @@ journey("live stream survives frozen tab, cancelled leave, back/forward cache, a
     await tab1.waitFor(`document.querySelector('header [title="film-1"]')`, "tab 1 to open", TAB_LOAD_TIMEOUT_MS);
     await tab2.goto(`${server.url}?film=film-2&livePingMs=${pingMs}#script`, 200);
     await tab2.waitFor(`document.querySelector('header [title="film-2"]')`, "tab 2 to open", TAB_LOAD_TIMEOUT_MS);
-    // The server learns that a stream closed a moment after the browser closes it, so the count is waited for.
+    // The server learns that a stream closed a moment after the browser closes it, so the count may read 2 for an instant.
+    // It must come to 1 quickly and then stay there, so a second stream that lives on still fails.
     const assertOneStream = async (why: string): Promise<void> => {
-      const deadline = Date.now() + 10_000;
+      const deadline = Date.now() + 3_000;
       while (Date.now() < deadline && (await liveStreamCount()) !== 1) await new Promise((r) => setTimeout(r, 100));
-      assert.equal(await liveStreamCount(), 1, why);
+      for (let sample = 0; sample < 10; sample += 1) {
+        assert.equal(await liveStreamCount(), 1, why);
+        await new Promise((r) => setTimeout(r, 100));
+      }
     };
     await assertOneStream("tab 1 and tab 2 must share 1 live stream");
 
