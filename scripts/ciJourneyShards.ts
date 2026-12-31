@@ -79,6 +79,7 @@ export const JOURNEY_WEIGHTS_SECONDS: Readonly<Record<string, number>> = {
   "j12_render_disk.journey.ts": 5,
   "j9_svg_repeatability.journey.ts": 2,
   "svg_filters.journey.ts": 2,
+  "formatReaders.journey.ts": 1, // 1.32 s on GitHub run 52828713418.
   "j14_soundtrack.journey.ts": 1,
   "master_audio.journey.ts": 1,
   "end_card_audio.journey.ts": 1,
