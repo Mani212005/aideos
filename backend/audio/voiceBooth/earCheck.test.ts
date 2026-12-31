@@ -236,6 +236,27 @@ test("Studio /api/voice-booth/ear-check refuses non-local GET and non-owner-clic
     "sec-fetch-site": "same-origin",
   };
 
+  const previousVideos = process.env.AIDEOS_VIDEOS_DIR;
+  process.env.AIDEOS_VIDEOS_DIR = dir;
+  t.after(() => {
+    if (previousVideos === undefined) delete process.env.AIDEOS_VIDEOS_DIR;
+    else process.env.AIDEOS_VIDEOS_DIR = previousVideos;
+  });
+  const takeId = "long-20261230T000000Z-abc123";
+  const folder = path.join(dir, "demo", "voice-booth", "takes", takeId);
+  fs.mkdirSync(folder, { recursive: true });
+  const cleanup = {
+    earCheck: { status: "checking", cutsTotal: 5, flaggedCount: 0, verdicts: [] },
+    steps: ["Sound cleaned.", "Checking up to 12 of 5 cuts by ear in the background; you can use this take now."],
+  };
+  fs.writeFileSync(path.join(folder, "take.json"), JSON.stringify({ metrics: { cleanup } }));
+  const restarted = await callRoute("GET", {
+    headers: localGetHeaders, url: `/api/voice-booth/ear-check/take?filmId=demo&takeId=${takeId}`,
+  });
+  assert.equal(restarted.status, 200);
+  assert.equal((restarted.json.earCheck as { status: string }).status, "unavailable");
+  assert.deepEqual(restarted.json.steps, ["Sound cleaned.", "Not checked by ear. The background check stopped."]);
+
   const initial = await callRoute("GET", { headers: localGetHeaders });
   assert.equal(initial.status, 200);
   assert.equal((initial.json.earCheck as { allowed: boolean }).allowed, false);

@@ -145,6 +145,20 @@ export const cleaningNow = new Map<string, CleanupStep>();
 /** Active background ear-check runs keyed by takeDir so one take is never ear-checked twice at once. */
 const earCheckInFlight = new Map<string, Promise<EarCheckReport>>();
 
+/** A pending result only belongs to this Studio while its worker is still alive. */
+export function readTakeEarCheck(takeDir: string) {
+  const saved = JSON.parse(fs.readFileSync(path.join(takeDir, "take.json"), "utf8")) as { metrics?: VoiceBoothProcessMetrics };
+  const cleanup = saved.metrics?.cleanup;
+  const earCheck = cleanup?.earCheck ?? null;
+  const steps = cleanup?.steps ?? [];
+  if (earCheck?.status !== "checking" || earCheckInFlight.has(takeDir)) return { earCheck, steps };
+  const reason = "Not checked by ear. The background check stopped.";
+  return {
+    earCheck: { ...earCheck, status: "unavailable" as const, reason },
+    steps: [...steps.filter(step => step !== earCheckSummaryLine(earCheck)), reason],
+  };
+}
+
 /** Starts the optional ear-check in the background and atomically updates take.json when verdicts arrive so the cleaned take is usable immediately. */
 export function startEarCheckInBackground(
   takeDir: string,
