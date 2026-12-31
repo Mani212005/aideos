@@ -24,7 +24,10 @@ export interface NewProjectFilmInput {
 /** The message of the one schema issue that a short story causes. */
 const UNDER_MIN_FILM = filmUnderFloorMessage(HOUSE_PACE.minFilmSec);
 
-/** A film of one title shot: the smallest honest film for a story that is too short to compile. */
+/**
+ * A film of one title shot: the smallest honest film for a story that is too short to compile. The title stands once, on
+ * its card: the shot draws no block of it (a text block is also read as the shot's captions) and the chapter is not named after it.
+ */
 function titleOnlyFilm(input: NewProjectFilmInput): Film {
   const title = input.title.trim();
   return {
@@ -33,10 +36,10 @@ function titleOnlyFilm(input: NewProjectFilmInput): Film {
     fps: 30,
     accent: input.accent,
     theme: input.theme,
-    chapters: [title],
+    chapters: ["Start"],
     canvas: {
       nodes: [
-        { id: "intro", label: title, x: -200, y: -100, w: 230, h: 70 },
+        { id: "intro", label: title, x: -200, y: -100, w: 230, h: 110 },
         { id: "end", label: "End", x: 160, y: -100, w: 230, h: 70 },
       ],
       edges: [{ from: "intro", to: "end", dashed: false }],
@@ -47,10 +50,10 @@ function titleOnlyFilm(input: NewProjectFilmInput): Film {
         dur: 10,
         look: "intro",
         move: "cut",
-        stage: "frame",
+        stage: "none",
         drift: false,
         zoom: 1,
-        blocks: [{ c: "TextReveal", text: title, size: "headline" }],
+        blocks: [],
       },
     ],
   } as Film;
