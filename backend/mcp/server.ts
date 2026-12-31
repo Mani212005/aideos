@@ -33,6 +33,7 @@ import { registerDesignTools } from "./designTools";
 import { registerEditTools } from "./editTools";
 import { registerReelTools } from "./reelTools";
 import { registerBlockingTools } from "./blockingTools";
+import { registerStoryboardTools } from "./storyboardTools";
 import { json as jsonResult, registerTakeTools } from "./takeTools";
 import { registerPromptPackTools } from "./promptPackTools";
 import { registerToolboxTools } from "./toolboxTools";
@@ -544,6 +545,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
 
   registerToolboxTools(server);
   registerDesignTools(server);
+  registerStoryboardTools(server);
   registerReelTools(server);
   registerBlockingTools(server);
   registerTakeTools(server, options.handoverDirs !== undefined ? { handoverDirs: options.handoverDirs } : undefined);

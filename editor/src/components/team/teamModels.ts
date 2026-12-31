@@ -9,12 +9,14 @@ import {
   defaultEffortFor,
   effortsFor,
   MAKERS_OWN,
+  modelCanSeePictures,
   nearestEffort,
   type AgentId,
   type Connection,
   type ConnectionModel,
+  type Job,
 } from "../../../../backend/agentRun/connectionTypes";
-import type { Seat } from "../../../../backend/team/types";
+import { JOB_LABEL, type Seat, type Team } from "../../../../backend/team/types";
 
 /** Maximum number of featured model bubbles shown before "All N models". */
 const FEATURED_MODEL_COUNT = 3;
@@ -146,6 +148,7 @@ export interface ModelChoice {
   free?: true;
   privacyNote?: string;
   noTools?: true;
+  noVision?: true;
   custom?: true;
 }
 
@@ -172,6 +175,7 @@ export function modelChoicesFor(maker: Connection, currentModelId?: string): { f
     ...(model.free ? { free: true as const } : {}),
     ...(model.privacyNote ? { privacyNote: model.privacyNote } : {}),
     ...(model.noTools ? { noTools: true as const } : {}),
+    ...(model.noVision ? { noVision: true as const } : {}),
     ...(custom ? { custom: true as const } : {}),
   });
 
@@ -256,6 +260,7 @@ export interface SeatDisplay {
   effort?: string;
   free?: true;
   noTools?: true;
+  noVision?: true;
   /** True when the short name was shortened from a longer full model name. */
   shortened: boolean;
 }
@@ -280,8 +285,47 @@ export function displaySeat(seat: Seat, connections: readonly Connection[]): Sea
     ...(effort ? { effort } : {}),
     ...(entry?.free ? { free: true as const } : {}),
     ...(entry?.noTools ? { noTools: true as const } : {}),
+    ...(entry?.noVision ? { noVision: true as const } : {}),
     shortened: Boolean(rawFull && shortModel !== rawFull),
   };
+}
+
+/** Jobs in a team that plan or draw from the owner's storyboard pictures. */
+const STORYBOARD_JOBS: readonly Job[] = ["orchestrator", "script", "pictures"];
+
+/** Describes a seat whose selected model cannot look at storyboard pictures. */
+export interface BlindStoryboardSeat {
+  job?: Job;
+  jobLabel?: string;
+  modelLabel: string;
+}
+
+/** Returns the active seat(s) that cannot look at pictures, so the Start box can warn the owner honestly. */
+export function blindStoryboardSeats(
+  who: "alone" | "team",
+  seat: Seat | null,
+  team: Team | null,
+  connections: readonly Connection[],
+): BlindStoryboardSeat[] {
+  if (who === "alone") {
+    if (!seat || modelCanSeePictures(seat, connections)) return [];
+    const info = displaySeat(seat, connections);
+    return [{ modelLabel: info.shortModel || info.makerName }];
+  }
+  const source: Team | null = team;
+  if (!source) {
+    if (!seat || modelCanSeePictures(seat, connections)) return [];
+    const info = displaySeat(seat, connections);
+    return [{ modelLabel: info.shortModel || info.makerName }];
+  }
+  const blind: BlindStoryboardSeat[] = [];
+  for (const job of STORYBOARD_JOBS) {
+    const jobSeat = source[job];
+    if (!jobSeat || modelCanSeePictures(jobSeat, connections)) continue;
+    const info = displaySeat(jobSeat, connections);
+    blind.push({ job, jobLabel: JOB_LABEL[job], modelLabel: info.shortModel || info.makerName });
+  }
+  return blind;
 }
 
 // Formats a refill timestamp into a short plain phrase ("4:00 pm" today, "Tue 16:00" on another day).

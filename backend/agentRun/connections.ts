@@ -44,6 +44,7 @@ const SIGN_IN_ERROR_PATTERN = /unauthorized|invalid api key|authentication|not l
 const BALANCE_ERROR_PATTERN = /insufficient (?:balance|funds|credits?)/i;
 const ALLOWANCE_ERROR_PATTERN = /free\s+usage\s+limit|usage limit|rate ?limit|too many requests|quota|allowance|resets at|\b429\b/i;
 const NO_TOOLS_ERROR_PATTERN = /does not support tool|tools? (?:are |is )?not supported|function calling (?:is )?not supported|tool[_ ]?(?:use|calling) (?:is )?not supported/i;
+const NO_VISION_ERROR_PATTERN = /does not support (?:image|vision|multimodal)|image inputs? (?:are |is )?not supported|cannot (?:see|read|process|accept) images?|vision (?:is )?not supported|multimodal (?:is )?not supported/i;
 const REGION_ERROR_PATTERN = /not available in (?:your|this) (?:region|country|location)|unsupported (?:region|country|location)|country not supported|geo[- ]?block|restricted in (?:your|this) (?:region|country)/i;
 const MODEL_GONE_ERROR_PATTERN = /model not found|no such model|unknown model|does not exist|deprecated|retired|not offered by this agent|providermodelnotfound/i;
 const BUSY_ERROR_PATTERN = /overloaded|at capacity|too busy|temporarily unavailable|service unavailable|server is busy|\b503\b|\b529\b/i;
@@ -140,6 +141,7 @@ export class ConnectionManager {
   private refilledCheckedFor = new Map<AgentId, string>();
   private claudeModelsCache: { version: string; models: ConnectionModel[] } | undefined;
   private noToolsModels = new Set<string>();
+  private noVisionModels = new Set<string>();
   private signIns = new Map<AgentId, ActiveSignIn>();
   private startingSignIns = new Set<AgentId>();
   private recheckingAfterSignIn = new Set<AgentId>();
@@ -324,7 +326,11 @@ export class ConnectionManager {
   private buildConnection(id: AgentId, result: ProbeResult): Connection {
     const signingIn = this.signIns.has(id);
     const enabled = this.config.enabled !== undefined ? Boolean(this.config.enabled[id]) : this.firstTickId() === id;
-    const rawModels = result.models.map((m) => (this.noToolsModels.has(`${id}:${m.id}`) ? { ...m, noTools: true as const } : m));
+    const rawModels = result.models.map((m) => ({
+      ...m,
+      ...(this.noToolsModels.has(`${id}:${m.id}`) ? { noTools: true as const } : {}),
+      ...(this.noVisionModels.has(`${id}:${m.id}`) ? { noVision: true as const } : {}),
+    }));
     const models = id === "opencode" ? orderOpencodeModels(rawModels) : rawModels;
     return {
       id,
@@ -616,10 +622,14 @@ export class ConnectionManager {
   recordRunFailure(id: AgentId, stop: RunStop | undefined, output: string, context?: RunFailureContext): RunFailureAdvice | undefined {
     const current = this.cache.get(id) ?? this.placeholder(id);
     const mergedRaw = context?.models && context.models.length > 0 ? context.models : current.models;
+    const withFlags = (list: readonly ConnectionModel[]) =>
+      list.map((m) => ({
+        ...m,
+        ...(this.noToolsModels.has(`${id}:${m.id}`) ? { noTools: true as const } : {}),
+        ...(this.noVisionModels.has(`${id}:${m.id}`) ? { noVision: true as const } : {}),
+      }));
     const knownModels: ConnectionModel[] =
-      id === "opencode"
-        ? orderOpencodeModels(mergedRaw.map((m) => (this.noToolsModels.has(`${id}:${m.id}`) ? { ...m, noTools: true as const } : m)))
-        : [...mergedRaw];
+      id === "opencode" ? orderOpencodeModels(withFlags(mergedRaw)) : withFlags(mergedRaw);
     if (id === "opencode" && current.models.length === 0 && knownModels.length > 0) {
       this.cache.set(id, { ...current, models: knownModels });
     }
@@ -653,6 +663,24 @@ export class ConnectionManager {
       // The account has no money left: it counts as empty like a used-up allowance, and nothing says when it will be back.
       this.markRun(id, current, "allowance_empty", `Your ${CONNECTION_LABEL[id]} account has no money left. Add some there, or choose another one.`);
       return undefined;
+    }
+    if (failedModel && NO_VISION_ERROR_PATTERN.test(output)) {
+      this.noVisionModels.add(`${id}:${failedModel}`);
+      const updated = knownModels.map((m) => (m.id === failedModel ? { ...m, noVision: true as const } : m));
+      const updatedModels = id === "opencode" ? orderOpencodeModels(updated) : updated;
+      this.cache.set(id, { ...current, models: updatedModels });
+      const label = id === "opencode" ? opencodeModelLabel(updatedModels, failedModel) : (updatedModels.find((m) => m.id === failedModel)?.name ?? failedModel);
+      const visionAlt: AgentAlternative[] = [];
+      if (id === "opencode") {
+        const visionFree = updatedModels.find((m) => m.free && !m.noTools && !m.noVision && m.id !== failedModel);
+        if (visionFree) {
+          visionAlt.push({ id: "opencode", name: CONNECTION_LABEL.opencode, model: visionFree.id, label: tryFreeButtonLabel(visionFree) });
+        }
+      }
+      return {
+        message: `${label} cannot look at pictures. Choose a model that can see pictures, or choose another maker.`,
+        alternatives: [...visionAlt, ...otherMakers],
+      };
     }
     if (id === "opencode" && failedModel && isOpencodeFreeModel(failedModel)) {
       const label = opencodeModelLabel(knownModels, failedModel);

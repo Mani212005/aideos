@@ -41,6 +41,7 @@ import { syncNarrationLog } from "../../narrationLog";
 import { DEFAULT_KOKORO_SPEED } from "../../tts";
 import { traceBus } from "../../agentBridge/index";
 import { REPO_ROOT } from "../../paths";
+import { OwnerStoryboardRefusal, parseOwnerStoryboardUploads, saveOwnerStoryboard } from "../../storyboard/ownerStoryboard";
 import { SAFE_ID as FILM_ID } from "../../studioRequest";
 
 // Media sources in a film are relative to public/ (what staticFile() resolves against).
@@ -57,6 +58,7 @@ interface NewProjectBody {
   voiceSpeed?: unknown;
   autoCompile?: unknown;
   vision?: unknown;
+  storyboard?: unknown;
 }
 
 /** Answers the channels list, a new project or the active film and returns true, or returns false when the request is for another handler. */
@@ -82,7 +84,8 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
         voice: _voice = 'kokoro-am_adam',
         voiceSpeed,
         autoCompile = false,
-        vision
+        vision,
+        storyboard,
       } = (body as NewProjectBody | null) || {};
       // The theme and accent chosen in the dialog bind the project: every film below carries them.
       const filmTheme = newProjectFilmTheme(chosenTheme, chosenAccent);
@@ -105,6 +108,18 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
         answers = checkVision(vision ?? {});
       } catch (error) {
         sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) });
+        return;
+      }
+
+      let storyboardItems: ReturnType<typeof parseOwnerStoryboardUploads>;
+      try {
+        storyboardItems = parseOwnerStoryboardUploads(storyboard);
+      } catch (error) {
+        if (error instanceof OwnerStoryboardRefusal) {
+          sendJson(res, error.status, { error: error.message, code: error.code });
+        } else {
+          sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) });
+        }
         return;
       }
 
@@ -131,6 +146,7 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
       saveVision(cleanId, answers, 'the owner in the Studio');
       fs.writeFileSync(path.join(newPkgDir, 'script.md'), storyScript, 'utf8');
       syncNarrationLog(newPkgDir, 'user');
+      const savedStoryboard = storyboardItems.length > 0 ? saveOwnerStoryboard(cleanId, storyboardItems) : null;
 
       const { film: createdFilm } = writeFilm(cleanId, newFilm, { owner: false, baseRev: null });
 
@@ -141,6 +157,7 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
         id: cleanId,
         film: createdFilm,
         script: storyScript,
+        ...(savedStoryboard ? { storyboard: savedStoryboard } : {}),
       });
     }).catch(err => sendJson(res, 500, { error: String(err) }));
     return true;

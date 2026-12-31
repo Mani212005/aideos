@@ -19,6 +19,7 @@ import {
   EFFORT_ORDER,
   isNonChatModel,
   isOpencodeFreeModel,
+  isTextOnlyModel,
   MAKERS_OWN,
   orderOpencodeModels,
   withNewMakerNote,
@@ -323,7 +324,7 @@ export function parseCodexProbe(
   const rawModels = (modelsReply?.result as { data?: unknown } | undefined)?.data;
   const models: ConnectionModel[] = [];
   for (const entry of Array.isArray(rawModels) ? rawModels : []) {
-    const m = entry as { id?: unknown; model?: unknown; displayName?: unknown; supportedReasoningEfforts?: unknown; defaultReasoningEffort?: unknown; isDefault?: unknown };
+    const m = entry as { id?: unknown; model?: unknown; displayName?: unknown; supportedReasoningEfforts?: unknown; defaultReasoningEffort?: unknown; isDefault?: unknown; inputModalities?: unknown };
     const id = typeof m.id === "string" ? m.id : typeof m.model === "string" ? m.model : "";
     if (!id) continue;
     const efforts = Array.isArray(m.supportedReasoningEfforts)
@@ -332,7 +333,10 @@ export function parseCodexProbe(
           .filter((e): e is string => typeof e === "string")
       : [];
     const defaultEffort = typeof m.defaultReasoningEffort === "string" && efforts.includes(m.defaultReasoningEffort) ? m.defaultReasoningEffort : undefined;
-    models.push({ id, name: typeof m.displayName === "string" && m.displayName ? m.displayName : id, efforts, ...(defaultEffort ? { defaultEffort } : {}), ...(m.isDefault === true ? { usual: true } : {}) });
+    const name = typeof m.displayName === "string" && m.displayName ? m.displayName : id;
+    const lacksImageInput = Array.isArray(m.inputModalities) && !m.inputModalities.includes("image");
+    const noVision = lacksImageInput || isTextOnlyModel("codex", id, name);
+    models.push({ id, name, efforts, ...(defaultEffort ? { defaultEffort } : {}), ...(m.isDefault === true ? { usual: true } : {}), ...(noVision ? { noVision: true as const } : {}) });
   }
   const rlErr = rateLimitsReply?.error as { code?: unknown } | undefined;
   if (rlErr?.code === -32600) {
