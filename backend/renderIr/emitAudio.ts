@@ -38,14 +38,22 @@ export interface ResolvedAudio {
 }
 
 /**
- * Why the film's audio cannot be mixed natively: music sections that name a file inside a library section mix
- * (`mixSections` resolves every section as a library item, so Remotion's soundtrack cannot play such a film either).
+ * Whether the library section mixer plays this film's music. It does not for a film whose one section is its own
+ * track file: that plays as the legacy bed, also when its effects come from the library.
+ */
+function mixesLibraryMusic(soundtrack: ReturnType<typeof normalizeFilmSoundtrack>): boolean {
+  return usesSectionMixer(soundtrack) && !(soundtrack.sections.length === 1 && !isLibrarySource(soundtrack.sections[0]));
+}
+
+/**
+ * Why the film's audio cannot be mixed natively: music sections that name a file beside other sections of a library
+ * section mix (`mixSections` resolves every section as a library item).
  * Imported footage sound (an audio clip linked to a video clip, P2.7b) is a timeline clip like any other.
  */
 export function audioReasons(film: Film): string[] {
   const reasons: string[] = [];
   const soundtrack = normalizeFilmSoundtrack(film);
-  if (usesSectionMixer(soundtrack)) {
+  if (mixesLibraryMusic(soundtrack)) {
     const loose = soundtrack.sections.filter((section) => !isLibrarySource(section));
     if (loose.length) reasons.push(`music sections that name a file (${loose.map((section) => section.item).join(", ")}) inside a library soundtrack cannot be mixed`);
   }
@@ -89,7 +97,7 @@ export function resolveAudio(film: Film, delivery: ReturnType<typeof deliveryTim
   const envelope = (gainAt: (filmFrame: number) => number, from: number, to: number) => linearKeyframes((f) => Math.min(4, Math.max(0, gainAt(f))), from, to);
   const level = film.voiceover?.volume ?? 1;
   const soundtrack = normalizeFilmSoundtrack(film);
-  const sectionMix = usesSectionMixer(soundtrack);
+  const sectionMix = mixesLibraryMusic(soundtrack);
   const effectMix = Boolean(film.soundtrack?.sfx.some(isLibrarySource));
   const primarySection = soundtrack.sections[0];
   const musicSrc = (film.music?.src ?? film.audio?.src ?? "").trim() || primarySection?.src || primarySection?.item || "";

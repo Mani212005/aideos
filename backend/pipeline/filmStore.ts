@@ -181,6 +181,8 @@ export interface WriteFilmOptions {
   baseFilm?: Film;
   /** Runs on the validated film before either file is written (for side data such as the studio soundtrack); a throw refuses the write. */
   beforeWrite?: (validated: Film) => void;
+  /** Publish staged companions under the revision lock. Return a rollback for a failed manifest rename. */
+  publishCompanions?: () => () => void;
 }
 
 /** How long a write waits for another process that is replacing the same film.json at this moment. */
@@ -224,7 +226,7 @@ export function replaceFilmFile(
   file: string,
   contents: string,
   baseRev: string | null,
-  { name = file, currentRev = () => filmFileRevision(file), beforeWrite, afterWrite }: { name?: string; currentRev?: () => string | null; beforeWrite?: () => void; afterWrite?: () => void } = {},
+  { name = file, currentRev = () => filmFileRevision(file), beforeWrite, publishCompanions, afterWrite }: { name?: string; currentRev?: () => string | null; beforeWrite?: () => void; publishCompanions?: WriteFilmOptions["publishCompanions"]; afterWrite?: () => void } = {},
 ): void {
   const dir = path.dirname(file);
   if (!fs.existsSync(dir)) checkRevision(name, baseRev, currentRev());
@@ -235,7 +237,13 @@ export function replaceFilmFile(
     const temp = path.join(dir, `.film.${process.pid}.${Date.now().toString(36)}.tmp`);
     try {
       fs.writeFileSync(temp, contents, "utf8");
-      fs.renameSync(temp, file);
+      const restore = publishCompanions?.();
+      try {
+        fs.renameSync(temp, file);
+      } catch (error) {
+        restore?.();
+        throw error;
+      }
     } finally {
       fs.rmSync(temp, { force: true });
     }
@@ -328,6 +336,7 @@ function writeChecked(slug: string, film: Film, options: WriteFilmOptions, curre
     name: slug,
     currentRev: () => filmFileRevision(filmFilePath(slug)),
     beforeWrite: () => options.beforeWrite?.(validated),
+    publishCompanions: options.publishCompanions,
     afterWrite: () => {
       noteFilmWrite(dir, contents);
       recordUnedited(slug, current?.film ?? null, validated, options);

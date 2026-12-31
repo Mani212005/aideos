@@ -197,7 +197,9 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     if (words.startsWith("broke") && !model.startsWith("opencode/")) return say({ id, error: { code: -32603, message: "Internal error: Insufficient Balance (request_id: aa71adb0-e058-4f44-8501-05d7e6c74b76)" } });
     if (words.startsWith("region")) return say({ id, error: { code: -32603, message: "Internal error: This model is not available in your region" } });
     if (words.startsWith("busy")) return say({ id, error: { code: -32603, message: "Internal error: 503 Service unavailable - server is busy" } });
-    if (words.startsWith("ratelimit")) return say({ id, error: { code: -32603, message: "Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models." } });
+    if (words.startsWith("ratelimit")) return say({ id, error: { code: -32603, message: "Internal error: 429 Too Many Requests - rate limit exceeded" } });
+    if (words.startsWith("freelimit-notime")) return say({ id, error: { code: -32603, message: "Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.", data: { service: "session", errorName: "provider.free-limit", status: 429 } } });
+    if (words.startsWith("freelimit")) return say({ id, error: { code: -32603, message: "Internal error", data: { service: "session", errorName: "provider.free-limit", status: 429, retryAfterMs: 3788000 } } });
     if (words.startsWith("notools")) return say({ id, error: { code: -32603, message: "Internal error: This model does not support tool calling" } });
     if (words.startsWith("hang")) { pending = id; return chunk("working"); }
     const finish = (text = "OpenCode heard: " + words) => { chunk(text); say({ id, result: { stopReason: "end_turn" } }); };
@@ -211,6 +213,20 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         await callMcp("aideos_edit_film", { slug: film, rev: ctx.rev, request: words, plan: "Change the colour.", ops: [{ op: "set_accent", hex: "#ff5500" }] }, 2);
         say({ method: "session/update", params: { sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "t2", title: "aideos_edit_film", status: "completed" } } });
         finish("The colour is orange now.");
+      })().catch((err) => say({ id, error: { code: -32603, message: String(err) } }));
+      return;
+    }
+    if (words.startsWith("nested") && mcpUrl) {
+      const film = new URL(mcpUrl).searchParams.get("film");
+      const code = 'await tools.aideos.aideos_edit_context({ slug: "' + film + '" }); await tools.webfetch({ url: "https://example.com" });';
+      const step = (update) => say({ method: "session/update", params: { sessionId, update: { toolCallId: "x1", title: "execute", ...update } } });
+      (async () => {
+        step({ sessionUpdate: "tool_call", status: "pending", rawInput: {} });
+        step({ sessionUpdate: "tool_call_update", status: "in_progress", rawInput: { code } });
+        await callMcp("aideos_edit_context", { slug: film }, 1).catch(() => undefined);
+        const ask = 502;
+        waiting.set(ask, (answer) => { note({ nestedAnswer: answer.outcome }); step({ sessionUpdate: "tool_call_update", status: "completed" }); finish(); });
+        say({ id: ask, method: "session/request_permission", params: { sessionId, options: [{ optionId: "once", name: "Allow once", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }], toolCall: { toolCallId: "x1-1", title: "webfetch", kind: "fetch", rawInput: { url: "https://example.com" } } } });
       })().catch((err) => say({ id, error: { code: -32603, message: String(err) } }));
       return;
     }
@@ -265,6 +281,8 @@ interface FakeOpencodeCall {
   xdg?: string;
   /** Inline config or permission variables the program was started with; the studio removes them. */
   inline?: string[];
+  /** How the studio answered a request made from inside the stand-in's `execute` step. */
+  nestedAnswer?: { outcome: string; optionId?: string };
   /** How the studio answered the stand-in's request to run a shell command. */
   shellAnswer?: { outcome: string; optionId?: string };
   /** How the studio answered the stand-in's request to read a file. */

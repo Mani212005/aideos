@@ -7,6 +7,7 @@
 import type { Film } from "../../../src/dl/schema";
 import type { VoiceBoothAttachResult } from "../../../backend/audio/voiceBooth/boothTypes";
 import { PaperPage } from "../components/paper/PaperPage";
+import type { ShownScript } from "../state/useShownScript";
 import type { PaperScriptUndo, ScriptShape } from "../components/paper/usePaperScripts";
 
 export interface ScriptStageProps {
@@ -28,6 +29,9 @@ export interface ScriptStageProps {
   onAskForDesign: (shape?: ScriptShape) => void;
   onNotify: (tone: "success" | "warn" | "danger" | "info", message: string) => void;
   onUndoHandle?: (handle: PaperScriptUndo | null) => void;
+  onShape?: (shape: ScriptShape) => void;
+  wanted?: ShownScript | null;
+  onShown?: () => void;
 }
 
 /** Screenplay writing, voice recording, and voiceover synthesis on one calm Paper Page. */
@@ -48,6 +52,9 @@ export function ScriptStage({
   onAskForDesign,
   onNotify,
   onUndoHandle,
+  onShape,
+  wanted,
+  onShown,
 }: ScriptStageProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -68,6 +75,9 @@ export function ScriptStage({
         onAskForDesign={onAskForDesign}
         onNotify={onNotify}
         onUndoHandle={onUndoHandle}
+        onShape={onShape}
+        wanted={wanted}
+        onShown={onShown}
       />
     </div>
   );

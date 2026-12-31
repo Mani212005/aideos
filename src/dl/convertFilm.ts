@@ -687,6 +687,8 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
             from: c.position,
             to: c.position + dur,
             offsetSec: c.start,
+            // A clip starts where the film says; another start is the owner's own.
+            ...(origSec && (origSec.startChosen || Math.abs(c.start - (origSec.offsetSec ?? 0)) > 0.001) ? { startChosen: true } : {}),
             ...(origSec?.beatShiftFrames === undefined ? {} : { beatShiftFrames: origSec.beatShiftFrames }),
             crossfadeSec: p?.crossfadeSec ?? origSec?.crossfadeSec ?? 0,
             ...(keepSrc ? { src: p?.src } : {}),

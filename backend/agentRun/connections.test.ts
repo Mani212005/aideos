@@ -678,6 +678,39 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
+  it("treats OpenCode Free usage limit reached as shared across all free models and offers other makers first", async () => {
+    await withTempDir(async (dir) => {
+      const manager = new ConnectionManager({
+        configFile: path.join(dir, "connections.json"),
+        env: { PATH: dir },
+        probe: async (id) => ({
+          state: "connected",
+          models:
+            id === "opencode"
+              ? [
+                  { id: "opencode/deepseek-v4.1-flash-free", name: "OpenCode / DeepSeek V4.1 Flash 1214 Free", efforts: [] },
+                  { id: "opencode/big-pickle", name: "OpenCode / Big Pickle", efforts: [] },
+                ]
+              : [],
+        }),
+      });
+      await manager.list();
+      for (const id of ["claude", "agy", "opencode"] as const) await manager.setEnabled(id, true);
+      const advice = manager.recordRunFailure(
+        "opencode",
+        "error",
+        "Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.",
+        { model: "opencode/deepseek-v4.1-flash-free" },
+      );
+      assert.equal(advice?.message, "OpenCode's free models are used up for now. OpenCode does not say when they open again. Use another maker or try later.");
+      assert.equal(manager.blockedNow("opencode"), undefined);
+      assert.deepEqual(advice?.alternatives, [
+        { id: "claude", name: "Claude" },
+        { id: "agy", name: "Gemini" },
+      ]);
+    });
+  });
+
   it("counts a paid-only OpenCode account with no money as empty, says so plainly and offers the other ticked makers", async () => {
     await withTempDir(async (dir) => {
       const manager = new ConnectionManager({

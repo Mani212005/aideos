@@ -7,6 +7,7 @@
  */
 
 import type { Film } from "../../src/dl/schema";
+import type { VersionsChangeEvent } from "../filmVersions/types";
 import { revisionOfFilm } from "../filmRevision";
 
 export type TraceStatus = "pending" | "running" | "done" | "corrected" | "failed";
@@ -54,6 +55,8 @@ export interface FilmListChangeEvent {
 
 export type FilmListChangeListener = (event: FilmListChangeEvent) => void;
 
+export type VersionsChangeListener = (event: VersionsChangeEvent) => void;
+
 /** Formats a Date object into a readable time string (e.g. 10:48:02 AM). */
 export function formatStepTimestamp(date: Date = new Date()): string {
   return date.toLocaleTimeString("en-US", {
@@ -78,6 +81,7 @@ export class TraceBus {
   private listeners: Set<TraceStepListener> = new Set();
   private filmListeners: Set<FilmUpdateListener> = new Set();
   private filmListListeners: Set<FilmListChangeListener> = new Set();
+  private versionsListeners: Set<VersionsChangeListener> = new Set();
   private filmOrders = new Map<string, number>();
 
   /** Initializes the trace bus with an optional max history buffer size. */
@@ -202,6 +206,31 @@ export class TraceBus {
         listener(event);
       } catch (err) {
         console.error("[TraceBus] Error notifying film list listener:", err);
+      }
+    }
+  }
+
+  /** Subscribes a listener to receive saved-versions changes for a film in real time. */
+  onVersionsChange(listener: VersionsChangeListener): () => void {
+    this.versionsListeners.add(listener);
+    return () => {
+      this.versionsListeners.delete(listener);
+    };
+  }
+
+  /** Broadcasts that a film's saved versions list changed (saved, restored, renamed, deleted, recovered). */
+  notifyVersionsChanged(filmId: string, action: VersionsChangeEvent["action"], versionId?: string): void {
+    const event: VersionsChangeEvent = {
+      filmId,
+      action,
+      ...(versionId ? { versionId } : {}),
+      timestamp: new Date().toISOString(),
+    };
+    for (const listener of this.versionsListeners) {
+      try {
+        listener(event);
+      } catch (err) {
+        console.error("[TraceBus] Error notifying versions listener:", err);
       }
     }
   }

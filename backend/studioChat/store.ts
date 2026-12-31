@@ -8,11 +8,12 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Film } from "../../src/dl/schema";
 import { copyFilm, filmFolder, mirrorFile, readCopy, type Snapshot } from "../filmWatch/filmCopy";
+import type { ScriptCopy } from "../narrationLog";
 import { writeJsonAtomic } from "../fsAtomic";
 import type { RunAgent } from "../agentRun/agents";
 import { z } from "zod";
 import { ChatRefusal, UnreadableComments } from "./refusal";
-import type { ChatMessage, FilmComment } from "./types";
+import type { ChatMessage, FilmComment, ScriptPart } from "./types";
 import { sha256Hex } from "../sha256";
 
 /** How many messages keep the copy of the film that Undo needs. */
@@ -175,4 +176,23 @@ export function readAfter(filmId: string, messageId: string): Film | null {
 /** The copy taken before a message, or null when it is gone. */
 export function readSnapshot(filmId: string, messageId: string): Snapshot | null {
   return readCopy(copyFolder(filmId, messageId));
+}
+
+/** What a message wrote into a script: the words from before it, and the words as it left them. */
+export interface ScriptNote {
+  before: ScriptCopy;
+  after: string;
+}
+
+const NOTE_FILE: Record<ScriptPart, string> = { full: "script.json", short: "short-script.json" };
+
+/** Keeps what a message wrote into a script beside the copy from before it. A second write of the same message keeps the first "before". */
+export function noteScriptWrite(filmId: string, messageId: string, part: ScriptPart, note: ScriptNote): void {
+  writeJsonAtomic(path.join(copyFolder(filmId, messageId), NOTE_FILE[part]), { ...note, before: readScriptNote(filmId, messageId, part)?.before ?? note.before });
+}
+
+/** What a message wrote into a script, or null when it wrote nothing or the copy is gone. */
+export function readScriptNote(filmId: string, messageId: string, part: ScriptPart): ScriptNote | null {
+  const file = path.join(copyFolder(filmId, messageId), NOTE_FILE[part]);
+  return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as ScriptNote) : null;
 }

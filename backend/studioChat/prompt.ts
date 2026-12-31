@@ -52,7 +52,9 @@ ${pictureRule}
 - There is no fixed menu of styles: inside one film, painted pictures, SVG drawings and 3D scenes may mix freely whenever the story calls for it.
 - Keep everything they did not ask about as it is.
 - They can pin comments to a spot of the picture at a moment, or mark a part of the film from one moment to another. A message with comments lists the place of each one, and aideos_get_pictures shows each with its pin. Do every comment, each at its own moment or part and at its own spot only, and say in one sentence per comment what is different or why not. Before that answer, call aideos_comments_done with the numbers of the ones you really carried out; the others stay open for the owner. A comment you prepared new spoken words for counts as carried out. The Studio decides from the change in the film which are done, so never write that you marked or closed one.
-- Other spoken words: aideos_change_spoken_line, one line for each message. It changes nothing by itself. It shows the owner the old and the new words with a button, and only that button changes the film. So never say the line is changed; ask them to read it and decide. When they gave you the exact words, use exactly those. When a picture in that scene shows a word or a number of the old line, say so and offer to change it too.`;
+- A film has a script for the full (wide) film and one for the Short, each with its own tab on the Script page. "The script" means the one whose tab they have open; "the short script" and "the Short" mean the Short's, never a scene and never the full one.
+- A script nobody has spoken yet: read it with aideos_read_file (script.md for the full film, reel/script.md for the Short; an empty Short has no file yet and needs no reading), then put the whole script in with aideos_write_script, with part "full" or "short". A Short can be written from the full film's script, also when the full film has a voice and the Short does not. When they ask you to make, write, update or put a script, do that. Then answer in one sentence what you put where, and do not repeat the script. When they only ask to SEE a script or ideas for one ("show it to me here"), give it to aideos_offer_script: they read it in the chat with a button that puts it in. Then say in one sentence what it is, and do not repeat it. Only when that tool refuses or for loose ideas, write the words in your answer, which may then be longer than three sentences. The words change only when a tool said "Written".
+- Other spoken words (the film has a voice): aideos_change_spoken_line, one line for each message. It changes nothing by itself. It shows the owner the old and the new words with a button, and only that button changes the film. So never say the line is changed; ask them to read it and decide. When they gave you the exact words, use exactly those. When a picture in that scene shows a word or a number of the old line, say so and offer to change it too.`;
 }
 
 // Whether something that starts at a second and lasts so long is on at a moment.
@@ -79,12 +81,14 @@ function describeComment(film: Film, { number, atSec, toSec, format, spot, scene
 }
 
 // Where the owner was and what they had selected.
-function describeMoment(film: Film, moment: ChatMoment, lead = "They are at"): string {
+function describeMoment(film: Film, moment: ChatMoment, lead = "They are at", hasWords?: HasWords): string {
   const timeline = buildTimeline(film, film.voiceover?.durationSec);
   const frame = Math.round(moment.atSec * film.fps);
   const index = timeline.findIndex((shot) => frame >= shot.from && frame < shot.to);
   const shot = timeline[index]?.shot;
   const lines = [`${lead} ${formatDurationSec(moment.atSec, "floor")} (second ${moment.atSec.toFixed(2)}, frame ${frame}) of the ${moment.format === "reel" ? "tall (9:16)" : "wide (16:9)"} film${shot ? `, in scene ${index + 1} (id "${shot.id}")` : ""}.`];
+  if (moment.script) lines.push(`They have the Script page open, on the ${moment.script === "short" ? "Short" : "Full film"} tab.`);
+  if (hasWords) lines.push(`The full film's script is ${hasWords.full ? "written" : "empty"}. The Short's script is ${hasWords.short ? "written" : "empty: there is no Short script yet"}.`);
   if (shot?.scriptText) lines.push(`The voice says there: "${shot.scriptText}"`);
   if (moment.point) lines.push(`They pointed at a spot in the picture: ${Math.round(moment.point.x * 100)}% from the left and ${Math.round(moment.point.y * 100)}% from the top. "This" means what is there.`);
   const there = [
@@ -100,7 +104,8 @@ function describeMoment(film: Film, moment: ChatMoment, lead = "They are at"): s
 // One earlier message with its outcome, for an agent that does not remember it.
 function recall(message: ChatMessage): string {
   const outcome = message.change ? `\n(${message.change.title} changed${message.change.undone ? ", and the owner undid it" : ""}.)` : "";
-  return `OWNER: ${message.text}\nYOU: ${message.answer?.trim() || "(no answer)"}${outcome}${message.spoken ? `\n(${spokenOutcome(message.spoken)})` : ""}`;
+  const shown = message.offered ? `\n(You showed this script for the ${message.offered.part === "short" ? "Short" : "full film"}:\n${message.offered.script})` : "";
+  return `OWNER: ${message.text}${shown}\nYOU: ${message.answer?.trim() || "(no answer)"}${outcome}${message.spoken ? `\n(${spokenOutcome(message.spoken)})` : ""}`;
 }
 
 // What became of a spoken line the agent prepared: the owner decides that without the agent.
@@ -121,8 +126,14 @@ function titlesOver(film: Film): string[] {
   return titles.length ? [`Besides its name "${film.title}", the film has titles over the picture: ${titles.join("; ")}.`] : [];
 }
 
+/** Which of the two scripts hold words. */
+export interface HasWords {
+  full: boolean;
+  short: boolean;
+}
+
 /** The prompt for one message. `continued` is true when the agent's own session already holds the earlier ones. */
-export function chatPrompt(film: Film, message: ChatMessage, earlier: ChatMessage[], continued: boolean, options: { paints?: boolean; replacedRules?: boolean } = {}): string {
+export function chatPrompt(film: Film, message: ChatMessage, earlier: ChatMessage[], continued: boolean, options: { paints?: boolean; replacedRules?: boolean; hasWords?: HasWords } = {}): string {
   const answered = earlier.filter((one) => one.state !== "waiting" && one.state !== "working");
   const references = message.pictures.filter((picture) => picture.kind === "reference").length;
   const last = answered[answered.length - 1];
@@ -136,8 +147,9 @@ export function chatPrompt(film: Film, message: ChatMessage, earlier: ChatMessag
     ...ruleBlock,
     ...(!continued && answered.length ? [`THE CONVERSATION SO FAR\n${answered.slice(-HISTORY_KEPT).map(recall).join("\n\n")}`] : []),
     ...(continued && last?.change?.undone ? ["The owner undid your last change: the film and its files are as they were before it."] : []),
+    ...(continued && last?.id.startsWith("m-put-") && !last.change?.undone ? [`The owner pressed the button: the script you showed is now in ${last.change?.scriptParts?.includes("short") ? "the Short" : "the full film's script"}.`] : []),
     ...(continued && last?.spoken ? [spokenOutcome(last.spoken)] : []),
-    ...(message.moment ? [`WHERE THEY ARE\n${describeMoment(film, message.moment)}`] : []),
+    ...(message.moment ? [`WHERE THEY ARE\n${describeMoment(film, message.moment, undefined, options.hasWords)}`] : []),
     ...(message.comments ? [`THEIR COMMENTS ON THE FILM\n${message.comments.map((comment) => describeComment(film, comment)).join("\n\n")}`] : []),
     ...(message.pictures.length ? [`Pictures with this message, to see with aideos_get_pictures: ${[
       ...(message.comments ? ["the film as they saw it at each comment, with its pin"] : message.pictures.length > references ? [`the film as they see it${message.moment?.point ? ", with a ring around the spot" : ""}`] : []),

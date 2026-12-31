@@ -27,6 +27,9 @@ export interface AddAssetOptions {
   originalName?: string;
   /** Move the source into the store instead of copying it (the studio's own temporary upload file). */
   consume?: boolean;
+  signal?: AbortSignal;
+  /** Estimate the derived video files by source size when the intake knows its copies. */
+  videoCopies?: number;
   /** Free bytes of the disk holding a directory (injected by tests). */
   freeBytes?: (dir: string) => number;
   /** The host's ffmpeg filters (injected by tests). */
@@ -113,14 +116,15 @@ function classify(facts: MediaFacts, kind: "video" | "image", extension: string,
 }
 
 // Refuses an intake the package or the disk cannot hold, before any work is done.
-function checkRoom(pkg: string, originalBytes: number, copyBytes: number, seconds: number, limits: AssetLimits, freeBytes: (dir: string) => number): void {
+function checkRoom(pkg: string, originalBytes: number, copyBytes: number, seconds: number, limits: AssetLimits, freeBytes: (dir: string) => number, derivedBytes?: number): void {
   const current = packageAssetBytes(pkg);
   if (current + originalBytes > limits.maxPackageBytes) {
     throw new AssetRefusal("package-full", `this film's assets hold ${formatBytes(current)}; adding ${formatBytes(originalBytes)} would pass the ${formatBytes(limits.maxPackageBytes)} limit per film`);
   }
-  const needed = copyBytes + Math.ceil(seconds * DERIVED_BYTES_PER_SECOND) + DERIVED_FIXED_BYTES + limits.diskReserveBytes;
+  const needed = copyBytes + (derivedBytes ?? Math.ceil(seconds * DERIVED_BYTES_PER_SECOND) + DERIVED_FIXED_BYTES) + limits.diskReserveBytes;
   const free = freeBytes(assetsDir(pkg));
   if (free < needed) {
+    if (derivedBytes !== undefined) throw new AssetRefusal("disk-full", `Free at least ${Math.ceil((needed - free) / 1048576)} MB to add this video and keep 1 GB free.`);
     throw new AssetRefusal("disk-full", `not enough free disk: this needs about ${formatBytes(needed)} (including ${formatBytes(limits.diskReserveBytes)} kept free) and ${formatBytes(free)} is free`);
   }
 }
@@ -183,7 +187,7 @@ export async function addAsset(pkg: string, source: string, options: AddAssetOpt
   const video = facts.video as NonNullable<MediaFacts["video"]>;
   const seconds = kind === "video" ? Math.max(facts.container.durationSec, video.durationSec ?? 0) : 0;
   const inFlight = options.consume === true && isInside(assetsDir(pkg), source);
-  checkRoom(pkg, inFlight ? 0 : stats.size, options.consume ? 0 : stats.size, seconds, limits, freeBytes);
+  checkRoom(pkg, inFlight ? 0 : stats.size, options.consume ? 0 : stats.size, seconds, limits, freeBytes, options.videoCopies === undefined ? undefined : stats.size * options.videoCopies);
   const plan = kind === "video" ? planVideoMaster(video, limits, options.host ?? hostFilters()) : null;
 
   const root = assetsDir(pkg);
@@ -200,7 +204,7 @@ export async function addAsset(pkg: string, source: string, options: AddAssetOpt
     let audio: AssetRecord["audio"] = { present: false, channels: 0, lufs: null, speech: null };
     let variableFrameRate = false;
     if (plan) {
-      await buildVideoMaster(at(names.original), at(names.master), video, plan);
+      await buildVideoMaster(at(names.original), at(names.master), video, plan, options.signal);
       const verified = verifyVideoMaster(at(names.master), plan, limits.maxMasterEdge);
       variableFrameRate = frameTiming(probeFrameTimes(at(names.original))).variableFrameRate;
       master = { sha256: await sha256FileStreamed(at(names.master)), bytes: fs.statSync(at(names.master)).size, width: verified.width, height: verified.height, frames: verified.frames, fps: verified.fps, durationSec: verified.durationSec };
@@ -211,7 +215,7 @@ export async function addAsset(pkg: string, source: string, options: AddAssetOpt
       }
       await buildPoster(at(names.master), at(names.poster), verified.durationSec, true);
       await buildContactSheet(at(names.master), at(names.sheet), verified.durationSec, true);
-      await buildProxy(at(names.master), at(names.proxy));
+      await buildProxy(at(names.master), at(names.proxy), options.signal);
     } else {
       const made = await buildImageMaster(at(names.original), at(names.master), video.hasAlpha, video.width, video.height, limits);
       master = { sha256: await sha256FileStreamed(at(names.master)), bytes: fs.statSync(at(names.master)).size, width: made.width, height: made.height, frames: 1, fps: 0, durationSec: 0 };

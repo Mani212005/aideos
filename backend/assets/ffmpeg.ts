@@ -24,7 +24,7 @@ interface FfmpegOutcome {
 }
 
 // Runs ffmpeg without blocking the event loop, keeping the tail of its stderr, and kills it (SIGKILL) when the time limit passes.
-function execFfmpeg(args: string[]): Promise<FfmpegOutcome> {
+function execFfmpeg(args: string[], signal?: AbortSignal): Promise<FfmpegOutcome> {
   return new Promise((resolve) => {
     let stderr = "";
     let settled = false;
@@ -34,7 +34,7 @@ function execFfmpeg(args: string[]): Promise<FfmpegOutcome> {
       clearTimeout(timer);
       resolve(outcome);
     };
-    const child = spawn("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });
+    const child = spawn("ffmpeg", args, { signal, stdio: ["ignore", "ignore", "pipe"] });
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
       done({ status: null, stderr, error: new Error(`ffmpeg ran longer than ${Math.round(FFMPEG_TIMEOUT_MS / 60_000)} minutes and was stopped`) });
@@ -48,8 +48,9 @@ function execFfmpeg(args: string[]): Promise<FfmpegOutcome> {
 }
 
 /** Runs ffmpeg with the given arguments; rejects with an AssetRefusal of `code` and ffmpeg's last lines when it fails to start, fails or is killed. */
-export async function runFfmpeg(args: string[], code: AssetRefusalCode, what: string): Promise<void> {
-  const result = await execFfmpeg(["-v", "error", "-nostdin", "-y", ...args]);
+export async function runFfmpeg(args: string[], code: AssetRefusalCode, what: string, signal?: AbortSignal): Promise<void> {
+  const result = await execFfmpeg(["-v", "error", "-nostdin", "-y", ...args], signal);
+  signal?.throwIfAborted();
   if (result.error) throw new AssetRefusal(code, `${what}: could not run ffmpeg (${result.error.message}). Install ffmpeg to add assets.`);
   if (result.status !== 0) throw new AssetRefusal(code, `${what}: ${lastLines(result.stderr) || `ffmpeg exited with code ${result.status}`}`);
 }

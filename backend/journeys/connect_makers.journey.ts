@@ -87,7 +87,7 @@ journey("Fish tank: first start, sign-in, keyboard subscriptions toggle, and sin
     await page.goto(`${server.url}#cut`);
     await page.reload();
     const opener = `document.querySelector('[aria-label="Choose who does the work"]')`;
-    await page.waitFor(`${opener} && document.querySelector('[data-testid="film-chat"]').innerText.includes("Claude, ready")`, "the chat to be ready");
+    await page.waitFor(`${opener} && document.querySelector('[data-testid="film-chat"][aria-label="Talk to Claude"][data-maker-state="ready"]')`, "the chat to be ready");
     await page.eval(`${opener}.focus()`);
     await page.key("Enter");
     await page.waitFor(`${dialog}`, "Fish Tank to open from chat settings");
@@ -96,7 +96,7 @@ journey("Fish tank: first start, sign-in, keyboard subscriptions toggle, and sin
     await page.waitFor(`document.querySelector('[data-testid="film-chat"]').innerText.includes("Not connected")`, "the chat to say nobody is connected");
     assert.equal(saved().enabled.claude, false);
     await press(page, '[role="dialog"]', "Use Claude");
-    await page.waitFor(`document.querySelector('[data-testid="film-chat"]').innerText.includes("Claude, ready")`, "Claude to work again");
+    await page.waitFor(`document.querySelector('[data-testid="film-chat"][aria-label="Talk to Claude"][data-maker-state="ready"]')`, "Claude to work again");
     assert.equal(saved().enabled.claude, true);
     // Escape returns from Subscriptions to Team, then closes the dialog and restores focus to the opener.
     await page.key("Escape");
@@ -164,7 +164,7 @@ journey("Two makers: an empty one stays named with the reason, and the other tak
     await page.goto(`${server.url}#cut`);
     await page.eval(`localStorage.setItem("aideos_active_film_id", "attention-arcs")`);
     await page.reload();
-    await page.waitFor(says("Claude, ready"), "Claude to be ready");
+    await page.waitFor(`document.querySelector('[data-testid="film-chat"][aria-label="Talk to Claude"][data-maker-state="ready"]')`, "Claude to be ready");
     await send(page, "first");
     await page.waitFor(says("You said: first"), "Claude's answer");
     assert.deepEqual(await lines(), [], "nobody took over yet");
@@ -401,7 +401,7 @@ journey("OpenCode free models: Free badge, privacy link, paid no-money recovers 
     // Choice persists after a full page reload, and OpenCode stays connected.
     await page.reload();
     await page.waitFor(`document.querySelector('${chat} [data-testid="team-button"]')?.innerText.includes("DeepSeek V4.1 Flash Free")`, "free model kept after refresh");
-    assert.equal(await page.eval<boolean>(`document.querySelector('${chat}').innerText.includes("OpenCode, ready")`), true, "OpenCode stays ready, not empty");
+    assert.equal(await page.eval<boolean>(`Boolean(document.querySelector('${chat}[aria-label="Talk to OpenCode"][data-maker-state="ready"]'))`), true, "OpenCode stays ready, not empty");
   } finally {
     await page.close();
     server.stop();

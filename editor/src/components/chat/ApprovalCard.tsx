@@ -9,6 +9,7 @@ import { Pause, Play } from "lucide-react";
 import type { ApprovalChoice, ApprovalTrack, WaitingApproval } from "../../../../backend/filmApproval/types";
 import { Button, Field, Select } from "../ui";
 import { jsonInit, send } from "../../state/ask";
+import { Problem } from "./Problem";
 
 /** How often the Studio asks what waits (ms). An agent proposes while the page is open. */
 const POLL_MS = 5_000;
@@ -113,7 +114,7 @@ function Waiting({ approval, send, onNotNow }: { approval: WaitingApproval; send
           </div>
         </>
       )}
-      {problem ? <p role="alert" className="text-danger-text">{problem}</p> : null}
+      {problem ? <Problem>{problem}</Problem> : null}
     </section>
   );
 }

@@ -37,6 +37,7 @@ import { respeakFromRecording } from "../../spokenLine";
 import { awaitedLine } from "../../studioChat/chat";
 import { teamRunner } from "../../team/studioTeam";
 import { resolvePackageDir } from "../../videoPackageLoader";
+import { autoCheckpointFilm } from "../../filmVersions/store";
 import { holdVoice } from "../../voiceVersions";
 import { sha256File } from "../../sha256";
 
@@ -550,7 +551,10 @@ async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: stri
         // Keep the owner's reel/script.md as written if spoken substitutions do not map cleanly.
       }
     }
-    const narration = publishOwnNarration(pkgDir, effectiveShort, () => { keptShort = keepEarlierNarration(pkgDir, path.join(pkgDir, "reel"), "short"); }, "short");
+    const narration = publishOwnNarration(pkgDir, effectiveShort, () => {
+      autoCheckpointFilm(opts.filmId, "Before new Short voice");
+      keptShort = keepEarlierNarration(pkgDir, path.join(pkgDir, "reel"), "short");
+    }, "short");
     const mat = await materializeShortFilm(opts.filmId, pkgDir, { readScript: opts.readScript, narration });
     return {
       captions: {
@@ -575,7 +579,10 @@ async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: stri
     };
   }
   let keptDir: string | null = null;
-  const keep = (): void => { keptDir = keepEarlierNarration(pkgDir, pkgDir, "long"); };
+  const keep = (): void => {
+    autoCheckpointFilm(opts.filmId, "Before new voice");
+    keptDir = keepEarlierNarration(pkgDir, pkgDir, "long");
+  };
   const stored = readStoredFilm(opts.filmId);
   const film = stored && opts.asSpoken ? scenesOf(stored.film, script, texts.length !== written.length) : stored?.film;
   // The words, the scenes and the voice change together or not at all.
@@ -692,6 +699,9 @@ async function attachTake(opts: AttachRequest): Promise<VoiceBoothAttachResult> 
         };
       }
     }
+  }
+  if (!alreadyAttached) {
+    autoCheckpointFilm(opts.filmId, takeKind === "short" ? "Before new Short voice" : "Before new voice");
   }
   const keepDir = alreadyAttached ? null : keepEarlierNarration(pkgDir, destDir, takeKind);
   if (!alreadyAttached) {

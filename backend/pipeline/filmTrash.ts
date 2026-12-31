@@ -405,6 +405,11 @@ export function restoreDeletedFilm(slug: string, token: RestoreFilmToken): Resto
   });
 }
 
+/** True when this film's folder is gone because it was deleted. A late save must not make it again: Undo refuses to restore onto it. */
+export function isDeletedFilm(slug: string): boolean {
+  return !fs.existsSync(packageDir(slug)) && listDeletedFilms().some((entry) => entry.slug === slug);
+}
+
 /** Lists every deleted personal film currently kept in videos/.deleted/, newest first. */
 export function listDeletedFilms(): DeletedFilmEntry[] {
   const deletedDir = getDeletedFilmsDir();
