@@ -28,9 +28,10 @@ import { writeScriptWithLog, writeShortScriptWithLog } from "../../narrationLog"
 import { narratingVoiceKey, resampleLinear } from "../../voiceLines";
 import { narrationGapsAt } from "../../../src/dl/pacingProfile";
 import { assembleSegments, DEFAULT_ASSEMBLE_OPTIONS, deriveShotDurations, encodeWav, padShortScenes } from "../../pcm";
-import { wakeVoiceService } from "../../vcdService";
+import { voiceService } from "../../vcdService";
 import { traceBus } from "../../agentBridge/index";
 import { MIN_SCENE_DURATION_SEC, type Film } from "../../../src/dl/schema";
+import { isLocalStudioPage, isOwnerClick } from "../../studioApiGuard";
 import { getVideosDir } from "../../videoPackageLoader";
 import { SAFE_ID as FILM_ID } from "../../studioRequest";
 import { readBody, sendJson } from "../http";
@@ -207,7 +208,9 @@ function readVoiceoverRequest(body: unknown, videosDir: string): { answer: Answe
 }
 
 /** Speaks the lines in the chosen voice, reusing those already spoken, and joins them with the film's pauses. Nothing of the film changes. */
-async function speakNarration(request: VoiceoverRequest) {
+const speakNarration = (request: VoiceoverRequest) => voiceService.speaking(() => speakLines(request));
+
+async function speakLines(request: VoiceoverRequest) {
   const { format, voice, requestedLanguage, narrationLinesToSpeak, pkgDir, narrationRate } = request;
   const outDir = format === "reel" ? path.join(pkgDir, "reel") : pkgDir;
   if (format === "reel") fs.mkdirSync(outDir, { recursive: true });
@@ -443,8 +446,25 @@ export function handleVoiceoverRoute(req: IncomingMessage, res: ServerResponse, 
   // The folder is read on each request, after the Studio has loaded .env.
   const videosDir = getVideosDir();
 
+  // Whether there is a cloned voice to choose here. It only looks; nothing starts.
+  if (url === '/api/voice-service' && req.method === 'GET') {
+    if (!isLocalStudioPage(req)) {
+      sendJson(res, 403, { error: 'Your voice is only in the Studio on your own machine.' });
+      return true;
+    }
+    void voiceService.isSetUp()
+      .then((setUp) => sendJson(res, 200, { setUp }))
+      .catch((err) => sendJson(res, 500, { error: String(err) }));
+    return true;
+  }
+
+  // Starting the service takes much memory: only the owner's own click in the local Studio may do it.
   if (url === '/api/voice-service/wake' && req.method === 'POST') {
-    void wakeVoiceService()
+    if (!isOwnerClick(req)) {
+      sendJson(res, 403, { ok: false, error: 'Only your own click in the Studio on your machine can wake your voice.' });
+      return true;
+    }
+    void voiceService.wake()
       .then((woken) => sendJson(res, woken.ok ? 200 : 503, woken))
       .catch((err) => sendJson(res, 503, { ok: false, error: err instanceof Error ? err.message : String(err) }));
     return true;

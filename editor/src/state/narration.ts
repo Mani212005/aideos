@@ -90,6 +90,11 @@ export async function takeRecording(filmId: string, takeId: string, { readScript
 }
 
 /** Starts the local voice service when it sleeps. Refuses with a sentence the owner can read. */
+export async function voiceSetUp(): Promise<boolean> {
+  return (await send<{ setUp: boolean }>("/api/voice-service", undefined, "Could not look for your voice.")).setUp;
+}
+
+/** Wakes the voice service. Only for the owner's own click. */
 export async function wakeVoice(): Promise<void> {
   await send<{ ok: boolean }>("/api/voice-service/wake", jsonInit("POST", {}), "Your voice could not wake up.");
 }

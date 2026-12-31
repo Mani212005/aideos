@@ -33,7 +33,7 @@ import { useBoothVoiceFollowing } from "../useBoothVoiceFollowing";
 import { useBoothTakes } from "../useBoothTakes";
 import { Button, SegmentedTabs, SkeletonRows, Spinner } from "../ui";
 import { madeVoiceName } from "./voiceChoice";
-import { useVoiceChoice } from "./useVoiceChoice";
+import { useNoClonedVoice, useVoiceChoice } from "./useVoiceChoice";
 import {
   flattenPaperLines,
   formatClock,
@@ -352,6 +352,7 @@ export function PaperPage({
   const [voiceChoice, setVoiceChoice] = useVoiceChoice(film.id, activeShape, film.production?.narrator);
   const voiceName = madeVoiceName(scripts.selectedVoice, scripts.selectedVoiceLabel);
   const speaker = voiceName.speaks ?? voiceName.side;
+  const noClonedVoice = useNoClonedVoice(!readOnly && voiceChoice === "voice" && scripts.selectedVoice.startsWith("vcd-"));
   const madeTake = voiceChoice === "voice" && scripts.madeVoice
     ? { takeId: scripts.madeVoice.id, rawUrl: scripts.madeVoice.url, masterUrl: scripts.madeVoice.url, metrics: { rawDurationSec: scripts.madeVoice.durationSec, masterDurationSec: scripts.madeVoice.durationSec } }
     : null;
@@ -1153,7 +1154,8 @@ export function PaperPage({
                     </div>
                   </>
                 ) : voiceChoice === "voice" ? (
-                  voiceName.speaks ? <span className="pp-status pp-speaks" data-testid="pp-speaks">{voiceName.speaks} speaks</span> : null
+                  noClonedVoice ? <span className="pp-status pp-missing" data-testid="pp-no-voice">No cloned voice is set up on this computer.</span>
+                  : voiceName.speaks ? <span className="pp-status pp-speaks" data-testid="pp-speaks">{voiceName.speaks} speaks</span> : null
                 ) : savedLabel ? (
                   <span className="pp-status" data-testid="pp-saved-status">
                     <Check className="h-4 w-4" aria-hidden />
@@ -1178,7 +1180,7 @@ export function PaperPage({
                   type="button"
                   className="pp-record pp-make"
                   data-testid="pp-make-btn"
-                  disabled={readOnly || scripts.loading || scripts.making !== null || stats.wordCount === 0}
+                  disabled={readOnly || noClonedVoice || scripts.loading || scripts.making !== null || stats.wordCount === 0}
                   onClick={() => void scripts.makeVoice()}
                 >
                   {scripts.making ? <Spinner /> : null}

@@ -991,6 +991,16 @@
   white-space: nowrap;
 }
 
+/* A whole sentence: it wraps and is never cut off. */
+.pp-voice:has(.pp-missing) {
+  flex-wrap: wrap;
+}
+
+.pp-missing {
+  white-space: normal;
+  line-height: 1.3;
+}
+
 .pp-speaks {
   overflow: hidden;
   text-overflow: ellipsis;
