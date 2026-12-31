@@ -376,8 +376,14 @@ test("AgentRun: every agent command is confined to the aideos MCP tools", () => 
   assert.deepEqual(acpLaunchFor("agy")?.args, ["acp", "--sandbox"], "Antigravity starts inside its own sandbox and never skips permission prompts");
   assert.deepEqual(
     acpLaunchFor("opencode")?.config?.content,
-    { permissions: [{ action: "*", resource: "*", effect: "deny" }, { action: "aideos_*", resource: "*", effect: "allow" }] },
-    "OpenCode allows everything it is not told to refuse, so its file refuses every action and then allows only the aideos tools",
+    {
+      permissions: [
+        { action: "*", resource: "*", effect: "deny" },
+        { action: "execute", resource: "*", effect: "allow" },
+        { action: "aideos_*", resource: "*", effect: "allow" },
+      ],
+    },
+    "OpenCode allows everything it is not told to refuse, so its file refuses every action and then allows only Code Mode, which free models need, and the aideos tools",
   );
   assert.ok(!agentCommand("claude", "x", opts).args.includes("--model"), "no model flag without a model");
   fs.rmSync(scratch, { recursive: true, force: true });
