@@ -84,6 +84,9 @@ const ROOT_FILES = [
   "narration.json",
 ] as const;
 
+// Paper Cut replaces these together. The original upload and raw.wav stay in the package.
+const RAW_CLIP_FILES = ["raw-clip/cutlist.json", "raw-clip/master.wav"] as const;
+
 /** Design files captured in every version. */
 const DESIGN_FILES = [
   "design/design.json",
@@ -371,6 +374,7 @@ function collectVersionFiles(slug: string, pkgDir: string, film: Film, reelFilm:
   };
 
   for (const rel of ROOT_FILES) addIfFile(rel);
+  for (const rel of RAW_CLIP_FILES) addIfFile(rel);
   for (const rel of DESIGN_FILES) addIfFile(rel);
   for (const rel of REEL_FILES) addIfFile(rel);
   addIfFile("voice-booth/own-voice.json");
@@ -1009,6 +1013,8 @@ function applyVersionToPackageUnlocked(
     };
 
     for (const rel of ROOT_FILES) mirrorRel(rel);
+    // Older versions did not capture Paper Cut files. Leave those live files intact.
+    for (const rel of RAW_CLIP_FILES) if (fileByRel.has(rel)) mirrorRel(rel);
     for (const rel of DESIGN_FILES) mirrorRel(rel);
 
     // Drawings in visuals/*.svg: replace/add target SVGs and remove SVGs not in the restored version.

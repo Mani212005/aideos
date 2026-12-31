@@ -15,6 +15,7 @@ import { filmSchema, parseFilm } from "../../src/dl/schema";
 import { ASSET_LIMITS, AssetRefusal } from "../assets/limits";
 import { assetFiles } from "../assets/schema";
 import { readRightsLog } from "../assets/rights";
+import { listFilmVersions, restoreFilmVersion, saveFilmVersion } from "../filmVersions/store";
 import { encodeWav } from "../pcm";
 import { execFileSyncBounded } from "../proc";
 import { sha256File } from "../sha256";
@@ -141,9 +142,24 @@ test("startFilmFromRawClip ingests video with own rights, creates reversible cut
   assert.equal(sha256File(originalPath), hashBefore);
   assert.equal(readRawClipCutlist(started.film.id)?.cuts.find((c) => c.id === firstCut.id)?.status, "kept");
 
+  const slug = started.film.id;
+  const deps = { rebuildSvgSources: () => {}, storage: { headroomBytes: 0 } };
+  const master = path.join(pkgDir, "raw-clip/master.wav");
+  const keptHash = sha256File(master);
+  const saved = await saveFilmVersion(slug, { ...deps, name: "Keep the pause", kind: "named" });
+  const entries = JSON.parse(fs.readFileSync(path.join(pkgDir, "versions", saved.id, "meta.json"), "utf8")).files;
+  assert.ok(!entries.some(({ rel }: { rel: string }) => rel === files.original || rel === "raw-clip/raw.wav"));
+
   // Toggle it back ("Cut it") -> status returns to "cut" and still passes strict parseFilm.
   const recut = await toggle(readStoredFilm(started.film.id)!.rev);
   assert.doesNotThrow(() => parseFilm(recut.film));
+  assert.notEqual(sha256File(master), keptHash);
+  assert.deepEqual(listFilmVersions(slug, deps).versions.map(v => v.id), [saved.id]);
+  await restoreFilmVersion(slug, saved.id, deps);
+  assert.equal(readStoredFilm(slug)?.film.voiceover?.durationSec, restored.cutlist.cleanedDurationSec);
+  assert.deepEqual(readRawClipCutlist(slug), restored.cutlist);
+  assert.equal(sha256File(master), keptHash);
+  assert.equal(sha256File(originalPath), hashBefore);
   assert.equal(recut.cutlist.cuts.find((c) => c.id === firstCut.id)?.status, "cut");
 });
 
