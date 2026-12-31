@@ -1079,3 +1079,183 @@
   }
 }
 }
+
+/* Inline Paper Cut styles (raw talking clip mode inside PaperPage; color tokens only) */
+.pp-rawcut {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 26px 28px 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.pp-rawcut-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--nb-line);
+  background: var(--nb-sunken);
+  color: var(--nb-ink);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.pp-rawcut-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--nb-line);
+}
+
+.pp-rawcut-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--nb-ink-soft);
+}
+
+.pp-rawcut-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pp-rawcut-prose {
+  font-family: var(--nb-font-brand);
+  font-size: 20px;
+  line-height: 1.78;
+  color: var(--nb-ink);
+}
+
+.pp-kept-word {
+  color: var(--nb-ink);
+}
+
+.pp-cut-slip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 2px 4px;
+  padding: 1px 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  font-family: inherit;
+  font-size: 18px;
+  line-height: 1.45;
+  cursor: pointer;
+  vertical-align: baseline;
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.pp-cut-slip.pp-is-cut {
+  background: color-mix(in srgb, var(--nb-primary) 11%, transparent);
+  color: var(--nb-ink-soft);
+}
+
+.pp-cut-slip.pp-is-cut .pp-cut-text {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--nb-primary) 75%, transparent);
+}
+
+.pp-cut-slip.pp-is-ear {
+  background: color-mix(in srgb, var(--nb-warn) 16%, transparent);
+  border-color: color-mix(in srgb, var(--nb-warn) 45%, transparent);
+  color: var(--nb-ink);
+}
+
+.pp-cut-slip.pp-is-restored {
+  background: color-mix(in srgb, var(--nb-success) 12%, transparent);
+  border-color: color-mix(in srgb, var(--nb-success) 35%, transparent);
+  color: var(--nb-ink);
+}
+
+.pp-cut-slip.pp-selected {
+  border-color: var(--nb-select);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--nb-select) 22%, transparent);
+}
+
+.pp-cut-tag {
+  font-family: var(--font-sans, system-ui, sans-serif);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--nb-ink-soft);
+}
+
+.pp-ear-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pp-ear-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--nb-warn) 45%, transparent);
+  background: color-mix(in srgb, var(--nb-warn) 9%, var(--nb-paper-2));
+  cursor: pointer;
+}
+
+.pp-ear-card.pp-cut-done {
+  border-color: var(--nb-line);
+  background: var(--nb-sunken);
+  opacity: 0.85;
+}
+
+.pp-ear-card.pp-selected {
+  border-color: var(--nb-select);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--nb-select) 20%, transparent);
+}
+
+.pp-ear-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pp-ear-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--nb-ink);
+}
+
+.pp-ear-line {
+  margin: 0;
+  font-family: var(--nb-font-brand);
+  font-size: 17px;
+  color: var(--nb-ink);
+}
+
+.pp-ear-kept {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--nb-ink-soft);
+}
+
+.pp-cut-progress {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--nb-sunken);
+  overflow: hidden;
+}
+
+.pp-cut-progress-fill {
+  height: 100%;
+  background: var(--nb-select);
+  transition: width 80ms linear;
+}

@@ -5,7 +5,9 @@
  */
 
 import type { Job } from "../agentRun/connectionTypes";
-import { readFilm } from "../pipeline/filmStore";
+import fs from "node:fs";
+import path from "node:path";
+import { packageDir, readFilm } from "../pipeline/filmStore";
 import type { Work } from "./types";
 
 // When the design has to be built; a film without one shows a changed drawing at once.
@@ -37,6 +39,9 @@ export function jobPrompt(film: string, work: Work): string {
     : wantsShort
       ? " Design and check the tall Short (9:16) in the film's look, keeping the wide film as it is."
       : " Design and check the wide film.";
+  const pictureRule = fs.existsSync(path.join(packageDir(film), "raw-clip/cutlist.json"))
+    ? "\n- The owner's video is the film. Keep its picture and timing. Add words, drawings and motion over or beside it. Never replace it with drawn scenes unless the owner asks."
+    : "";
   const acceptedRule =
     work.job === "orchestrator" && work.scriptAccepted
       ? `\n- The owner has already approved the script and voice. Keep their spoken words in script.md exactly as written. Do not run the script job and do not ask for script approval again.${shapeRule} Go straight to pictures, flow, and review. Always run review to check the finished film before ending so the film is checked before the owner watches or exports.`
@@ -44,7 +49,7 @@ export function jobPrompt(film: string, work: Work): string {
   return `You have one job in the team that makes the film "${title}" (film id: ${film}) in the AIDeos Studio.
 
 YOUR JOB
-${DUTY[work.job]}${acceptedRule}
+${DUTY[work.job]}${acceptedRule}${pictureRule}
 
 HOW YOU WORK
 - You have only the aideos tools, and only for this film. Always pass filmId (or slug) "${film}".

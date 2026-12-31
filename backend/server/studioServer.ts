@@ -28,6 +28,7 @@ import { handleExportRoute } from "./routes/export";
 import { handleTestSwimRoute } from "./routes/testSwim";
 import { handleMediaRoute } from "./routes/media";
 import { handleFilmsRoute, handleProjectsRoute } from "./routes/projects";
+import { handleRawClipRoute } from "./routes/rawClip";
 import { handleScriptsRoute } from "./routes/scripts";
 import { handleVersionsRoute } from "./routes/versions";
 import { handleVoiceoverRoute } from "./routes/voiceover";
@@ -79,6 +80,7 @@ export function setupApiMiddlewares(server: StudioServer): void {
 
     // Voice Booth routes (script split, audio upload + adaptive polish up to 48 MB, and WAV streaming).
     if (handleVoiceBoothRoute(req, res, url, { sendJson, serveFile: serveFileWithRange })) return;
+    if (handleRawClipRoute(req, res, url, { sendJson, serveFile: serveFileWithRange })) return;
     if (handleYoutubeRoute(req, res, url, sendJson)) return;
 
     // Refuse a body that announces more than its route accepts before reading a byte of it.

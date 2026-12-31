@@ -48,12 +48,13 @@ export async function buildContactSheet(master: string, out: string, durationSec
 }
 
 /** Writes proxy.mp4: the master with its short side at most 540 pixels (never enlarged), H.264 with a keyframe every 12 frames so scrubbing is quick, video only. */
-export async function buildProxy(master: string, out: string): Promise<void> {
+export async function buildProxy(master: string, out: string, signal?: AbortSignal): Promise<void> {
   const filter = `scale='if(gt(iw,ih),-2,min(iw,${PROXY_SHORT_SIDE}))':'if(gt(iw,ih),min(ih,${PROXY_SHORT_SIDE}),-2)':flags=lanczos,format=yuv420p`;
   await runFfmpeg(
     ["-i", master, "-an", "-vf", filter, ...passthroughFrames(), "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-g", "12", "-pix_fmt", "yuv420p", "-movflags", "+faststart", out],
     "undecodable",
     "ffmpeg could not make the proxy",
+    signal,
   );
 }
 

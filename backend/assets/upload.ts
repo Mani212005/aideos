@@ -15,6 +15,8 @@ import { acceptedExtension, addAsset, assetsDir, type AddAssetResult } from "./s
 /** What the studio route passes in. */
 export interface ReceiveUploadOptions {
   pkg: string;
+  signal?: AbortSignal;
+  videoCopies?: number;
   /** The file name the browser sent (decides the extension; recorded as the original name). */
   filename: string;
   /** The Content-Length the request announced, when it did. */
@@ -47,9 +49,9 @@ export async function receiveAssetUpload(body: AsyncIterable<Buffer | string>, o
     },
   });
   try {
-    await pipeline(body as AsyncIterable<Buffer>, counter, fs.createWriteStream(file, { flags: "wx" }));
+    await pipeline(body as AsyncIterable<Buffer>, counter, fs.createWriteStream(file, { flags: "wx" }), { signal: options.signal });
     if (received === 0) throw new AssetRefusal("empty", `${options.filename} arrived empty`);
-    return await addAsset(options.pkg, file, { limits, freeBytes, consume: true, originalName: options.filename, addedBy: "studio" });
+    return await addAsset(options.pkg, file, { limits, freeBytes, signal: options.signal, videoCopies: options.videoCopies, consume: true, originalName: options.filename, addedBy: "studio" });
   } finally {
     fs.rmSync(incoming, { recursive: true, force: true });
   }

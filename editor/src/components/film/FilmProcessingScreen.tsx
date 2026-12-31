@@ -30,6 +30,7 @@ import type { FilmProcessingView, ProcessingStep } from "./filmProcessingState";
 
 export interface FilmProcessingScreenProps {
   filmId: string;
+  ownClip?: boolean;
   view: FilmProcessingView;
   onGoToScript: () => void;
   onSelectFormat: (format: "long" | "reel") => void;
@@ -110,6 +111,7 @@ function StepMarker({ state }: { state: ProcessingStep["state"] }) {
 /** Real processing and next-action screen for the Film page. */
 export function FilmProcessingScreen({
   filmId,
+  ownClip,
   view,
   onGoToScript,
   onSelectFormat,
@@ -168,6 +170,7 @@ export function FilmProcessingScreen({
                 ) : null}
               </div>
               <p role="status" className="mt-1 font-sans text-sm leading-relaxed text-ink-soft">
+                {ownClip && <strong className="block">Adds to your video</strong>}
                 {view.detail}
               </p>
 
