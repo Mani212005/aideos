@@ -1,6 +1,6 @@
 /**
- * File Description: Single multiplexed Server-Sent Events endpoint (GET /api/events) carrying film updates, film list changes, agent trace steps, Test Swim snapshots, and (on local Studio only) team work updates over one HTTP connection per browser.
- * Inputs and outputs: GET /api/events HTTP request and local-Studio predicate -> SSE stream of connected, step, film_updated, films_changed, test_swim and (local only) team_work events, cleaning up every subscription on close.
+ * File Description: Single multiplexed Server-Sent Events endpoint (GET /api/events) carrying film updates, film list changes, agent trace steps, Test Swim snapshots, and (on local Studio only) team work and saved version updates over one HTTP connection per browser.
+ * Inputs and outputs: GET /api/events HTTP request and local-Studio predicate -> SSE stream of connected, step, film_updated, films_changed, test_swim and (local only) team_work and versions_changed events, cleaning up every subscription on close.
  * Used by: backend/server/studioServer.ts, backend/server/routes/liveEvents.test.ts.
  */
 
@@ -76,9 +76,10 @@ export function handleLiveEventsRoute(
     (deps.testSwim ?? testSwimRunner)().subscribeAll((snapshot) => writeEvent("test_swim", snapshot)),
   ];
 
-  // Team work belongs strictly to the owner's local Studio (matches handleTeamRoute's 403 boundary on hosted Studio).
+  // Team work and saved versions belong strictly to the owner's local Studio (matches their 403 boundary on hosted Studio).
   if (local) {
     unsubs.push((deps.team ?? teamRunner)().listenAll((filmId, work) => writeEvent("team_work", { filmId, work })));
+    unsubs.push(traceBus.onVersionsChange((change) => writeEvent("versions_changed", change)));
   }
 
   const heartbeat = setInterval(() => writeRaw(": heartbeat\n\n"), HEARTBEAT_MS);
