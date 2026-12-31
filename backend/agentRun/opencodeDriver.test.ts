@@ -120,7 +120,13 @@ test("shell and file-read requests on a free OpenCode model are refused under th
   assert.equal(asked().find((call) => call.readAnswer)?.readAnswer?.optionId, "reject");
   assert.deepEqual(
     asked().find((call) => call.method === "session/new")?.config,
-    { permissions: [{ action: "*", resource: "*", effect: "deny" }, { action: "aideos_*", resource: "*", effect: "allow" }] },
+    {
+      permissions: [
+        { action: "*", resource: "*", effect: "deny" },
+        { action: "execute", resource: "*", effect: "allow" },
+        { action: "aideos_*", resource: "*", effect: "allow" },
+      ],
+    },
     "strict permission file stays intact for free models",
   );
 

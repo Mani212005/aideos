@@ -68,10 +68,11 @@ const ACP_LAUNCH: Partial<Record<RunAgent, AcpLaunch>> = {
       fileName: "opencode.json",
       fileVariable: "OPENCODE_CONFIG",
       folderVariables: ["OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME"],
-      // OpenCode 2 allows everything it is not told to refuse, and the last matching rule wins: refuse every action, then allow the aideos tools.
+      // Experimental comparison only. Whether execute affects free access is unknown.
       content: {
         permissions: [
           { action: "*", resource: "*", effect: "deny" },
+          { action: "execute", resource: "*", effect: "allow" },
           { action: "aideos_*", resource: "*", effect: "allow" },
         ],
       },
