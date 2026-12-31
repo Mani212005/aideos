@@ -37,7 +37,7 @@ export async function inStudio(workDir: string, slug: string, body: (desk: Studi
     await page.eval(`localStorage.setItem('aideos_active_film_id', ${JSON.stringify(slug)})`);
     await page.goto(`${server.url}#cut`);
     await page.reload();
-    await page.waitFor(says("Claude, ready"), "the panel to say that Claude is ready", 60_000);
+    await page.waitFor(`document.querySelector('[data-testid="film-chat"][aria-label="Talk to Claude"][data-maker-state="ready"]')`, "the panel to have Claude ready", 60_000);
     await body({ page, says, calls });
   } finally {
     await page.close();
