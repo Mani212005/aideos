@@ -15,7 +15,7 @@ export type { PreviewCaptionCard };
 
 /** An open session, or why the film cannot be previewed natively. */
 export type PreviewSession =
-  | { supported: true; session: string; film: string; format: PreviewFormat; width: number; height: number; fps: number; durationFrames: number; audio: string | null }
+  | { supported: true; session: string; film: string; format: PreviewFormat; width: number; height: number; fps: number; durationFrames: number; audio: string | null; held?: string }
   | { supported: false; kind: "unsupported" | "unavailable"; reasons: string[] };
 
 /** A decoded frame ready to draw. */
@@ -35,17 +35,29 @@ export class PreviewSessionGoneError extends Error {
   }
 }
 
-/** Reads a failed response's error text. */
+/** Why the preview failed: one sentence for the owner, and the details to copy. */
+export class PreviewFault extends Error {
+  readonly details: string;
+  constructor(message: string, details: string) {
+    super(message);
+    this.name = "PreviewFault";
+    this.details = details;
+  }
+}
+
+/** Reads a failed response. */
 async function failure(response: Response, what: string): Promise<Error> {
-  let message = `${what} failed (HTTP ${response.status})`;
+  let message = "This film cannot be shown right now.";
+  let details = `${what} failed (HTTP ${response.status})`;
   try {
-    const body = (await response.json()) as { error?: unknown; code?: unknown };
+    const body = (await response.json()) as { error?: unknown; code?: unknown; details?: unknown };
     if (typeof body.error === "string") message = body.error;
+    if (typeof body.details === "string") details = `${details}: ${body.details}`;
     if (body.code === "session_gone") return new PreviewSessionGoneError(message);
   } catch {
     /* A proxy error page is not JSON; the status says enough. */
   }
-  return new Error(message);
+  return new PreviewFault(message, details);
 }
 
 /** Opens (or reuses) the preview session of a film in one format. */

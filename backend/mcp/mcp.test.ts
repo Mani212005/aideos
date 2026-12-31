@@ -16,6 +16,8 @@ import { runFixtureProduction as runProduction } from "../testSupport/fixturePro
 import type { ProductionRequest } from "../pipeline/types";
 import { readFilm } from "../pipeline/filmStore";
 import { removeFilmPackage, writeFixtureFilm } from "../testSupport/writeFixtureFilm";
+import { writeDesignFile } from "./designTools";
+import { loadFixtureFilm } from "../testSupport/fixtureFilms";
 
 test("MCP look tools expose an executable look-first contract and produce defaults to inline", async () => {
   await withMcpClient({}, async (client) => {
@@ -221,5 +223,18 @@ test("MCP set_theme refuses drawn, Cinema, and footage films without writing", a
   } finally {
     removeFilmPackage(cinemaSlug);
     removeFilmPackage(footageSlug);
+  }
+});
+
+test("a drawing that gives two parts one id is refused when it is written", () => {
+  const slug = "mcp-drawing-ids";
+  writeFixtureFilm(slug, { ...loadFixtureFilm("fixture-canvas-a"), id: slug });
+  try {
+    const rel = "visuals/twice.svg";
+    assert.throws(() => writeDesignFile(slug, rel, '<svg xmlns="http://www.w3.org/2000/svg"><g id="near"/><g id="far"/><g id="near"/></svg>'), /same id: near\./);
+    assert.equal(fs.existsSync(path.join(TEST_VIDEOS_DIR, slug, rel)), false);
+    writeDesignFile(slug, rel, '<svg xmlns="http://www.w3.org/2000/svg"><g id="near"/><g id="far"/></svg>');
+  } finally {
+    removeFilmPackage(slug);
   }
 });
