@@ -38,13 +38,28 @@ export function VisionForm({ draft, onChange, disabled }: VisionFormProps) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch("/api/vision/channels")
-      .then(async (res) => {
-        const data = (await res.json()) as { channels?: Channel[]; error?: string };
-        if (!data.channels) throw new Error(data.error);
-        setChannels(data.channels);
-      })
-      .catch(() => setError("Your channels did not load. Reload the page to try again."));
+    let request: AbortController;
+    function refresh() {
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      fetch("/api/vision/channels", { signal: controller.signal })
+        .then(async (res) => {
+          const data = (await res.json()) as { channels?: Channel[]; error?: string };
+          if (!data.channels) throw new Error(data.error);
+          setChannels(data.channels);
+          setError(null);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setError("Your channels did not load. Reload the page to try again.");
+        });
+    }
+    refresh();
+    window.addEventListener("studio-brands-changed", refresh);
+    return () => {
+      request.abort();
+      window.removeEventListener("studio-brands-changed", refresh);
+    };
   }, []);
 
   const picks: Partial<Record<VisionQuestionId, Array<[string, string]>>> = {

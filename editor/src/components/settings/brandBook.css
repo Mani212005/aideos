@@ -1,0 +1,129 @@
+/**
+ * File Description: Brand book spread in Studio's two paper colours.
+ * Inputs and outputs: Studio tokens and the owner's swatches to a responsive sheet.
+ * Used by: BrandBook.tsx.
+ */
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("../../../../native/fonts/SourceSerif4-Italic-latin.ttf") format("truetype");
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../../../../native/fonts/JetBrainsMono-latin.ttf") format("truetype");
+  font-display: swap;
+}
+
+.bb-dialog {
+  inset: 56px 0 0;
+  margin: 0;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  height: calc(100% - 56px);
+  overflow: auto;
+  scroll-padding-top: 92px;
+  color: var(--nb-ink);
+  background: var(--nb-paper);
+}
+.bb-dialog::backdrop { background: transparent; }
+.bb { max-width: 1020px; margin: auto; padding: 0 clamp(16px, 4vw, 46px) 56px; font-size: 13px; }
+.bb header, .bb-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bb header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  justify-content: space-between;
+  padding: 18px 0 10px;
+  background: var(--nb-paper);
+}
+.bb header p { width: 100%; }
+.bb header select { width: auto; max-width: 210px; padding-block: 6px; font-size: 12px; }
+.bb-title { padding: 6px 0 18px; border-bottom: 1px solid var(--nb-line); }
+.bb-title h1, .bb-name { font: 400 38px/1.12 var(--nb-font-brand); letter-spacing: -0.035em; }
+.bb-title p, .bb-columns p { line-height: 1.5; color: var(--nb-ink-soft); }
+.bb fieldset { display: grid; gap: 24px; padding-top: 24px; }
+.bb :where(fieldset, section, div, label, figure, input, select, textarea) { min-width: 0; }
+.bb section, .bb-chip { border-radius: 15px; border: 1px solid var(--nb-line); background: var(--nb-paper-2); }
+.bb-mast { display: grid; align-items: center; grid-template-columns: 112px 1fr; gap: 24px; padding: 22px; }
+.bb-logo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  aspect-ratio: 1;
+  width: 100%;
+  padding: 10px;
+  border: 1px dashed var(--nb-sunken-3);
+  background: var(--nb-paper);
+  color: var(--nb-ink-soft);
+  border-radius: 16px;
+  font-size: 12px;
+}
+.bb-logo img { width: 100%; height: 100%; object-fit: contain; }
+.bb-logo:hover { border-color: var(--nb-select); }
+.bb-name, .bb-headline { width: 100%; display: block; padding: 2px 6px; margin-left: -6px; }
+.bb-headline { color: var(--nb-ink-soft); margin-bottom: 10px; font-size: 14px; }
+.bb-handle { border-radius: 30px; background: var(--nb-sunken); font-size: 12px; width: 16ch; padding: 4px 10px; }
+.bb :is(.bb-name, .bb-headline, .bb-chip input):is(:hover,:focus) { background: var(--nb-sunken); }
+.bb-swatches, .bb-spread, .bb-columns, .bb-cards, .bb-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.bb-swatches { grid-template-columns: repeat(4,minmax(0,1fr)); }
+.bb-chip, .bb-type { overflow: hidden; }
+.bb-chip > div { height: 78px; position: relative; }
+.bb-chip > div input { opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+.bb-chip:focus-within, .bb :focus-visible { outline: 2px solid var(--nb-select); outline-offset: 2px; }
+.bb label { display: grid; gap: 5px; align-content: start; font-size: 12px; font-weight: 600; }
+.bb label :is(input, select, textarea) { font-size: 13px; font-weight: 400; }
+.bb-chip label { padding: 9px 12px; gap: 1px; }
+.bb-chip label input { color: var(--nb-ink-soft); font: 12px var(--nb-font-mono); width: 100%; }
+.bb-spread { grid-template-columns: minmax(0,1fr) minmax(0,1.24fr); gap: 18px; }
+.bb-type > div:first-child { padding: 14px 20px; overflow-wrap: anywhere; }
+.bb-type span { font-size: 54px; line-height: 1.15; }
+.bb-type strong { display: block; font-weight: 500; font-size: 20px; margin-top: 5px; }
+.bb-type .bb-pair { padding: 12px 16px 16px; }
+.bb-cards { grid-template-columns: 1.55fr 1fr; }
+.bb figure {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  padding: 16px 12px 30px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  border-radius: 13px;
+  font-size: 11px;
+}
+.bb figure:last-child { font-size: 9px; }
+.bb figure img { width: 6em; height: 3em; object-fit: contain; margin-bottom: 8px; }
+.bb figure > div { width: 94%; border-radius: 10px; padding: 1.4em 0.8em; display: grid; gap: 0.75em; }
+.bb figure small { text-transform: uppercase; letter-spacing: 0.12em; }
+.bb figure strong { font-size: 1.7em; line-height: 1.12; font-weight: 500; }
+.bb figure b { display: inline-block; border: 1px solid currentColor; border-radius: 4px; margin: 2px; padding: 0.4em 0.65em; font-size: 0.9em; }
+.bb figure b + b { border-color: transparent; }
+.bb figcaption { position: absolute; bottom: 7px; font: 11px var(--nb-font-sans); border-radius: 8px; background: var(--nb-paper); color: var(--nb-ink-soft); padding: 1px 6px; }
+.bb-columns { gap: 18px; }
+.bb-columns section { display: grid; align-content: start; gap: 14px; padding: 20px; }
+.bb h2 { font-size: 15px; font-weight: 600; }
+.bb textarea { resize: vertical; }
+@media (max-width: 820px) {
+  .bb-spread, .bb-columns { grid-template-columns: minmax(0,1fr); }
+  .bb-cards { min-height: 240px; }
+}
+@media (max-width: 640px) {
+  .bb-dialog { inset: 0; height: 100%; scroll-padding-top: 134px; }
+  .bb header { padding-top: 8px; gap: 4px; }
+  .bb header .bb-actions { width: 100%; gap: 5px; }
+  .bb header select { flex: 1; max-width: none; padding-inline: 6px; }
+  .bb header button { padding-inline: 8px; }
+  .bb fieldset { padding-top: 16px; gap: 16px; }
+  .bb-title h1, .bb-name { font-size: 30px; }
+  .bb-mast { padding: 14px; grid-template-columns: 74px minmax(0,1fr); gap: 14px; align-items: start; }
+  .bb-logo { padding: 4px; font-size: 10px; }
+  .bb-swatches { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .bb-chip > div { height: 58px; }
+  .bb-cards { grid-template-columns: 1.25fr 1fr; gap: 8px; }
+  .bb figure { padding-inline: 4px; font-size: 9px; }
+  .bb-columns section { padding: 14px; }
+}

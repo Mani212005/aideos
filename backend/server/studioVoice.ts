@@ -87,5 +87,6 @@ export function detectProjectVoice(pkgDir: string, film: Film | null): string | 
 
 export function brandVoiceKey(film: Film | null): string | null {
   const voice = film?.production?.brand?.voice;
+  if (voice?.provider === "kokoro" && film?.production?.narrator !== "other") return null;
   return voice ? mapStoredVoiceToStudioId(`${voice.provider}:${voice.id}`) : null;
 }

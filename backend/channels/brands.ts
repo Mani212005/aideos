@@ -20,7 +20,7 @@ const name = channelProfileSchema.shape.displayName;
 const editable = brandFacts.omit({ logo: true }).strict();
 const update = z.strictObject({
   slug: channelProfileSchema.shape.slug, revision: z.string().min(1),
-  displayName: name.optional(), brand: editable.optional(),
+  displayName: name.optional(), brand: editable.optional(), removeLogo: z.boolean().optional(), clearVoice: z.boolean().optional(),
 });
 
 function checkedPath(slug: string) {
@@ -79,13 +79,15 @@ export function createBrand(input: unknown) {
 }
 
 export function editBrand(input: unknown, logo?: Buffer) {
-  const { slug, revision, displayName, brand } = update.parse(input);
+  const { slug, revision, displayName, brand, removeLogo, clearVoice } = update.parse(input);
   const record = current(slug);
   if (record.revision !== revision) throw new BrandConflict("This brand changed. Reload before saving.");
   const facts = { ...record.raw.brand as Record<string, unknown> };
   for (const [key, value] of Object.entries(brand ?? {})) {
     facts[key] = Array.isArray(value) || key === "handles" ? value : { ...facts[key] as object, ...value };
   }
+  if (removeLogo) delete facts.logo;
+  if (clearVoice) delete facts.voice;
   if (logo) {
     const file = createHash("sha256").update(logo).digest("hex") + ".png";
     const dir = path.join(resolveChannelDir(slug), "assets");
@@ -104,9 +106,17 @@ export function editBrand(input: unknown, logo?: Buffer) {
 
 export function readLogo(slug: string) {
   const logo = readBrand(slug).brand.logo;
-  if (!logo) return null;
-  const dir = path.join(resolveChannelDir(slug), "assets");
-  const file = path.join(dir, logo);
+  return logo ? readSavedLogo(slug, logo) : null;
+}
+
+// A film names immutable artwork, even after a replacement or removal in Settings.
+export function readSavedLogo(slug: string, logo: string) {
+  const channel = resolveChannelDir(slug);
+  if (!fs.lstatSync(channel).isDirectory()) throw new Error("Invalid channel path");
+  const dir = path.join(channel, "assets");
+  const file = path.join(dir, brandFacts.shape.logo.unwrap().parse(logo));
   if (!fs.lstatSync(dir).isDirectory() || !fs.lstatSync(file).isFile()) throw new Error("Invalid logo path");
-  return fs.readFileSync(file);
+  const bytes = fs.readFileSync(file);
+  if (createHash("sha256").update(bytes).digest("hex") + ".png" !== logo) throw new Error("The saved logo changed.");
+  return bytes;
 }

@@ -134,9 +134,8 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
       const oneFormat = askedFormat(answers);
       // The first film: compiled from the story, or one title shot when the story is under the minimum film length (backend/newProjectFilm.ts).
       const production = settleFilm(answers, oneFormat && { formats: [oneFormat] }).controls;
-      const filmTheme = newProjectFilmTheme(chosenTheme, chosenAccent);
-      const accent = chosenAccent ? filmTheme.accent : production?.brand?.colours?.accent ?? filmTheme.accent;
-      filmTheme.accent = accent;
+      const filmTheme = newProjectFilmTheme(chosenTheme, chosenAccent || production?.brand?.colours?.accent);
+      const accent = filmTheme.accent;
       const built: Film = {
         ...buildNewProjectFilm({ id: cleanId, title: title.trim(), accent, theme: filmTheme, storyScript, autoCompile: Boolean(autoCompile) }),
         production,

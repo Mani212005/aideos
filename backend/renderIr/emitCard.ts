@@ -51,7 +51,9 @@ export const MONO_ADVANCE_EM = 0.6;
 const SERIF_BLOCKS = new Set(["Math", "Distribution", "MatrixGrid", "VectorSpace"]);
 /** Whether a card or the scene art of the film sets text in the italic serif, so its font asset is declared (and measured). */
 export function usesSerif({ film, svgSources }: Pick<EmitInput, "film" | "svgSources">): boolean {
-  return film.shots.some((shot) => shot.blocks.some((block) => SERIF_BLOCKS.has(block.c))) ||
+  const brand = film.production?.brand;
+  return (brand?.colours?.primary && brand.fonts?.slice(0, 2).includes(SERIF)) ||
+    film.shots.some((shot) => shot.blocks.some((block) => SERIF_BLOCKS.has(block.c))) ||
     Object.values(svgSources).some((source) => /font-family/i.test(source) && [...svgTypefaces(parseSvgDocument(source))].some((name) => name.toLowerCase() === SERIF.toLowerCase()));
 }
 

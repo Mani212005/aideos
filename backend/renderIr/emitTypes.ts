@@ -80,6 +80,8 @@ export interface EmitInput {
   showRail?: boolean;
   /** The channel handle on the end card; empty leaves the line out. Default: the committed config's. */
   endCardHandle?: string;
+  /** The immutable PNG selected when the film was started. */
+  brandLogo?: Uint8Array;
   /** Reads a footage clip (a full-screen AnalogyInset's `src`, an imported video clip's) from disk; required only by a film that plays footage (P2.7). */
   probeFootage?: FootageProber;
   /** Reads an image overlay clip's file from disk; required only by a film with an image overlay (P2.7b). */
