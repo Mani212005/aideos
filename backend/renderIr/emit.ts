@@ -20,6 +20,7 @@ import { emitStage3d, STAGE_MESH_PATH, type EmittedStage3d } from "./emitStage3d
 import { canvasBehindGraph, themeTexture } from "./emitThemeTexture";
 import { isFootageHeroShot } from "./emitFootage";
 import { videoClipLayer } from "./emitClipLanes";
+import { brandBackdrop, brandCard } from "./brandCard";
 import { overlayClipLayer } from "./emitOverlayClips";
 import { resolveAudio } from "./emitAudio";
 import { FALLBACK_FAMILY, FALLBACK_WEIGHTS, MONO_WEIGHTS, SANS_WEIGHTS, fallbackId, monoId, sansId, usesSerif, type LayoutCtx } from "./emitCard";
@@ -222,6 +223,9 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
     const copy = { ...DELIVERY_CONFIG.endCard, ...film.production?.brand?.endCard };
     const handle = (film.production?.brand?.endCard?.handle ?? input.endCardHandle ?? copy.handle).trim();
     const geo = getEndCardLayout({ format, width, height, hasHandle: handle.length > 0, headline: copy.headline });
+    const brand = film.production?.brand;
+    const primary = brand?.colours?.primary;
+    if (primary) overlay.splice(chromeStart, 0, brandBackdrop(ctx, primary, geo, input.brandLogo, card.from, total));
     overlay.push({
       kind: "endCard",
       id: "end-card",
@@ -235,6 +239,7 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
       surface: rgbHex(theme.surface),
       hairline: cssColor(theme.hairline),
       muted: ctx.tokens.muted,
+      ...(primary ? brandCard(ctx, brand, geo, copy.label, copy.headline, handle) : {}),
       copy: { label: copy.label, headline: copy.headline, likeLabel: copy.like, subscribeLabel: copy.subscribe, handle: handle || " " },
       pressFrame: subscribePressFrame(card, delivery.cardWords, copy.subscribe, fps),
       layout: { [format]: { card: geo.card, scale: geo.scale, padX: geo.padX, padY: geo.padY, gap: geo.gap, radius: geo.radius, type: geo.type, chip: geo.chip } },

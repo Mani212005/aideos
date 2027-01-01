@@ -8,6 +8,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createServer } from "node:http";
 import sharp from "sharp";
+import { filmContextText } from "../filmContext";
+import { readSavedLogo } from "./brands";
 import { brandVoiceKey } from "../server/studioVoice";
 import { once } from "node:events";
 import test from "node:test";
@@ -91,6 +93,50 @@ test("local brand revisions, safe logos and frozen film defaults", async t => {
   t.diagnostic(`After editing Ink: ${after.id} has "${after.production?.brand?.endCard?.headline}"`);
   assert.deepEqual(ir(), original);
   t.diagnostic("Reloaded the first film. Its entire long-format Render IR still matches.");
+  const current = await (await call("GET", undefined, "/api/brands/ink")).json();
+  const styled = await (await call("PUT", {
+    ...tab, revision: current.revision,
+    brand: {
+      colours: { primary: "#203a43", accent: "#e77644", paper: "#f7f2e8", ink: "#1c1917" },
+      fonts: ["Source Serif 4", "Geist"], handles: { youtube: "@trail" },
+      links: ["https://example.com/maps"], words: { use: ["waypoint"], avoid: ["epic"] },
+    },
+  })).json();
+  const book = await make("trail-film");
+  assert.equal(book.theme?.accentChosen, true);
+  assert.equal(book.production?.brand?.endCard?.handle, "@trail");
+  function picture(format: "long" | "reel") {
+    const film = readFilm(book.id)!;
+    const brand = film.production!.brand!;
+    return emitRenderIr({
+      film, format, ...readExternalEmitInputs(film), brandLogo: readSavedLogo(brand.slug, brand.logo!),
+      svgSources: {}, measure: fakeMeasurer(), resolvePath: p => "/repo/" + p,
+    }).ir;
+  }
+  const wide = picture("long");
+  for (const frame of [wide, picture("reel")]) {
+    const card = frame.overlay.find(node => node.kind === "endCard");
+    assert.ok(card?.kind === "endCard");
+    assert.equal(card.sansFont, "serif-400");
+    assert.equal(card.monoFont, "geist-400");
+    assert.equal(card.surface, "#F7F2E8");
+    assert.equal(card.ink, "#1C1917");
+    assert.equal(card.fill, "#E77644");
+    assert.equal(card.copy.handle, "@trail");
+    assert.equal(frame.assets.find(asset => asset.id === "brand-logo")?.sha256, styled.brand.logo.slice(0, 64));
+  }
+  assert.equal((await call("PUT", {
+    ...tab, revision: styled.revision, removeLogo: true, clearVoice: true,
+    brand: { handles: {}, fonts: ["Geist"], words: { use: [], avoid: [] }, links: [] },
+  })).status, 200);
+  assert.equal((await call("GET", undefined, logo)).status, 404);
+  assert.deepEqual(picture("long"), wide);
+  assert.deepEqual(ir(), original);
+  const brief = filmContextText(book.id);
+  for (const fact of ["waypoint", "epic", "https://example.com/maps"]) assert.ok(brief.includes(fact));
+  const latest = await make("latest-film");
+  assert.equal(latest.production?.brand?.logo, undefined);
+  assert.equal(brandVoiceKey(latest), null);
   fs.writeFileSync(resolveChannelProfilePath("old"), "{");
   assert.deepEqual((await (await call("GET")).json()).broken, ["old"]);
   assert.equal((await call("PUT", { slug: "old", revision: legacy.revision })).status, 400);

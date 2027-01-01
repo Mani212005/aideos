@@ -539,8 +539,8 @@ export async function compileFilmFromScreenplayAsync(
       position: { x: 960, y: 960 }, scale: 4.8, rotation: 0, opacity: 1 },
     props: [], actors: [],
   } : undefined;
-  // The user's chosen accent wins over the look plan's, which wins over the default theme's accent.
-  const accent = options.theme?.accent ?? options.lookPlan?.film?.palette?.accent ?? DEFAULT_PROJECT_ACCENT;
+  // The film's own accent wins, then its brand, then its look plan and the default theme.
+  const accent = options.theme?.accent ?? options.production?.brand?.colours?.accent ?? options.lookPlan?.film?.palette?.accent ?? DEFAULT_PROJECT_ACCENT;
   const film = parseFilm({
     id: slug,
     title: options.title,

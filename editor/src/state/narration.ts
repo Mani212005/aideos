@@ -11,7 +11,10 @@ import { answerOf, jsonInit, reply, send } from "./ask";
 
 /** The voice of a film: the one that speaks it, else the kind its owner asked for at the start, and without an answer their cloned voice. */
 export function voiceOf(film: Film): string {
-  return film.voiceover?.voice || (film.production?.narrator === "other" ? "kokoro-af_heart" : "vcd-my-voice");
+  if (film.voiceover?.voice) return film.voiceover.voice;
+  if (film.production?.narrator !== "other") return "vcd-my-voice";
+  const voice = film.production.brand?.voice;
+  return voice?.provider === "kokoro" ? `kokoro-${voice.id}` : "kokoro-af_heart";
 }
 
 /** Why the Studio did not do it; there only when it did not. */

@@ -4,7 +4,8 @@
  * Used by: editor/src/App.tsx.
  */
 
-import { useEffect } from "react";
+import { BrandBook } from "./BrandBook";
+import { useEffect, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { useStudioTheme } from "../../state/useStudioTheme";
 import { YouTubeAccount } from "../YouTubeAccount";
@@ -21,16 +22,17 @@ export interface StudioSettingsProps {
 
 /** Calm settings surface opened from the header gear. */
 export function StudioSettings({ open, filmTitle, onClose, onOpenTeam, onOpenConnections }: StudioSettingsProps) {
+  const [book, setBook] = useState(false);
   const { dark, toggle } = useStudioTheme();
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || book) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open, book, onClose]);
 
   if (!open) return null;
 
@@ -43,6 +45,15 @@ export function StudioSettings({ open, filmTitle, onClose, onOpenTeam, onOpenCon
           </Button>
           <h1 className="font-brand text-4xl font-normal tracking-tight text-ink">Settings</h1>
         </div>
+
+        <section className="st-settings-sec">
+          <div>
+            <h2 className="text-sm font-semibold text-ink">Brand</h2>
+            <p className="mt-1 text-xs leading-relaxed text-ink-soft">Logo, colours, voice and end card for new films.</p>
+          </div>
+          <div><Button size="md" onClick={() => setBook(true)}>Brand book</Button></div>
+          {book && <BrandBook onBack={() => setBook(false)} />}
+        </section>
 
         <section className="st-settings-sec">
           <div>

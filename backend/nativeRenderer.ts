@@ -11,6 +11,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { readSavedLogo } from "./channels/brands";
 import { endCardHandle } from "./channels/handle";
 import { ensureRetimedAudio } from "./audioRetime";
 import { getRetimedAudioRelPath } from "../src/dl/audio/retime";
@@ -245,6 +246,7 @@ export function emitFilmIr(
   const sources = film.scene ? loadSceneAssets(film.scene).svgSources : {};
   const svgSources = Object.fromEntries(Object.entries(sources).map(([file, svg]) => [file, inFilmAccent(svg, film)]));
   const external = options.external ?? readExternalEmitInputs(film);
+  const brand = film.production?.brand;
   return emitRenderIr({
     film,
     format,
@@ -254,6 +256,7 @@ export function emitFilmIr(
     showRail: options.showRail,
     includeAudio: options.includeAudio,
     endCardHandle: external.endCardHandle,
+    brandLogo: brand?.colours?.primary && brand.logo && film.production?.cta !== "off" ? readSavedLogo(brand.slug, brand.logo) : undefined,
     probeFootage,
     probeImage,
     hashFile: sha256File,

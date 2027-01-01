@@ -249,3 +249,6 @@ export function layoutFor(width: number, height: number): DLLayout {
     label: (size = 16) => size * typeScale * k * 0.75,
   };
 }
+
+/** The four starting swatches of a new brand. */
+export const BRAND_COLOURS = { primary: "#203a43", accent: "#c95b3c", paper: "#f7f2e8", ink: "#1c1917" } as const;
