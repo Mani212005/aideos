@@ -57,6 +57,14 @@ export type FilmListChangeListener = (event: FilmListChangeEvent) => void;
 
 export type VersionsChangeListener = (event: VersionsChangeEvent) => void;
 
+interface StoryboardChangeEvent {
+  filmId: string;
+  format: "long" | "reel";
+  timestamp: string;
+}
+
+export type StoryboardChangeListener = (event: StoryboardChangeEvent) => void;
+
 /** Formats a Date object into a readable time string (e.g. 10:48:02 AM). */
 export function formatStepTimestamp(date: Date = new Date()): string {
   return date.toLocaleTimeString("en-US", {
@@ -82,6 +90,7 @@ export class TraceBus {
   private filmListeners: Set<FilmUpdateListener> = new Set();
   private filmListListeners: Set<FilmListChangeListener> = new Set();
   private versionsListeners: Set<VersionsChangeListener> = new Set();
+  private storyboardListeners: Set<StoryboardChangeListener> = new Set();
   private filmOrders = new Map<string, number>();
 
   /** Initializes the trace bus with an optional max history buffer size. */
@@ -231,6 +240,30 @@ export class TraceBus {
         listener(event);
       } catch (err) {
         console.error("[TraceBus] Error notifying versions listener:", err);
+      }
+    }
+  }
+
+  /** Subscribes a listener to receive storyboard changes for a film in real time. */
+  onStoryboardChange(listener: StoryboardChangeListener): () => void {
+    this.storyboardListeners.add(listener);
+    return () => {
+      this.storyboardListeners.delete(listener);
+    };
+  }
+
+  /** Broadcasts that a film's storyboard changed (frame drawn, finished, commented, approved, failed, skipped). */
+  notifyStoryboardChanged(filmId: string, format: "long" | "reel"): void {
+    const event: StoryboardChangeEvent = {
+      filmId,
+      format,
+      timestamp: new Date().toISOString(),
+    };
+    for (const listener of this.storyboardListeners) {
+      try {
+        listener(event);
+      } catch (err) {
+        console.error("[TraceBus] Error notifying storyboard listener:", err);
       }
     }
   }

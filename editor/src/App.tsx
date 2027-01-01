@@ -49,6 +49,8 @@ import { useFilmVersions } from "./state/useFilmVersions";
 import { WordsPage } from "./components/team/WordsPage";
 import { FilmProcessingScreen } from "./components/film/FilmProcessingScreen";
 import { deriveFilmScreen, makeFilmWishPrompt } from "./components/film/filmProcessingState";
+import { StoryboardView } from "./components/storyboard/StoryboardView";
+import { useStoryboard } from "./state/useStoryboard";
 import type { ExportJobSnapshot } from "../../backend/exportJobTypes";
 
 /**
@@ -216,6 +218,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const [attachNotice, setAttachNotice] = useState<{ filmId: string; result: VoiceBoothAttachResult } | null>(null);
   const [teamRefused, setTeamRefused] = useState<{ filmId: string; message: string } | null>(null);
   const [startingTeam, setStartingTeam] = useState(false);
+  const [inspectingStoryboard, setInspectingStoryboard] = useState(false);
 
   // Track active production wishes seen working in this session so completion transitions cleanly to "Your film is ready".
   useEffect(() => {
@@ -230,9 +233,14 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     setRoughDraftFor(null);
     setReadyDismissedForWishId(null);
     setSeenWorkingWishId(null);
+    setInspectingStoryboard(false);
     setAttachNotice((prev) => (prev?.filmId === film.id ? prev : null));
     setTeamRefused((prev) => (prev?.filmId === film.id ? prev : null));
   }, [film.id]);
+
+  useEffect(() => {
+    setInspectingStoryboard(false);
+  }, [format]);
 
   // Keep lines still missing the owner's voice in sync for the Film processing screen.
   useEffect(() => {
@@ -312,7 +320,38 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
       seenWorkingWishId,
     ],
   );
-  const showProcessingScreen = stage === "cut" && !showWordsPage && filmScreen.mode === "processing" && !versions.viewing;
+  const teamStamp = team.wishes.map(({ lead, jobs }) => [lead, ...jobs].map((w) => `${w.id}:${w.state}`).join(",")).join("|");
+  const storyboard = useStoryboard(
+    film === PLACEHOLDER_FILM ? null : film.id,
+    format,
+    readOnly,
+    `${project.lastSavedAt ?? 0}:${pictureVersion}:${teamStamp}`,
+  );
+  const storyboardPending = Boolean(
+    storyboard.stop?.required &&
+      storyboard.stop.needs !== "ready" &&
+      (storyboard.stop.state === "review" ||
+        storyboard.stop.state === "drawing" ||
+        storyboard.stop.state === "revising" ||
+        storyboard.stop.state === "failed" ||
+        (storyboard.stop.state === "idle" &&
+          activeFormatReady &&
+          activeFormatLinesMissing === 0 &&
+          Boolean(
+            wish &&
+              (wish.lead.state === "working" || wish.lead.state === "waiting" || wish.lead.state === "needs_you") &&
+              !wish.lead.readyToExport &&
+              !wish.lead.script,
+          ))),
+  );
+  const showStoryboard = Boolean(
+    stage === "cut" &&
+      !showWordsPage &&
+      !versions.viewing &&
+      storyboard.stop &&
+      (storyboardPending || (inspectingStoryboard && storyboard.stop.frames.length > 0)),
+  );
+  const showProcessingScreen = stage === "cut" && !showWordsPage && !showStoryboard && filmScreen.mode === "processing" && !versions.viewing;
   const activeAttachNotice =
     attachNotice &&
     attachNotice.filmId === film.id &&
@@ -357,7 +396,6 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   useEffect(() => {
     latestFrameRef.current = currentFrame;
   }, [currentFrame]);
-  const teamStamp = team.wishes.map(({ lead, jobs }) => [lead, ...jobs].map((w) => `${w.id}:${w.state}`).join(",")).join("|");
   const chatStamp = chat.messages.map((m) => `${m.id}:${m.state}`).join("|");
   const swimChangeStamp = `${project.lastSavedAt ?? 0}:${pictureVersion}:${teamStamp}:${chatStamp}`;
   const testSwim = useTestSwim(film === PLACEHOLDER_FILM ? "" : film.id, format, readOnly, swimChangeStamp);
@@ -476,7 +514,15 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
             }}
             exportJob={exportJob.job}
             exporting={exportJob.active}
-            exportDisabledReason={!made ? "Record the film's voice before exporting" : showWordsPage ? "Approve the script before exporting" : null}
+            exportDisabledReason={
+              !made
+                ? "Record the film's voice before exporting"
+                : showWordsPage
+                  ? "Approve the script before exporting"
+                  : storyboardPending
+                    ? "Approve the storyboard before exporting"
+                    : null
+            }
             onExport={() => openTestSwim(true)}
             onOpen={(next) => {
               setSettingsOpen(false);
@@ -493,7 +539,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
             </div>
           ) : null}
 
-          {inFilm && !project.isLoading && !made && !showProcessingScreen && (stage !== "cut" || !wish) ? (
+          {inFilm && !project.isLoading && !made && !showProcessingScreen && !showStoryboard && (stage !== "cut" || !wish) ? (
             <StudioPath stage={stage} made={made} working={Boolean(chat.working)} readOnly={readOnly} onOpen={setStage} />
           ) : null}
 
@@ -624,6 +670,55 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         </Button>
                       </div>
                     ) : null}
+                    {stage === "cut" && !showWordsPage && !showStoryboard && storyboard.stop?.stale?.changed ? (
+                      <div
+                        role="status"
+                        data-testid="storyboard-stale-notice"
+                        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-warn/10 px-4 py-2 font-sans text-xs text-ink"
+                      >
+                        <span className="min-w-0 flex-1 font-medium">
+                          {storyboard.stop.stale.message}
+                        </span>
+                        {storyboard.stop.frames.length > 0 ? (
+                          <Button
+                            size="xs"
+                            tone="default"
+                            onClick={() => setInspectingStoryboard(true)}
+                            data-testid="open-stale-storyboard"
+                          >
+                            View storyboard
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {showStoryboard && storyboard.stop ? (
+                      <StoryboardView
+                        stop={storyboard.stop}
+                        wish={wish}
+                        busy={storyboard.busy}
+                        error={storyboard.error}
+                        inspectingApproved={!storyboardPending && inspectingStoryboard}
+                        imageUrl={storyboard.imageUrl}
+                        onSaveComment={storyboard.saveComment}
+                        onRevise={async () => {
+                          setInspectingStoryboard(false);
+                          await storyboard.revise();
+                        }}
+                        onApprove={async () => {
+                          setInspectingStoryboard(false);
+                          await storyboard.approve();
+                        }}
+                        onSkip={async () => {
+                          setInspectingStoryboard(false);
+                          await storyboard.skip();
+                        }}
+                        onRetry={storyboard.retry}
+                        onStopTeam={(lead) => void team.stop(lead.id)}
+                        onInstead={(job, chosenAgent, model) => void team.instead(job, chosenAgent, model)}
+                        onConnectMaker={() => openTank({ step: "makers" })}
+                        onBackToFilm={() => setInspectingStoryboard(false)}
+                      />
+                    ) : null}
                     {showProcessingScreen && filmScreen.mode === "processing" ? (
                       <div className="flex min-h-0 min-w-0 flex-1 @max-[740px]/film:flex-col">
                         <FilmProcessingScreen
@@ -659,7 +754,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         ) : null}
                       </div>
                     ) : null}
-                    {stage === "cut" && !showWordsPage && (filmScreen.mode === "editor" || versions.viewing) && (
+                    {stage === "cut" && !showWordsPage && !showStoryboard && (filmScreen.mode === "editor" || versions.viewing) && (
                       <>
                         {filmScreen.mode === "editor" && filmScreen.roughDraftBanner ? (
                           <div

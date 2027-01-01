@@ -25,6 +25,8 @@ import { checkFilmDesignById, formatDesignReport } from "../designCheck/designCh
 import { writeLookBrief } from "../lookPlan/brief";
 import { checkLookPlanById, formatLookReport } from "../lookPlan/check";
 import { writeLookMd } from "../lookPlan/render";
+import type { StoryboardFormat } from "../../src/storyboard/storyboardTypes";
+import { storyboardBuildRefusal } from "../team/storyboardStop";
 import { readVision } from "../vision/store";
 import { YOU_DECIDE } from "../../src/vision";
 import { reply } from "./reply";
@@ -53,6 +55,8 @@ export interface DesignToolOptions {
   onBuild?: (status: DesignBuildStatus) => void;
   /** The parts that clashed when the owner was last asked which version they want. Only with this can a build put the new version in the place of an edit. */
   askedAbout?: () => readonly string[];
+  /** Active storyboard shape for this caller (team job or chat message), when known. */
+  storyboardFormat?: () => StoryboardFormat | undefined;
 }
 
 // Resolves a package-relative path after checking the film id and the path against a rule.
@@ -206,6 +210,8 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
     },
     async ({ filmId, requestId, ownerChoseNew }) => {
       if (!FILM_ID.test(filmId)) return reply(`"${filmId}" is not a film id`, true);
+      const storyboardRefused = storyboardBuildRefusal(filmId, options.storyboardFormat?.());
+      if (storyboardRefused) return reply(storyboardRefused, true);
       const replace = ownerChoseNew ? options.askedAbout?.() ?? [] : [];
       if (ownerChoseNew && replace.length === 0) return reply("Not built: nobody asked the owner about a clash yet. Build without ownerChoseNew.", true);
       const status = buildDesign(filmId, "agent", { ...(requestId ? { requestId } : {}), replace });

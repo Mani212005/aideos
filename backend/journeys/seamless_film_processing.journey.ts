@@ -64,6 +64,15 @@ const finish = (text) => {
 (async () => {
   say({ type: "system", subtype: "init", session_id: session });
   const releaseFile = ${JSON.stringify(releaseFile)};
+  if (prompt.includes("Your job right now is ONLY the storyboard")) {
+    await tool("aideos_storyboard_brief", { filmId, format: "long" });
+    const svg1 = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1280 720'><rect width='1280' height='720' fill='#fbf7f1'/><rect x='96' y='110' width='480' height='440' rx='24' fill='#a63d2f'/><circle cx='910' cy='330' r='160' fill='#1d1917'/><text x='140' y='300' font-size='58' font-weight='700' fill='#fffcf8'>Harbor Dawn</text></svg>";
+    const svg2 = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1280 720'><rect width='1280' height='720' fill='#fbf7f1'/><rect x='96' y='110' width='480' height='440' rx='24' fill='#1e5c43'/><circle cx='910' cy='330' r='160' fill='#ee9430'/><text x='140' y='300' font-size='58' font-weight='700' fill='#fffcf8'>Tower Lamp</text></svg>";
+    await tool("aideos_write_storyboard_frame", { filmId, format: "long", id: "f1", order: 1, source: "drawn", svg: svg1, scriptLine: "The harbor is quiet before dawn.", fromSec: 0, toSec: 4, plannedCount: 2 });
+    await tool("aideos_write_storyboard_frame", { filmId, format: "long", id: "f2", order: 2, source: "drawn", svg: svg2, scriptLine: "A keeper climbs the tower and lights the old lamp.", fromSec: 4, toSec: 10, plannedCount: 2 });
+    await tool("aideos_finish_storyboard", { filmId, format: "long" });
+    return finish("Drew the storyboard.");
+  }
   if (prompt.includes("You are responsible for what is seen")) {
     await tool("aideos_write_file", { filmId, path: "visuals/lamp.svg", content: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='30' fill='#e07a5f'/></svg>" });
     while (!fs.existsSync(releaseFile)) await wait(50);
@@ -82,12 +91,16 @@ const finish = (text) => {
     await tool("aideos_give_job", { filmId, job: "review", what: "Check the finished film." });
     return finish("Gave check to review.");
   }
-  if (prompt.includes('The job "pictures" you gave has ended')) {
+  if (prompt.includes('The owner approved the storyboard')) {
+    await tool("aideos_give_job", { filmId, job: "pictures", what: "Draw the scenes." });
+    return finish("Gave scenes to pictures.");
+  }
+  if (prompt.includes('Asked for: Draw the scenes.')) {
     await tool("aideos_give_job", { filmId, job: "flow", what: "Add camera motion." });
     return finish("Gave flow.");
   }
-  await tool("aideos_give_job", { filmId, job: "pictures", what: "Draw the scenes." });
-  return finish("Gave pictures.");
+  await tool("aideos_give_job", { filmId, job: "pictures", what: "Draw the storyboard." });
+  return finish("Gave storyboard to pictures.");
 })().catch((e) => { console.error(e); process.exit(1); });
 `;
   fs.writeFileSync(path.join(bin, "claude"), script, { mode: 0o755 });
@@ -201,16 +214,21 @@ journey("Seamless Film Flow: Use take auto-starts team with zero toasts, plain c
 
     await page.waitFor(`document.querySelector('[data-testid="pp-use-take"]')`, "take bar Use button");
 
-    // 2. Click Use -> MUST go straight to Film page (#cut) with team ALREADY working automatically and ZERO covering toasts.
+    // 2. Click Use -> MUST go straight to Film page (#cut) with zero covering toasts, pause at the visual storyboard review sheet, and start filming once the owner presses "No changes, make the film".
     await page.eval(`document.querySelector('[data-testid="pp-use-take"]').click()`);
     await page.waitFor(
-      `location.hash === "#cut" && document.querySelector('[data-processing-kind="working"]') && document.querySelector('[data-step-id="pictures"]')?.getAttribute('data-step-state') === 'active'`,
-      "automatic working state on Film page after Use",
+      `location.hash === "#cut" && document.querySelector('[data-testid="storyboard-view"]')?.getAttribute('data-storyboard-state') === 'review'`,
+      "storyboard review sheet on Film page after Use",
     );
     const toastTexts = await page.eval<string[]>(
       `[...document.querySelectorAll('[aria-live="polite"].fixed [role="status"]')].map((el) => el.textContent?.trim() ?? "")`,
     );
     assert.deepEqual(toastTexts, [], `no toast may cover the screen after Use, got: ${JSON.stringify(toastTexts)}`);
+    await page.eval(`document.querySelector('[data-testid="storyboard-primary-action"]').click()`);
+    await page.waitFor(
+      `location.hash === "#cut" && document.querySelector('[data-processing-kind="working"]') && document.querySelector('[data-step-id="pictures"]')?.getAttribute('data-step-state') === 'active'`,
+      "automatic working state on Film page after storyboard approval",
+    );
     const bodyText = await page.eval<string>(`document.body.innerText`);
     assert.doesNotMatch(bodyText, /Live update:/i, "owner's own Use action must never produce Live update toasts");
     assert.doesNotMatch(bodyText, /now speaks in your recording/i, "Use action must not cover screen with redundant voice toast");

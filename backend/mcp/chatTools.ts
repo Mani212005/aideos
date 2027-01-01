@@ -19,6 +19,7 @@ import { type Content, guarded, reply } from "./reply";
 import { registerStoryboardTools } from "./storyboardTools";
 import { registerTakeTools } from "./takeTools";
 import { registerScriptOfferTool, registerScriptTool, registerSpokenLineTool, SCRIPT, SHORT_SCRIPT } from "./wordTools";
+import { resolveStoryboardFormat } from "../team/storyboardStop";
 import type { ScriptPart } from "../studioChat/types";
 
 /** The arguments by which a tool can name the film it works on. */
@@ -65,7 +66,15 @@ export function createChatMcpServer(film: string, options: { handoverDirs?: read
   let lastBuild: DesignBuildStatus | undefined;
   holdToFilm(server, film, () => lastBuild);
   // Replies are capped, because some agents put a long one in a file they then may not read.
-  registerDesignTools(server, { maxReadBytes: MAX_FIND_BYTES, onBuild: (status) => { lastBuild = status; noteClashes(film, (status.clashes ?? []).map(({ part }) => part)); }, askedAbout: () => askedAbout(film) });
+  registerDesignTools(server, {
+    maxReadBytes: MAX_FIND_BYTES,
+    onBuild: (status) => { lastBuild = status; noteClashes(film, (status.clashes ?? []).map(({ part }) => part)); },
+    askedAbout: () => askedAbout(film),
+    storyboardFormat: () => {
+      const msg = currentMessage(film);
+      return resolveStoryboardFormat(film, msg?.moment?.format, msg?.text ?? "");
+    },
+  });
   registerEditTools(server, { undoStep: (slug) => undoChatStep(slug) });
   registerTakeTools(server, { handoverDirs: options.handoverDirs ?? [], picturesOnly: true });
   registerFilmFileTools(server);

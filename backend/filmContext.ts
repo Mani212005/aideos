@@ -7,12 +7,14 @@
  */
 
 import fs from "node:fs";
+import type { StoryboardFormat } from "../src/storyboard/storyboardTypes";
 import { NO_CHANNEL, YOU_DECIDE, visionText } from "../src/vision";
 import { channelRules, rulesText } from "./channels/rules";
 import type { ChannelProfile } from "./channels/schema";
 import { loadChannelProfile, resolveChannelProfilePath } from "./channels/store";
 import { filmBrandDefaults, notAskedText, startedBefore } from "./filmSettings";
 import { ownerStoryboardBriefText } from "./storyboard/ownerStoryboard";
+import { approvedStoryboardBriefText } from "./storyboard/storyboardStore";
 import { readVision } from "./vision/store";
 
 /** The parts, each as plain Markdown without a heading, and empty when there is nothing to say. */
@@ -54,13 +56,15 @@ function filmContext(slug: string): FilmContext {
 }
 
 // Joins the parts under their headings, for any brief or prompt.
-export function filmContextText(slug: string): string {
+export function filmContextText(slug: string, format?: StoryboardFormat): string {
   const { vision, channelRules } = filmContext(slug);
   const storyboard = ownerStoryboardBriefText(slug);
+  const approvedStoryboard = approvedStoryboardBriefText(slug, format);
   return [
     ["What the owner wants", vision],
     ["Rules of this channel", channelRules],
     ["The owner's storyboard", storyboard],
+    ["Approved storyboard", approvedStoryboard],
   ]
     .filter(([, text]) => text)
     .map(([heading, text]) => `## ${heading}\n\n${text}\n`)

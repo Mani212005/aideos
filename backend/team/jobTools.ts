@@ -22,6 +22,7 @@ import { registerStoryboardTools } from "../mcp/storyboardTools";
 import { registerTakeTools } from "../mcp/takeTools";
 import { registerToolboxTools } from "../mcp/toolboxTools";
 import { registerScriptTool, registerSpokenLineTool, SCRIPT } from "../mcp/wordTools";
+import { resolveStoryboardFormat } from "./storyboardStop";
 import { noteOf, type TeamRunner } from "./teamRunner";
 import { faultLine, type SeenFault } from "./seenFaults";
 import { JOB_LABEL, JOBS, type FilmCheck, type Work } from "./types";
@@ -57,7 +58,10 @@ const pictureFiles = ({ pictureId }: Args, chosen: boolean): string[] => (typeof
 const JOB_TOOLS: Record<string, JobTool> = {
   aideos_edit_context: { jobs: JOBS, why: "Everybody must know what is said when, and what is on the timeline.", doing: "Reading the film" },
   aideos_read_file: { jobs: JOBS, why: "The film's files are how the jobs hand over to each other.", doing: "Reading the film" },
-  aideos_get_storyboard: { jobs: JOBS, why: "Everybody must see the storyboard pictures the owner gave.", doing: "Looking at your storyboard" },
+  aideos_get_storyboard: { jobs: JOBS, why: "Everybody must see the storyboard pictures the owner gave or approved.", doing: "Looking at your storyboard" },
+  aideos_storyboard_brief: { jobs: ["orchestrator", "pictures"], why: "Who plans or draws the storyboard needs the script timing, colours and quality rules.", doing: "Planning the storyboard" },
+  aideos_write_storyboard_frame: { jobs: ["pictures"], why: "Only the pictures job draws storyboard pictures.", doing: "Drawing the storyboard" },
+  aideos_finish_storyboard: { jobs: ["pictures"], why: "Only the pictures job marks a storyboard drawing pass ready for owner review.", doing: "Finishing the storyboard" },
   aideos_ask_owner: { jobs: JOBS, why: "Whoever cannot go on without the owner asks them instead of guessing.", doing: "Writing a question to you" },
   aideos_give_job: { jobs: ["orchestrator"], why: "Only the Lead says who does what; the Studio starts the one the owner chose.", doing: "Giving out a job" },
   aideos_job_result: { jobs: ["orchestrator"], why: "The Lead sees how the jobs it gave stand.", doing: "Looking how the others are doing" },
@@ -145,7 +149,11 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
     });
   }) as McpServer["registerTool"];
 
-  registerDesignTools(server, { maxReadBytes: MAX_FIND_BYTES, onBuild: (status) => { lastBuild = status; } });
+  registerDesignTools(server, {
+    maxReadBytes: MAX_FIND_BYTES,
+    onBuild: (status) => { lastBuild = status; },
+    storyboardFormat: () => resolveStoryboardFormat(film, work.makes, work.what),
+  });
   registerFilmFileTools(server);
   registerStoryboardTools(server);
   registerEditTools(server, { undoStep: () => team.undoStep(id) });

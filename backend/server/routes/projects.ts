@@ -42,6 +42,7 @@ import { DEFAULT_KOKORO_SPEED } from "../../tts";
 import { traceBus } from "../../agentBridge/index";
 import { REPO_ROOT } from "../../paths";
 import { OwnerStoryboardRefusal, parseOwnerStoryboardUploads, saveOwnerStoryboard } from "../../storyboard/ownerStoryboard";
+import { enableStoryboardGate } from "../../storyboard/storyboardStore";
 import { SAFE_ID as FILM_ID } from "../../studioRequest";
 
 // Media sources in a film are relative to public/ (what staticFile() resolves against).
@@ -145,6 +146,7 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
 
       fs.mkdirSync(newPkgDir, { recursive: true });
       saveVision(cleanId, answers, 'the owner in the Studio');
+      enableStoryboardGate(cleanId);
       fs.writeFileSync(path.join(newPkgDir, 'script.md'), storyScript, 'utf8');
       syncNarrationLog(newPkgDir, 'user');
       const savedStoryboard = storyboardItems.length > 0 ? saveOwnerStoryboard(cleanId, storyboardItems) : null;

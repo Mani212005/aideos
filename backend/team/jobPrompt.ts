@@ -9,6 +9,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { filmContextText } from "../filmContext";
 import { packageDir, readFilm } from "../pipeline/filmStore";
+import { scriptStop } from "./scriptStop";
+import { resolveStoryboardFormat, storyboardStop } from "./storyboardStop";
 import type { Work } from "./types";
 
 // When the design has to be built; a film without one shows a changed drawing at once.
@@ -36,7 +38,8 @@ export function jobPrompt(film: string, work: Work): string {
   const filmDoc = readFilm(film);
   const title = filmDoc?.title ?? film;
   const shortOnly = filmDoc?.production?.formats?.length === 1 && filmDoc.production.formats[0] === "reel";
-  const wantsShort = shortOnly || /\bshort\b/i.test(work.what);
+  const shape = resolveStoryboardFormat(film, work.makes, work.what);
+  const wantsShort = shape === "reel";
   const shapeRule = shortOnly
     ? " This is a Short-only film (tall 9:16): design and check the tall Short."
     : wantsShort
@@ -45,18 +48,30 @@ export function jobPrompt(film: string, work: Work): string {
   const pictureRule = fs.existsSync(path.join(packageDir(film), "raw-clip/cutlist.json"))
     ? "\n- The owner's video is the film. Keep its picture and timing. Add words, drawings and motion over or beside it. Never replace it with drawn scenes unless the owner asks."
     : "";
+  const sb = storyboardStop(film, shape);
+  const scriptReady = scriptStop(film, shape).needs === "nothing";
+  const storyboardStepRule =
+    sb.required && sb.needs !== "ready" && scriptReady
+      ? work.job === "orchestrator"
+        ? `\n- Before making the ${shape === "reel" ? "tall Short" : "wide film"}, the owner must review and approve its storyboard. Give ONLY the pictures job to ${sb.state === "revising" ? "redraw the commented storyboard pictures" : "draw the storyboard"} for format "${shape}" (using aideos_storyboard_brief, aideos_write_storyboard_frame and aideos_finish_storyboard), then end your turn. Do not give flow or review until the owner presses "No changes, make the film".`
+        : work.job === "pictures"
+          ? `\n- Your job right now is ONLY the storyboard for format "${shape}". Call aideos_storyboard_brief (format: "${shape}") first, follow every drawing rule in it, call aideos_write_storyboard_frame for each picture, then call aideos_finish_storyboard (format: "${shape}") and stop. Do not build design/design.json until the owner approves the storyboard.`
+          : ""
+      : "";
   const acceptedRule =
     work.job === "orchestrator" && work.scriptAccepted
-      ? `\n- The owner has already approved the script and voice. Keep their spoken words in script.md exactly as written. Do not run the script job and do not ask for script approval again.${shapeRule} Go straight to pictures, flow, and review. Always run review to check the finished film before ending so the film is checked before the owner watches or exports.`
+      ? sb.required && sb.needs !== "ready"
+        ? `\n- The owner has already approved the script and voice. Keep their spoken words in script.md exactly as written. Do not run the script job and do not ask for script approval again.${shapeRule} First give the pictures job to draw the storyboard for format "${shape}", then stop so the owner can review it.`
+        : `\n- The owner has already approved the script and voice. Keep their spoken words in script.md exactly as written. Do not run the script job and do not ask for script approval again.${shapeRule} Go straight to pictures, flow, and review. Always run review to check the finished film before ending so the film is checked before the owner watches or exports.`
       : "";
-  const contextText = filmContextText(film)
+  const contextText = filmContextText(film, shape)
     .trim()
-    .replace(/^## (What the owner wants|Rules of this channel|The owner's storyboard)$/gm, (_, heading: string) => heading.toUpperCase());
+    .replace(/^## (What the owner wants|Rules of this channel|The owner's storyboard|Approved storyboard)$/gm, (_, heading: string) => heading.toUpperCase());
   const contextSection = contextText ? `\n\n${contextText}` : "";
   return `You have one job in the team that makes the film "${title}" (film id: ${film}) in the AIDeos Studio.
 
 YOUR JOB
-${DUTY[work.job]}${acceptedRule}${pictureRule}${contextSection}
+${DUTY[work.job]}${acceptedRule}${storyboardStepRule}${pictureRule}${contextSection}
 
 HOW YOU WORK
 - You have only the aideos tools, and only for this film. Always pass filmId (or slug) "${film}".

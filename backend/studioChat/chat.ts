@@ -53,6 +53,9 @@ export interface NewMessage {
 const DOING: Record<string, string> = {
   aideos_get_pictures: "Looking at your picture",
   aideos_get_storyboard: "Looking at your storyboard",
+  aideos_storyboard_brief: "Planning the storyboard",
+  aideos_write_storyboard_frame: "Drawing the storyboard",
+  aideos_finish_storyboard: "Finishing the storyboard",
   aideos_look_at_film: "Looking at the film",
   aideos_get_film: "Reading the film",
   aideos_read_file: "Reading how the film is made",
