@@ -3,7 +3,8 @@
  * Inputs and outputs: Current book fields and a callback for colour and type changes.
  * Used by: BrandBook.tsx.
  */
-import { BRAND_COLOURS, brandPillInk } from "../../../../src/dl/brand";
+import { brandPillInk } from "../../../../src/dl/brand";
+import { BRAND_COLOURS } from "../../../../src/dl/tokens";
 import { contrastRatio } from "../../../../src/dl/endCardLayout";
 import { DELIVERY_CONFIG } from "../../../../src/dl/delivery";
 import { TYPEFACES } from "../../../../src/dl/tokens";

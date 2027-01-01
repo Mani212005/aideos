@@ -27,9 +27,6 @@ export const brandFacts = z.object({
 
 export type BrandFacts = z.infer<typeof brandFacts>;
 
-/** The four starting swatches of a new brand. */
-export const BRAND_COLOURS = { primary: "#203a43", accent: "#c95b3c", paper: "#f7f2e8", ink: "#1c1917" };
-
 export function brandPillInk(accent: string, paper: string, ink: string) {
   return readableInkOn(accent, [paper, ink, "#ffffff", "#000000"]);
 }

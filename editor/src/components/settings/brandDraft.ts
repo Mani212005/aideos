@@ -3,7 +3,8 @@
  * Inputs and outputs: Saved brand to editable lines and back to a checked update.
  * Used by: BrandBook.tsx.
  */
-import { BRAND_COLOURS, brandFacts, type BrandFacts } from "../../../../src/dl/brand";
+import { brandFacts, type BrandFacts } from "../../../../src/dl/brand";
+import { BRAND_COLOURS } from "../../../../src/dl/tokens";
 import { DELIVERY_CONFIG } from "../../../../src/dl/delivery";
 import { MONO, SANS } from "../../../../src/dl/tokens";
 

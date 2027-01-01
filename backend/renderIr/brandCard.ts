@@ -3,7 +3,8 @@
  * Inputs and outputs: Film facts and measured text to card paint, fitted type and artwork.
  * Used by: renderIr/emit.ts for both Studio and export.
  */
-import { BRAND_COLOURS, brandPillInk, type BrandFacts } from "../../src/dl/brand";
+import { brandPillInk, type BrandFacts } from "../../src/dl/brand";
+import { BRAND_COLOURS } from "../../src/dl/tokens";
 import { type EndCardLayout } from "../../src/dl/endCardLayout";
 import { MONO, SANS, SERIF } from "../../src/dl/tokens";
 import { type LayoutCtx, monoId, sansId } from "./emitCard";
