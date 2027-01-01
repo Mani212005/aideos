@@ -23,6 +23,7 @@ import type { TestSwimApi } from "../../state/useTestSwim";
 import { formatTimecode } from "../../utils/time";
 import { CheckExport } from "../CheckExport";
 import { Goldfish } from "../Goldfish";
+import { PostPanel } from "../posting/PostPanel";
 import { YouTubePanel } from "../YouTubePanel";
 import { Button, Note, cn } from "../ui";
 import "./testSwim.css";
@@ -47,6 +48,7 @@ export interface TestSwimOverlayProps {
   /** Sends a message to the film's chat and shows it. */
   onAsk: (text: string) => void;
   onOpenScript: () => void;
+  onCalendar: () => void;
 }
 
 const STEP_TITLE: Record<CheckStepKey, string> = {
@@ -151,6 +153,7 @@ export function TestSwimOverlay({
   onOpenSettings,
   onAsk,
   onOpenScript,
+  onCalendar,
 }: TestSwimOverlayProps) {
   const readOnly = useStudioReadOnly();
   const { snapshot, open, minimized, setOpen, setMinimized, busyError } = testSwim;
@@ -285,6 +288,7 @@ export function TestSwimOverlay({
     return (
       <div className="ts-veil" role="dialog" aria-label="Export film" data-testid="test-swim-export" onPointerDown={(e) => e.stopPropagation()}>
         <Button tone="ghost" iconOnly className="absolute right-4 top-4" aria-label="Close" onClick={closeOverlay}><X className="h-4 w-4" /></Button>
+        <div className="post-layout my-auto flex w-full max-w-6xl shrink-0 flex-wrap items-center justify-center gap-5 py-6 [&>.ts-halo]:order-none [&>.ts-halo]:min-w-0 [&>.ts-halo]:flex-[1_1_340px]">
         <div className="ts-halo" data-tone={verdict.fullyClean ? "ok" : undefined}>
           <Goldfish job={verdict.fullyClean ? "flow" : "review"} celebrating={verdict.fullyClean} className="h-24 w-24" />
           <h1 className="ts-title">{verdict.exportHeading}</h1>
@@ -317,6 +321,8 @@ export function TestSwimOverlay({
               <YouTubePanel filmId={film.id} filmSeconds={Math.round(durationInFrames / fps)} readOnly={readOnly} onOpenSettings={onOpenSettings} />
             </div>
           ) : null}
+        </div>
+          {!readOnly && <PostPanel key={film.id} film={film.id} format={format} onCalendar={() => { closeOverlay(); onCalendar(); }} />}
         </div>
       </div>
     );

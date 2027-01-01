@@ -50,7 +50,8 @@ export function handleMediaRoute(req: IncomingMessage, res: ServerResponse, url:
   if (url.startsWith('/videos/') && (req.method === 'GET' || req.method === 'HEAD')) {
     const rel = safeDecodeURIComponent(url.slice('/videos/'.length));
     // Never serve dot-prefixed folders or files (such as .deleted/, .hidden-examples.json, .active-film).
-    if (rel === null || rel.split('/').some((seg) => seg.startsWith('.'))) {
+    // Only the local posting routes may serve drafts or prepared files, after checking the revision.
+    if (rel === null || rel.split('/').some((seg) => seg.startsWith('.') || /^(posts\.json|post-packages)$/i.test(seg))) {
       res.writeHead(404).end();
       return true;
     }

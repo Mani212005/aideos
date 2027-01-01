@@ -301,11 +301,11 @@ export async function deliverMaster(
   }
 }
 
-// Finds the most recently delivered master for a slug review whose bytes still match its receipt, with the time of that delivery.
-export function latestDeliveredMaster(filmId: string, title: string, format: ProductionFormat): { path: string; deliveredAtMs: number } | null {
+// Newest first. These are candidates for display only until the bytes have been checked.
+export function* deliveryCandidates(filmId: string, title: string, format: ProductionFormat) {
   const root = deliveryRoot();
   const proofs = path.join(filmEvidence(root, filmId, title), format);
-  if (!fs.existsSync(proofs)) return null;
+  if (!fs.existsSync(proofs)) return;
   const candidates = fs.readdirSync(proofs)
     .filter((sha256) => /^[a-f0-9]{64}$/.test(sha256))
     .map((sha256) => path.join(proofs, sha256, "receipt.json"))
@@ -318,7 +318,15 @@ export function latestDeliveredMaster(filmId: string, title: string, format: Pro
     if (typeof record.relativePath !== "string" || record.sha256 !== path.basename(path.dirname(receipt))) continue;
     const target = path.resolve(root, record.relativePath);
     if (!target.startsWith(root + path.sep) || !fs.lstatSync(target, { throwIfNoEntry: false })?.isFile()) continue;
-    if (fileDigestSync(target) === record.sha256) return { path: target, deliveredAtMs: modified! };
+    yield { path: target, deliveredAtMs: modified!, sha256: record.sha256 };
+  }
+}
+
+// Finds the most recently delivered master for a slug review whose bytes still match its receipt, with the time of that delivery.
+export function latestDeliveredMaster(filmId: string, title: string, format: ProductionFormat): { path: string; deliveredAtMs: number } | null {
+  for (const candidate of deliveryCandidates(filmId, title, format)) {
+    if (fileDigestSync(candidate.path) === candidate.sha256)
+      return { path: candidate.path, deliveredAtMs: candidate.deliveredAtMs };
   }
   return null;
 }

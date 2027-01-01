@@ -8,6 +8,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { handleConnectionRoute } from "../agentRun/connectionRoutes";
 import { agentRunner } from "../agentRun/runner";
+import { handlePostingRoute } from "../posting/routes";
 import { REPO_ROOT } from "../paths";
 import { handleCinemaRoute } from "../preview/cinemaRoutes";
 import { handlePreviewRoute } from "../preview/previewRoutes";
@@ -92,6 +93,8 @@ export function setupApiMiddlewares(server: StudioServer): void {
       sendJson(res, 413, { error: `Request body is larger than the ${Math.round(bodyLimitFor(req.url) / (1024 * 1024))} MB this route accepts`, code: 'body_too_large' });
       return;
     }
+
+    if (handlePostingRoute(req, res, url)) return;
 
     // The native preview: sessions, frames, the mixed soundtrack and caption word widths (backend/preview/).
     if (handlePreviewRoute(req, res, url, { readBody, sendJson, serveFile: serveFileWithRange })) return;
