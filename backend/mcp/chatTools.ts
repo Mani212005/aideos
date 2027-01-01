@@ -9,7 +9,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { DesignBuildStatus } from "../designSpec/build";
 import { copyScript, readScriptText } from "../narrationLog";
-import { askedAbout, currentMessage, mayChangeOwnerWords, noteCarriedOut, noteClashes, noteKeptWords, noteScriptRead, noteScriptWritten, offerChoices, offerScript, offerSpokenLine, scriptRead, watchFilm, wordsDir } from "../studioChat/chat";
+import { askedAbout, currentMessage, mayChangeOwnerWords, noteCarriedOut, noteClashes, noteKeptWords, noteScriptRead, noteScriptWritten, offerChoices, offerScript, offerSpokenLine, scriptRead, undoChatStep, watchFilm, wordsDir } from "../studioChat/chat";
 import { picturePath, pictureType } from "../studioChat/store";
 import { MAX_COMMENTS_SENT } from "../studioChat/types";
 import { registerDesignTools } from "./designTools";
@@ -66,7 +66,7 @@ export function createChatMcpServer(film: string, options: { handoverDirs?: read
   holdToFilm(server, film, () => lastBuild);
   // Replies are capped, because some agents put a long one in a file they then may not read.
   registerDesignTools(server, { maxReadBytes: MAX_FIND_BYTES, onBuild: (status) => { lastBuild = status; noteClashes(film, (status.clashes ?? []).map(({ part }) => part)); }, askedAbout: () => askedAbout(film) });
-  registerEditTools(server);
+  registerEditTools(server, { undoStep: (slug) => undoChatStep(slug) });
   registerTakeTools(server, { handoverDirs: options.handoverDirs ?? [], picturesOnly: true });
   registerFilmFileTools(server);
   registerStoryboardTools(server);

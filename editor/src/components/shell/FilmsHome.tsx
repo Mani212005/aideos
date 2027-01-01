@@ -21,12 +21,15 @@ import { useStudioReadOnly } from "../../state/studioAccess";
 import { useFilmStates, type FilmStateLoad } from "../../state/useFilmStates";
 import type { NotifyFn } from "../../state/useToasts";
 import { Goldfish } from "../Goldfish";
-import { Button, Card, Panel, Skeleton, cn } from "../ui";
+import { PostCalendar } from "../posting/PostCalendar";
+import { Button, Card, Panel, SegmentedTabs, Skeleton, cn } from "../ui";
 import { FilmPicture } from "../FilmPicture";
 import { StateChip } from "../StateChip";
 import { StartBox, type StartBoxProps } from "./StartBox";
 
 export interface FilmsHomeProps {
+  view: "list" | "calendar";
+  onView: (view: "list" | "calendar") => void;
   filmIds: readonly string[];
   openId: string;
   onOpen: (id: string) => void;
@@ -72,6 +75,8 @@ function prefersReducedMotion(): boolean {
 
 /** The field for a new film over the list of the real film packages. */
 export function FilmsHome({
+  view,
+  onView,
   filmIds,
   openId,
   onOpen,
@@ -332,12 +337,19 @@ export function FilmsHome({
           </section>
         ) : null}
 
-        <h2 className="mb-2 font-sans text-sm font-semibold tracking-normal text-ink-soft">Your films</h2>
+        <div className={cn("flex flex-wrap items-baseline justify-between gap-2", view === "calendar" && "relative z-10 pb-2 max-lg:bg-paper")}>
+          <h2 className="mb-2 font-sans text-sm font-semibold tracking-normal text-ink-soft">Your films</h2>
+          {!readOnly && (
+            <SegmentedTabs ariaLabel="Films view" items={[{ value: "list", label: "List" }, { value: "calendar", label: "Calendar" }]} value={view} onChange={onView} />
+          )}
+        </div>
         <span role="status" className="sr-only">
           {filmIds.some((id) => !states[id] || states[id].status === "loading") ? "Loading film statuses..." : ""}
         </span>
 
-        {renderedRows.length === 0 ? (
+        {!readOnly && view === "calendar" ? (
+          <PostCalendar states={states} onOpen={onOpen} filmListVersion={filmListVersion} />
+        ) : renderedRows.length === 0 ? (
           <div className="border-t border-line py-8 text-center font-sans text-sm text-ink-soft" data-testid="films-empty">
             {readOnly ? "No films available." : "No films yet. Write an idea above to start one."}
           </div>

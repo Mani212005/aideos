@@ -21,6 +21,7 @@ import {
   type Clip,
 } from "../../src/dl/layeredSchema";
 import { shotSchema } from "../../src/dl/schema";
+import { isDerivedSubtitleId, isSoundtrackClipId } from "../../src/dl/convertFilm";
 import { editProgramSchema, type EditOp } from "./schema";
 import { errorMessage } from "../fsErrors";
 import { applyEditProgram } from "./interpreter";
@@ -215,6 +216,17 @@ export function validateEditProgram(
 
       case "move_clip": {
         if (!knownClipIds.has(op.clipId)) {
+          errors.push(`${opPrefix} referenced clipId "${op.clipId}" does not exist in timeline context`);
+        }
+        break;
+      }
+
+      case "remove_clip": {
+        if (isDerivedSubtitleId(op.clipId)) {
+          errors.push(`${opPrefix} derived subtitle clip "${op.clipId}" follows the spoken words; use hide_lane to hide subtitles or add_caption_track to resync them`);
+        } else if (op.clipId === "clip-voiceover-spine" || op.clipId === "clip-music-main" || /^clip-sfx-\d+$/.test(op.clipId) || isSoundtrackClipId(op.clipId)) {
+          errors.push(`${opPrefix} summary audio clip "${op.clipId}" cannot be deleted with remove_clip; use mute_lane or set_volume, or edit the soundtrack in design/design.json`);
+        } else if (!knownClipIds.has(op.clipId)) {
           errors.push(`${opPrefix} referenced clipId "${op.clipId}" does not exist in timeline context`);
         }
         break;

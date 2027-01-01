@@ -14,7 +14,7 @@ import { trackAgentStop } from "../agentRun/processGroup";
 import type { runSeat } from "../agentRun/seatRun";
 import type { checkFilm, CheckOutcome, Sheet } from "../filmCheck/studioCheck";
 import { filmMark } from "../filmCheck/studioCheck";
-import { AgentWrites, takeBackAfterKill } from "../filmWatch/agentWrites";
+import { AgentWrites, takeBackAfterKill, type AgentUndoResult } from "../filmWatch/agentWrites";
 import { VOICED, WorkRecord } from "../filmWatch/workRecord";
 import { autoCheckpointFilm } from "../filmVersions/store";
 import { readPackageFilm } from "../pipeline/filmStore";
@@ -674,6 +674,30 @@ export class TeamRunner {
         this.changed(task.film);
       }
       return { out, takenBack };
+    } finally {
+      busy();
+    }
+  }
+
+  /** Reverts the newest step that a running piece of work made, while no other job changes this film. */
+  async undoStep(id: string): Promise<AgentUndoResult> {
+    const task = this.find(id);
+    if (!task) throw new Error("this work is over");
+    const busy = await this.alone(task, this.deps.changeWaitMs ?? CHANGE_WAIT_MS);
+    if (typeof busy !== "function") {
+      return { ok: false, error: `Wait: the ${busy.work.job} job is changing the film right now (${busy.work.now ?? "working"}). Call this again in a moment.` };
+    }
+    try {
+      if (!task.abort || task.abort.signal.aborted) throw new Error("this work is over");
+      if (!task.writes) return { ok: false, error: "There is no earlier change from this run to undo." };
+      const holders = this.holdersOf(task);
+      for (const one of holders) (one.record ??= this.recordOf(one)).before();
+      const result = task.writes.undoLastStep();
+      if (result.ok) {
+        for (const one of holders) this.note(one);
+        this.changed(task.film);
+      }
+      return result;
     } finally {
       busy();
     }

@@ -226,7 +226,7 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
       {last && message.state === "answered" && message.choices ? (
         <div className="flex flex-col items-start gap-1.5">
           {message.choices.map((choice) => (
-            <button key={choice} type="button" onClick={() => onAnswer(choice)} className="nb-interactive rounded-lg border border-select bg-paper-2 px-3 py-2 text-left font-sans text-sm text-ink hover:bg-select-tint">{choice}</button>
+            <button key={choice} type="button" onClick={() => onAnswer(choice)} className="nb-interactive max-w-full whitespace-normal break-words rounded-lg border border-select bg-paper-2 px-3 py-2 text-left font-sans text-sm leading-snug text-ink hover:bg-select-tint">{choice}</button>
           ))}
         </div>
       ) : null}
@@ -250,6 +250,8 @@ const answersIn = ({ lead, jobs }: Wish): string[] => [lead, ...jobs].flatMap(({
 export interface FilmChatProps {
   chat: FilmChatState;
   team: FilmTeam;
+  /** Work ids whose question or maker hold is already displayed on the main Film screen, so they are not repeated in the sidebar. */
+  shownElsewhereWorkIds?: readonly string[];
   /** Opens the Fish Tank window. */
   onOpenTank: (request?: TankOpenRequest) => void;
   /** Asks whether what a piece of the team's work changed shall be taken back. */
@@ -276,7 +278,7 @@ export interface FilmChatProps {
   onClose: () => void;
 }
 
-export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport, maker, connections, onSeat, film, comments, onSee, onOpenScript, onWatch, onUndo, onRecord, onClose }: FilmChatProps) {
+export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndoWork, onWords, onExport, maker, connections, onSeat, film, comments, onSee, onOpenScript, onWatch, onUndo, onRecord, onClose }: FilmChatProps) {
   const { name, seat, trouble, connecting, missing, wish: open, asking, teamWorks, chatTone, word } = maker;
   const { busy } = chat;
   // A notice given while the team worked is gone once it stops: it may no longer be true.
@@ -418,6 +420,7 @@ export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport
                 wish={entry.wish}
                 whole={entry.wish === open || (!open && entry.wish === wishes[wishes.length - 1])}
                 busy={busy || teamWorks}
+                shownElsewhereWorkIds={shownElsewhereWorkIds}
                 connections={connections}
                 onAnswer={(work, text) => void run(team.answer(work.id, text))}
                 onAgree={(work) => void run(team.agree(work.id, work.script?.rev))}

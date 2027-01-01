@@ -103,6 +103,12 @@ const moveClipOpSchema = z.object({
   label: z.string().optional().describe("Human-readable label for this edit operation"),
 });
 
+const removeClipOpSchema = z.object({
+  op: z.literal("remove_clip"),
+  clipId: z.string().min(1).describe("ID of the clip to delete (for example a text overlay, lower third, image overlay, or standalone subtitle clip)"),
+  label: z.string().optional().describe("Human-readable label for this edit operation"),
+});
+
 const setClipSpeedOpSchema = z.object({
   op: z.literal("set_clip_speed"),
   clipId: z.string().min(1).describe("ID of the clip to retime, or 'base' for all base A/V footage"),
@@ -179,6 +185,7 @@ export const editOpSchema = z.discriminatedUnion("op", [
   splitAtOpSchema,
   holdPictureOpSchema,
   moveClipOpSchema,
+  removeClipOpSchema,
   setClipSpeedOpSchema,
   setVolumeOpSchema,
   muteLaneOpSchema,

@@ -27,7 +27,7 @@ const CAPTION_FONT_WEIGHT = 600;
  */
 export function captionsNode(film: Film, format: NativeFormat, timeline: TimedShot[], cardWords: CaptionWord[], accent: string, total: number): Node | null {
   if (filmCaptionsOff(film) || filmLaneState(film).isHidden(CONVERTED_LAYER_IDS.subtitles)) return null;
-  const words = [...captionWordsForFilm(film), ...cardWords].filter((w) => w.startFrame < total).map((w) => ({ text: w.text, startFrame: w.startFrame, endFrame: Math.min(total, w.endFrame) }));
+  const words = [...captionWordsForFilm(film), ...cardWords].filter((w) => w.startFrame < total).map((w) => ({ text: w.text, startFrame: w.startFrame, endFrame: Math.min(total, Math.max(1, w.endFrame)) }));
   if (words.length === 0) return null;
   const { width, height } = FORMAT_SIZE[format];
   const spans: Array<{ fromFrame: number; x: number; y: number; w?: number }> = [];

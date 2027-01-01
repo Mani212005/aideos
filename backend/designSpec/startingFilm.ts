@@ -19,6 +19,7 @@ function onCurrentNarration(base: Film, current: Film): Film {
   return {
     ...base,
     voiceover: current.voiceover,
+    ...(current.captions !== undefined ? { captions: current.captions } : {}),
     shots: base.shots.map((shot, i) => ({ ...shot, dur: (playing[i].to - playing[i].from) / current.fps, scriptText: current.shots[i].scriptText })),
   };
 }

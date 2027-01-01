@@ -26,6 +26,8 @@ export interface TeamCardProps {
   whole: boolean;
   /** True while something of the film is being changed, so nothing can be taken back. */
   busy: boolean;
+  /** Work ids whose question or maker hold is already shown on the main Film screen, so they are not repeated here. */
+  shownElsewhereWorkIds?: readonly string[];
   connections?: readonly Connection[];
   onAnswer: (work: Work, text: string) => void;
   /** Says yes to the film, or to going on after words the owner decided about elsewhere. */
@@ -68,17 +70,19 @@ function wordsOf(work: Work): string {
 }
 
 /** The team on one wish. */
-export function TeamCard({ filmId, wish, whole, busy, connections = [], onAnswer, onAgree, onStop, onUndo, onWatch, onInstead, onAgain, onWords, onRecord, onExport }: TeamCardProps) {
+export function TeamCard({ filmId, wish, whole, busy, shownElsewhereWorkIds, connections = [], onAnswer, onAgree, onStop, onUndo, onWatch, onInstead, onAgain, onWords, onRecord, onExport }: TeamCardProps) {
   const { lead, jobs } = wish, all = [lead, ...jobs], open = isOpen(lead);
   const elapsed = useElapsed(lead.startedAt, open);
   const took = open || !lead.startedAt || !lead.endedAt ? elapsed : (Date.parse(lead.endedAt) - Date.parse(lead.startedAt)) / 1000;
   const taken = lead.change?.undone === true, done = jobs.filter(({ state }) => state === "done").length;
-  const asks = all.filter(({ state }) => state === "needs_you");
-  const stuck = all.filter(({ state, alternatives }) => state === "waiting" && alternatives);
+  const shownElsewhere = shownElsewhereWorkIds?.length ? new Set(shownElsewhereWorkIds) : null;
+  const allAsks = all.filter(({ state }) => state === "needs_you");
+  const asks = allAsks.filter(({ id }) => !shownElsewhere?.has(id));
+  const stuck = all.filter(({ id, state, alternatives }) => state === "waiting" && alternatives && !shownElsewhere?.has(id));
   const atWork = [...jobs, lead].find(({ state }) => state === "working");
   // Only counts once nobody is at work any more: until then the Lead may still give the job again.
-  const missing = notDone(wish), short = missing !== "" && (lead.state === "done" || asks[0]?.readyToExport === true) && !taken;
-  const title = short ? "Not finished" : asks.length ? (asks[0].readyToExport ? "Your film is ready" : "Your turn")
+  const missing = notDone(wish), short = missing !== "" && (lead.state === "done" || allAsks[0]?.readyToExport === true) && !taken;
+  const title = short ? "Not finished" : allAsks.length ? (allAsks[0].readyToExport ? "Your film is ready" : "Your turn")
     : atWork ? atWork.now ?? "Thinking"
       : open ? lead.now ?? "Starts soon"
         : taken ? "Taken back" : lead.state === "done" ? "Done" : lead.state === "stopped" ? "Stopped" : "This did not work";
@@ -101,7 +105,7 @@ export function TeamCard({ filmId, wish, whole, busy, connections = [], onAnswer
               <p className="line-clamp-2 font-semibold text-ink">{title}</p>
               <p className="text-xs tabular-nums text-ink-soft">{jobs.length ? `${done} of ${jobs.length} ${jobs.length === 1 ? "job" : "jobs"} done, ` : ""}{formatTimecode(took)}</p>
             </div>
-            {open && !asks[0]?.readyToExport ? <Button size="sm" onClick={() => onStop(lead)}><Square className="h-3 w-3" aria-hidden /> Stop all</Button> : null}
+            {open && !allAsks[0]?.readyToExport ? <Button size="sm" onClick={() => onStop(lead)}><Square className="h-3 w-3" aria-hidden /> Stop all</Button> : null}
             {whole && (short || (!open && lead.state !== "done")) ? <Button size="sm" onClick={() => onAgain(short ? missing : "")} disabled={busy}><RotateCcw className="h-3 w-3" aria-hidden /> Go on</Button> : null}
             {!open ? <Result work={lead} busy={busy} onWatch={onWatch} onUndo={onUndo} /> : null}
           </div>
@@ -118,7 +122,7 @@ export function TeamCard({ filmId, wish, whole, busy, connections = [], onAnswer
       {stuck.map((work) => (
         <Ask key={work.id} job={work.job} warn title={`${JOB_LABEL[work.job]} has to wait`} text={work.now} copy="Copy the error">
           {work.alternatives!.map((other) => (
-            <Button key={`${other.id}:${other.model ?? ""}`} size="sm" tone="primary" onClick={() => onInstead(work.job, other.id, other.model)}>
+            <Button key={`${other.id}:${other.model ?? ""}`} size="sm" tone="primary" className="h-auto min-h-8 max-w-full shrink whitespace-normal break-words py-1.5 text-left leading-snug" onClick={() => onInstead(work.job, other.id, other.model)}>
               {other.label ?? `Let ${other.name} do it`}
             </Button>
           ))}
@@ -147,12 +151,12 @@ export function TeamCard({ filmId, wish, whole, busy, connections = [], onAnswer
         if (work.script) return needsReading(work) ? (
           <Ask key={work.id} job="script" title="The words are written" text={work.result ?? "Read them. Nobody draws before you say yes."} copy={work.result ? "Copy the answer" : undefined}>
             <Button size="sm" tone="primary" onClick={onWords}>Read the words</Button>
-            {work.choices?.map((choice) => <Button key={choice} size="sm" className="h-auto min-h-8 whitespace-normal py-1 text-left" onClick={() => onAnswer(work, choice)}>{choice}</Button>)}
+            {work.choices?.map((choice) => <Button key={choice} size="sm" className="h-auto min-h-8 max-w-full shrink whitespace-normal break-words py-1.5 text-left leading-snug" onClick={() => onAnswer(work, choice)}>{choice}</Button>)}
           </Ask>
         ) : <Ask key={work.id} job="script" title="New words" text={work.question} copy="Copy the answer"><Button size="sm" tone="primary" onClick={() => onAgree(work)}>Go on</Button></Ask>;
         return (
           <Ask key={work.id} job={work.job} title={`${JOB_LABEL[work.job]} asks`} text={work.question} copy="Copy the answer">
-            {work.choices?.map((choice, index) => <Button key={choice} size="sm" tone={index === 0 ? "primary" : "default"} className="h-auto min-h-8 whitespace-normal py-1 text-left" onClick={() => onAnswer(work, choice)}>{choice}</Button>)}
+            {work.choices?.map((choice, index) => <Button key={choice} size="sm" tone={index === 0 ? "primary" : "default"} className="h-auto min-h-8 max-w-full shrink whitespace-normal break-words py-1.5 text-left leading-snug" onClick={() => onAnswer(work, choice)}>{choice}</Button>)}
           </Ask>
         );
       })}
@@ -219,12 +223,12 @@ function Row({ job, works, work, busy, connections, onStop, onUndo, onWatch }: {
 // What the team needs from the owner.
 function Ask({ job, title, text, copy, warn = false, children }: { job: Job; title: string; text?: string; /** The name of the button that copies the text, when it is somebody's own words. */ copy?: string; warn?: boolean; children?: ReactNode }) {
   return (
-    <div data-testid="team-asks" className={cn("nb-row flex flex-col gap-2.5 rounded-lg border p-3.5 font-sans text-sm", warn ? "border-warn" : "border-select")}>
-      <p className="flex items-center gap-2 font-semibold text-ink"><GoldfishMini job={job} className="h-7 w-7" />{title}</p>
+    <div data-testid="team-asks" className={cn("nb-row flex min-w-0 flex-col gap-2.5 rounded-lg border p-3.5 font-sans text-sm", warn ? "border-warn" : "border-select")}>
+      <p className="flex items-center gap-2 font-semibold text-ink"><GoldfishMini job={job} className="h-7 w-7 shrink-0" />{title}</p>
       {/* The copy button stands beside the text and comes after the answers for the keyboard and screen readers. */}
-      <div className="group/copy relative flex flex-col gap-2.5 empty:hidden">
+      <div className="group/copy relative flex min-w-0 flex-col gap-2.5 empty:hidden">
         {text ? <p className={cn("whitespace-pre-line break-words text-ink", copy && "pr-7")}>{text}</p> : null}
-        <div className="flex flex-wrap gap-1.5 empty:hidden">{children}</div>
+        <div className="flex min-w-0 flex-wrap gap-1.5 empty:hidden">{children}</div>
         {text && copy ? <CopyButton text={text} label={copy} always={warn} className="-right-1 top-0" /> : null}
       </div>
     </div>
