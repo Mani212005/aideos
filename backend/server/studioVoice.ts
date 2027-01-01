@@ -82,5 +82,10 @@ export function detectProjectVoice(pkgDir: string, film: Film | null): string | 
       warnOnReadFailure(linesDir, error);
     }
   }
-  return null;
+  return brandVoiceKey(film);
+}
+
+export function brandVoiceKey(film: Film | null): string | null {
+  const voice = film?.production?.brand?.voice;
+  return voice ? mapStoredVoiceToStudioId(`${voice.provider}:${voice.id}`) : null;
 }

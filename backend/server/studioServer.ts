@@ -28,6 +28,7 @@ import { handleExportRoute } from "./routes/export";
 import { handleTestSwimRoute } from "./routes/testSwim";
 import { handleMediaRoute } from "./routes/media";
 import { handleFilmsRoute, handleProjectsRoute } from "./routes/projects";
+import { handleBrandRoute } from "../channels/routes";
 import { handleRawClipRoute } from "./routes/rawClip";
 import { handleRoomRoute } from "./routes/room";
 import { handleScriptsRoute } from "./routes/scripts";
@@ -160,6 +161,7 @@ export function setupApiMiddlewares(server: StudioServer): void {
         if (handleVoiceoverRoute(req, res, url)) return;
 
         // The channels list, a new project and the active film (backend/server/routes/projects.ts). An unanswered /api/active-film request goes on.
+        if (handleBrandRoute(req, res, url)) return;
         if (handleProjectsRoute(req, res, url)) return;
 
         // The soundtrack rebuild route (backend/server/routes/design.ts).

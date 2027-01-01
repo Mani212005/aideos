@@ -5,6 +5,7 @@
  */
 
 import { z } from "zod";
+import { filmBrand } from "./brand";
 
 export const filmDirectionSchema = z.enum(["canvas", "cinema"]);
 export type FilmDirection = z.infer<typeof filmDirectionSchema>;
@@ -108,6 +109,7 @@ export function singleAccentPalette(film: {
 }
 
 export const productionControlsSchema = z.strictObject({
+  brand: filmBrand.optional(),
   ...ruleSettingsShape,
   direction: filmDirectionSchema.optional(),
   timeSource: z.discriminatedUnion("kind", [

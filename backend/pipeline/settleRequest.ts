@@ -157,7 +157,7 @@ export function settleProductionRequest(request: ProductionRequest): SettledProd
     answers && request.speed !== undefined
       ? productionControlsSchema.parse({ ...settledInput, narrationRate: request.speed })
       : settledInput,
-    { manifestFps },
+    { manifestFps, resumeSlug: resume ? slug : undefined },
   );
   warnings.push(...ruleNotes);
   if (request.production?.narrator && !(answers && request.production.narrator === controls?.narrator)) {
@@ -184,7 +184,7 @@ export function settleProductionRequest(request: ProductionRequest): SettledProd
   const authoredTiming = production?.timeSource?.kind === "shots" ? production.timeSource.seconds : undefined;
   const { backend: effectiveTtsBackend, voice: effectiveVoice, notice: voiceNotice } = voiceForVision(vision, {
     named: { backend: request.ttsBackend, voice: request.voice },
-    fromChannel: { backend: channelDefaults?.ttsBackend, voice: channelDefaults?.voice },
+    fromChannel: production?.brand?.voice ? { backend: production.brand.voice.provider, voice: production.brand.voice.id } : { backend: channelDefaults?.ttsBackend, voice: channelDefaults?.voice },
     silent: authoredTiming !== undefined,
   });
   if (voiceNotice) warnings.push(voiceNotice);

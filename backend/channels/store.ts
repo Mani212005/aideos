@@ -72,7 +72,7 @@ export function resolveChannelProfilePath(slug: string): string {
 }
 
 // Reads one channel file as written and as checked, enforcing slug match.
-function readChannelProfile(slug: string) {
+export function readChannelProfile(slug: string) {
   const valid = assertValidChannelSlug(slug);
   const filePath = resolveChannelProfilePath(valid);
   if (!fs.existsSync(filePath)) {

@@ -6,9 +6,10 @@
  * Used by: the look, design, Cinema and reel briefs, backend/designSpec/designer.ts, backend/pipeline/director.ts and backend/agentBridge/contextBuilder.ts.
  */
 
-import { YOU_DECIDE, visionText } from "../src/vision";
+import { NO_CHANNEL, YOU_DECIDE, visionText } from "../src/vision";
 import { rulesText } from "./channels/rules";
-import { filmRules, notAskedText, startedBefore } from "./filmSettings";
+import { loadChannelProfile } from "./channels/store";
+import { filmBrandDefaults, filmRules, notAskedText, startedBefore } from "./filmSettings";
 import { ownerStoryboardBriefText } from "./storyboard/ownerStoryboard";
 import { readVision } from "./vision/store";
 
@@ -23,9 +24,10 @@ function filmContext(slug: string): FilmContext {
   const answers = readVision(slug)?.answers;
   if (!answers) return { vision: "", channelRules: "" };
   const rules = filmRules(answers);
+  const brand = filmBrandDefaults(answers.channel === NO_CHANNEL ? null : loadChannelProfile(answers.channel), slug);
   return {
     vision: `The owner's own answers for this film. Every creative choice serves them. Where one says "${YOU_DECIDE}", choose on purpose and say why.\n\n${visionText(answers)}`,
-    channelRules: [rulesText(rules) || "This channel has no rules. Everything is open.", startedBefore(slug) ? "" : notAskedText(rules)].filter(Boolean).join("\n\n"),
+    channelRules: [brand ? `Optional brand facts for this film (advisory only): ${JSON.stringify(brand)}` : "", rulesText(rules) || "This channel has no rules. Everything is open.", startedBefore(slug) ? "" : notAskedText(rules)].filter(Boolean).join("\n\n"),
   };
 }
 

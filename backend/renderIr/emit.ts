@@ -42,7 +42,7 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   const theme = BACKGROUND_THEMES[film.theme?.background ?? "paper-white"] ?? BACKGROUND_THEMES["paper-white"];
   const tokens = tokensFor(theme);
   const layout = layoutFor(width, height);
-  const accent = rgbHex(film.accent ?? PALETTE.accent);
+  const accent = rgbHex(film.accent ?? film.production?.brand?.colours?.accent ?? PALETTE.accent);
   const fps = film.fps;
   const timeline = buildTimeline(film);
   const delivery = deliveryTimeline(film, format, { timeline });
@@ -219,8 +219,8 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
 
   // The compulsory end card over the held stage.
   if (card) {
-    const copy = DELIVERY_CONFIG.endCard;
-    const handle = (input.endCardHandle ?? copy.handle).trim();
+    const copy = { ...DELIVERY_CONFIG.endCard, ...film.production?.brand?.endCard };
+    const handle = (film.production?.brand?.endCard?.handle ?? input.endCardHandle ?? copy.handle).trim();
     const geo = getEndCardLayout({ format, width, height, hasHandle: handle.length > 0, headline: copy.headline });
     overlay.push({
       kind: "endCard",

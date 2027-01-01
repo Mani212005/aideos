@@ -36,7 +36,7 @@ import { isLocalStudioPage, isOwnerClick } from "../../studioApiGuard";
 import { getVideosDir } from "../../videoPackageLoader";
 import { SAFE_ID as FILM_ID } from "../../studioRequest";
 import { readBody, sendJson } from "../http";
-import { DEFAULT_VOICE_KEY, filmNarrationRate } from "../studioVoice";
+import { brandVoiceKey, DEFAULT_VOICE_KEY, filmNarrationRate } from "../studioVoice";
 import { recordStudioLines } from "./voiceoverLines";
 
 /** The film as it is after it was timed to the new voice, or the answer to give when it could not be: then the old voice is put back. */
@@ -135,7 +135,7 @@ const OUT_FILENAME = 'voiceover.wav';
 
 /** Checks the request: the answer to give when it is refused (a bad id, no words, a title leak, no narration, the owner's own recording), else the request to carry out. */
 function readVoiceoverRequest(body: unknown, videosDir: string): { answer: Answer } | { request: VoiceoverRequest } {
-  const { script, voice = DEFAULT_VOICE_KEY, projectId, format: rawFormat, spokenTextOverride, language: requestedLanguage } = (body as GenerateVoiceoverBody | null) || {};
+  const { script, voice: chosenVoice, projectId, format: rawFormat, spokenTextOverride, language: requestedLanguage } = (body as GenerateVoiceoverBody | null) || {};
   const format: "long" | "reel" = rawFormat === "reel" ? "reel" : "long";
   if (!projectId || !FILM_ID.test(projectId)) {
     return { answer: { status: 400, body: { error: `Invalid project ID: "${projectId}"` } } };
@@ -144,6 +144,7 @@ function readVoiceoverRequest(body: unknown, videosDir: string): { answer: Answe
     return { answer: { status: 400, body: { error: 'Script text or spoken words are required to generate voiceover.' } } };
   }
 
+  const voice = chosenVoice ?? brandVoiceKey(readStoredFilm(projectId)?.film ?? null) ?? DEFAULT_VOICE_KEY;
   const intake = checkVoiceoverIntake(script || '');
   const { intakeNotices } = intake;
   if (!intake.ok) {

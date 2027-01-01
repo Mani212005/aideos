@@ -87,9 +87,6 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
         vision,
         storyboard,
       } = (body as NewProjectBody | null) || {};
-      // The theme and accent chosen in the dialog bind the project: every film below carries them.
-      const filmTheme = newProjectFilmTheme(chosenTheme, chosenAccent);
-      const accent = filmTheme.accent;
 
       if (!title || !title.trim()) {
         sendJson(res, 400, { error: 'Project title is required.' });
@@ -136,9 +133,13 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
       // A film asked for in one shape is made in that one, so it has one script and one recording.
       const oneFormat = askedFormat(answers);
       // The first film: compiled from the story, or one title shot when the story is under the minimum film length (backend/newProjectFilm.ts).
+      const production = settleFilm(answers, oneFormat && { formats: [oneFormat] }).controls;
+      const filmTheme = newProjectFilmTheme(chosenTheme, chosenAccent);
+      const accent = chosenAccent ? filmTheme.accent : production?.brand?.colours?.accent ?? filmTheme.accent;
+      filmTheme.accent = accent;
       const built: Film = {
         ...buildNewProjectFilm({ id: cleanId, title: title.trim(), accent, theme: filmTheme, storyScript, autoCompile: Boolean(autoCompile) }),
-        production: settleFilm(answers, oneFormat && { formats: [oneFormat] }).controls,
+        production,
       };
       const newFilm = answers.voice === "no-voice" ? withoutVoice(built) : built;
 
