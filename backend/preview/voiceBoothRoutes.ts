@@ -284,7 +284,7 @@ export function handleVoiceBoothRoute(
         const team = readyForTeam
           ? await runner.startWithAcceptedVoice(payload.filmId, attached.takeKind, (film, shape) => shapeTakeOf(film, shape, { recogniser: deps.recogniser }))
           : { started: false, continued: false };
-        if (!team.continued && !team.started) runner.reconsider(payload.filmId);
+        if (!team.continued) runner.reconsider(payload.filmId);
         deps.sendJson(res, 200, {
           ...attached,
           ...(team.continued ? { teamGoesOn: true } : {}),

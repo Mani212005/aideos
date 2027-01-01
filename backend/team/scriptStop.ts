@@ -24,6 +24,7 @@ const QUESTION: Record<ScriptStop["needs"], string> = {
   recording: "The script is ready. Your own voice speaks this film, so please record these lines; then the team goes on. Or say what should change.",
   nothing: "The script is ready. Shall the team go on with it, or what should change?",
 };
+const WIDE_WAITS = "Your Short has its voice. The wide film waits for your recording of its lines; then the team makes it.";
 const RECORDED = "You have recorded this film. Take your recording, and the team goes on with it.";
 const OFFERED = "New words wait in the chat, each with its own button. When you have decided, shall the team go on, or what should change?";
 
@@ -44,38 +45,46 @@ export function markVoiceless(filmId: string): void {
   writeFilm(filmId, withoutVoice(stored.film), { owner: false, baseRev: stored.rev });
 }
 
-/** Looks how the script of a film stands now. */
-export function scriptStop(filmId: string): ScriptStop {
+/**
+ * Looks how the script of a film stands now, for the wish that makes one shape of it; without one, for the film itself. A film
+ * wanted in both shapes never goes on to its wide film on the Short's voice alone.
+ */
+export function scriptStop(filmId: string, shape: "long" | "reel" = "long"): ScriptStop {
   const pkgDir = packageDir(filmId), film = readPackageFilm(filmId), script = readScriptText(pkgDir);
   const rev = scriptMark(script);
   const hasDesign = film !== null && isDesigned(film);
   // Without a film there is only an idea, and a film that asked for no voice waits for none.
   if (!film || film.production?.voice === "off" || askedForNoVoice(filmId, film)) return { rev, needs: "nothing", hasDesign, spoken: false };
-  const waiting = recordedTakes(pkgDir), takes = waiting.length ? { takes: waiting } : {};
+  const waiting = recordedTakes(pkgDir);
   const reelFilm = readReelFilm(filmId);
   const shortOnly = film.production?.formats?.length === 1 && film.production.formats[0] === "reel";
   const shortRecorded = Boolean(reelFilm?.voiceover?.src) && (ownVoiceState(pkgDir, "short") !== null || shortOnly);
   const shortHasDesign = Boolean(reelFilm && isDesigned(reelFilm));
   const voiced = hasVoice(filmId), unspoken = voiced ? unspokenLines(filmId) : [], spoken = voiced && unspoken.length === 0;
-  if (shortOnly && shortRecorded) return { rev, needs: "nothing", hasDesign: shortHasDesign, spoken: true };
+  if (shortRecorded && (shortOnly || shape === "reel")) return { rev, needs: "nothing", hasDesign: shortHasDesign, spoken: true };
+  // The Short's recordings are no help to a wide film once the Short has its voice.
+  const wide = shortRecorded ? (waiting.filter(({ id }) => !id.startsWith("short-"))) : waiting;
+  const takes = wide.length ? { takes: wide } : {};
   if (ownVoiceState(pkgDir) || ownVoiceState(pkgDir, "short") || film.production?.narrator === "owner") {
-    if (shortRecorded) return { rev, needs: "nothing", hasDesign: shortOnly ? shortHasDesign : hasDesign, spoken: true };
     const lines = linesToRecord(pkgDir, scriptLines(script)).map(({ text }) => text);
-    if (spoken && lines.length === 0) return { rev, needs: "nothing", hasDesign, spoken };
-    return { rev, needs: "recording", hasDesign, spoken, ...(lines.length ? { lines } : {}), ...takes };
+    // A wide film that speaks with a voice the owner chose for it is not asked for a recording because its Short has one.
+    const chosen = film.production?.narrator !== "owner" && !ownVoiceState(pkgDir);
+    if (spoken && (chosen || lines.length === 0)) return { rev, needs: "nothing", hasDesign, spoken };
+    return { rev, needs: "recording", hasDesign, spoken, ...(lines.length ? { lines } : {}), ...takes, ...(shortRecorded ? { shortSpoken: true as const } : {}) };
   }
   return spoken ? { rev, needs: "nothing", hasDesign, spoken } : { rev, needs: "voice", hasDesign, spoken, ...(unspoken.length ? { lines: unspoken } : {}), ...takes };
 }
 
 /** The question that belongs to it. */
-export function scriptQuestion({ needs, spoken, takes }: ScriptStop): string {
+export function scriptQuestion({ needs, spoken, takes, shortSpoken }: ScriptStop): string {
   if (takes) return RECORDED;
+  if (shortSpoken) return WIDE_WAITS;
   return needs === "nothing" && spoken ? OFFERED : QUESTION[needs];
 }
 
 /** What a Lead has to know about recordings that wait, so it never asks for what is there already; empty when none do. */
-export function recordingsNote(filmId: string): string {
-  const { takes } = scriptStop(filmId);
+export function recordingsNote(filmId: string, shape?: "long" | "reel"): string {
+  const { takes } = scriptStop(filmId, shape);
   if (!takes) return "";
   const list = takes.map(({ at, sec, heard }) => `- ${new Date(at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}, ${sec} seconds${heard ? `, begins "${heard}"` : ""}`).join("\n");
   return `The owner has recorded this film already. These recordings are here and no voice of the film uses them yet, newest first:\n${list}\nNever ask them to record again, and do not have the words written again unless they ask for other words. When you end your turn, the Studio shows them these recordings in this conversation with a button that takes one; you are called again when the film speaks with it. Until then nobody draws or moves anything.`;

@@ -85,6 +85,8 @@ export interface ScriptStop {
   lines?: string[];
   /** The owner's recordings that wait to be used for it, newest first; only while a voice is missing. */
   takes?: RecordedTake[];
+  /** The Short has its voice and the wide film of the same wish still waits for its recording. */
+  shortSpoken?: true;
 }
 
 /** One piece of work somebody of the team has. */

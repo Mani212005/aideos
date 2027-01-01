@@ -137,6 +137,12 @@ export function TeamCard({ filmId, wish, whole, busy, connections = [], onAnswer
             <TakeRecording filmId={filmId} takes={work.script.takes} onRecordAgain={onRecord} onTaken={onWords} />
           </Ask>
         );
+        if (work.script?.shortSpoken) return (
+          <Ask key={work.id} job="script" title="The wide film waits for your recording" text={work.question}>
+            <Button size="sm" tone="primary" onClick={onRecord}>Record it</Button>
+            <Button size="sm" tone="ghost" onClick={onWords}>Read the words</Button>
+          </Ask>
+        );
         // What the Lead last said or asked stands with the words.
         if (work.script) return needsReading(work) ? (
           <Ask key={work.id} job="script" title="The words are written" text={work.result ?? "Read them. Nobody draws before you say yes."} copy={work.result ? "Copy the answer" : undefined}>

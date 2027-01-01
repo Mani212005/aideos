@@ -324,3 +324,29 @@ test("a newest take that says nothing of the script is listed last and refused, 
   assert.equal(fs.existsSync(path.join(folder, "reel", "voiceover.wav")), false);
   assert.equal(runner.list(filmId).length, 0);
 });
+
+test("only the Short recorded on a film of both shapes: the Short is made with its voice and the wide film waits for its own", async (t) => {
+  const filmId = "only-short-recorded";
+  const { folder, runner, give, until, turns } = await teamDesk(t, filmId, { prompt: jobPrompt });
+  makeBothShapes(filmId, folder);
+  seedSilentTake(folder, "short-20261230T170000Z-aaa111", SHORT_LINES);
+  const lead = await give(undefined, "Let the team make my film");
+  lead.turn.end("Done.");
+  await until((all) => all[0].state === "needs_you");
+
+  const res = await callAttach({ filmId, takeId: "short-20261230T170000Z-aaa111", asSpoken: true }, runner);
+  assert.equal(res.body.teamStarted, true);
+  assert.equal(res.body.teamGoesOn, undefined);
+  const made = await until((all) => all.length === 2 && all[1].state === "working");
+  assert.deepEqual([made[0].state, made[0].script?.needs, made[0].script?.takes, made[1].makes], ["needs_you", "recording", undefined, "reel"]);
+  const picture = await turns[1].call("aideos_give_job", { filmId, job: "pictures", what: "draw the Short" });
+  assert.equal(picture.isError, false, picture.text);
+  turns[1].end("Pictures started.");
+  await until((all) => all.some((work) => work.job === "pictures" && work.state === "working"));
+  assert.equal(fs.existsSync(path.join(folder, "voiceover.wav")), false);
+  assert.match(made[0].question!, /wide film waits for your recording/);
+  runner.stopAll(filmId);
+  await until((all) => all.every((work) => work.state === "stopped"));
+
+  assert.equal(scriptStop(filmId).needs, "recording");
+});
