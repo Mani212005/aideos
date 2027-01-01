@@ -4,6 +4,7 @@
  * Used by: backend/team/storyboardStop.ts, backend/mcp/storyboardTools.ts, backend/server/routes/storyboard.ts, backend/server/routes/projects.ts, backend/filmContext.ts, backend/team/jobPrompt.ts, backend/studioChat/prompt.ts.
  */
 
+import { pictureDirection } from "../pictures/trace/look";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -690,7 +691,8 @@ export function storyboardBriefText(filmId: string, format: StoryboardFormat): s
       ? "Keep the main subject inside x 60..660, y 140..1020 (clear of the bottom caption band and edges)."
       : "Keep the main subject inside x 80..1200, y 60..580 (clear of the bottom caption band and edges).";
 
-  return `# Storyboard Brief: ${title} (${filmId}, ${shapeLabel})
+  const direction = pictureDirection(film?.production?.brand);
+  return `# Storyboard Brief: ${title} (${filmId}, ${shapeLabel})${direction ? "\n\n" + direction : ""}
 
 ## Goal
 Draw one clear, visual storyboard picture for each important moment of the script (usually 6 to 16 pictures). Call \`aideos_write_storyboard_frame\` for each picture in order, then call \`aideos_finish_storyboard\` and stop so the owner can review the sheet.

@@ -4,6 +4,8 @@
  * Used by: backend/server/routes/testSwim.ts, backend/agentRun/mcpRoute.ts, backend/filmCheck/testSwim.test.ts.
  */
 
+import { readFilm } from "../pipeline/filmStore";
+import { pictureDirection } from "../pictures/trace/look";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -208,6 +210,7 @@ async function defaultRunStillsAgent(input: {
   const times = seconds.map((s) => `${Math.floor(s / 60)}:${String(Math.round(s) % 60).padStart(2, "0")}`).join(", ");
   const prompt = [
     `Inspect the 24 stills contact sheet at ${sheetPath} for film "${filmId}" (${format}).`,
+    ...[pictureDirection(readFilm(filmId)?.production?.brand)].filter(Boolean),
     `Stills in reading order are at: ${times}.`,
     `This review is strictly read-only. Never edit or write any files.`,
     `Measured checks (captions, overlaps, camera, audio sync, export gate) already ran on this Mac.`,

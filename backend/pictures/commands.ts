@@ -1,5 +1,5 @@
 /**
- * File Description: Registers the `aideos pictures status|add|takes|pin-take|exhibit` commands of the illustrated stage; each command loads its implementation only when it runs. Nothing here generates an image or calls an image service.
+ * File Description: Registers the `aideos pictures status|add|takes|pin-take|exhibit` commands of the illustrated stage; each command loads its implementation only when it runs. The trace command draws locally with Metal.
  * Inputs and outputs: CLI arguments (a film id, a picture or exhibit id, a PNG file) -> the cache or exhibit entry written, and a status table or summary on stdout.
  * Used by: backend/cli.ts, bin/aideos (`aideos pictures status|add|takes|pin-take|exhibit`).
  */
@@ -10,6 +10,24 @@ import type { Command } from "commander";
 
 /** Registers `pictures-status`, `pictures-add` and `pictures-exhibit` on the backend CLI. */
 export function registerPictureCommands(program: Command): void {
+  program
+    .command("pictures-trace")
+    .description("Draw visuals/<scene>.metal as a PNG in the film. Use --example for source and camera JSON.")
+    .argument("<film>").argument("<scene>")
+    .option("--camera <json>", "eye, target, aspect, lights, params and sampling controls")
+    .option("--example", "draw the bundled beacon and save its scene in the film")
+    .option("--atlas <name>", "sample visuals/<name>.png with picture(uv) in mat")
+    .option("--draft", "quarter size, at most six samples")
+    .action(async (filmId: string, scene: string, options: { atlas?: string; camera?: string; draft?: boolean; example?: boolean }) => {
+      const { beaconExample, tracePicture } = await import("./trace/render");
+      const example = options.example ? beaconExample() : undefined;
+      let camera: unknown = example?.camera;
+      if (options.camera) {
+        try { camera = JSON.parse(options.camera); } catch { throw new Error("Give --camera as one JSON object."); }
+      }
+      const result = await tracePicture({ filmId, scene, camera, atlas: options.atlas, source: example?.source, draft: options.draft });
+      console.log(JSON.stringify({ ...result, camera }, null, 2));
+    });
   program
     .command("pictures-exhibit")
     .description("Store an original local PNG with its source record, and print the sha256 pin for design.json exhibits")

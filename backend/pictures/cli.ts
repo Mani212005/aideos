@@ -96,6 +96,7 @@ export interface AddPictureResult {
 /** Stores a PNG made elsewhere as the picture `pictureId` of a film, and pins it when asked; a failed pin leaves the image stored and is reported in `pinError`. */
 export function addPicture(film: string, pictureId: string, file: string, options: PictureHandover): AddPictureResult {
   const { pkg, designFile, raw, request } = declaredPicture(film, pictureId);
+  if (request.tool === "aideos-metal") throw new Error("Use aideos_trace_picture or aideos pictures trace to draw Metal pictures.");
   if (options.tool !== undefined && options.tool.trim() !== request.tool) {
     throw new Error(`the design declares the tool "${request.tool}" for picture "${pictureId}", not "${options.tool.trim()}"; the tool is part of the picture's fingerprint, so name the real tool in design.json (pictures.tool, or the picture's own "tool") and add the picture again`);
   }

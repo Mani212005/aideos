@@ -22,12 +22,12 @@ test("Tools of a job: only its own ones, and only while it works", async (t) => 
     await until((all) => all.some((one) => one.id === work.id && one.state === "done"));
     assert.equal((await rpc(turn.mcpUrl, "tools/list")).status, 403, "work that is over has no tools");
   }
-  const changing = ["aideos_write_file", "aideos_design_build", "aideos_edit_film", "aideos_add_picture", "aideos_add_clip", "aideos_pin_take"];
+  const changing = ["aideos_write_file", "aideos_design_build", "aideos_edit_film", "aideos_add_picture", "aideos_trace_picture", "aideos_add_clip", "aideos_pin_take"];
   const changes = Object.fromEntries(Object.entries(has).map(([job, tools]) => [job, changing.filter((name) => tools.includes(name))]));
   assert.deepEqual(changes, {
     orchestrator: [],
     script: [],
-    pictures: ["aideos_write_file", "aideos_design_build", "aideos_add_picture", "aideos_add_clip", "aideos_pin_take"],
+    pictures: ["aideos_write_file", "aideos_design_build", "aideos_add_picture", "aideos_trace_picture", "aideos_add_clip", "aideos_pin_take"],
     flow: ["aideos_write_file", "aideos_design_build", "aideos_edit_film"],
     review: [],
   });

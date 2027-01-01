@@ -65,6 +65,7 @@ const DOING: Record<string, string> = {
   aideos_change_file: "Changing the picture",
   aideos_write_file: "Drawing",
   aideos_design_build: "Building the film",
+  aideos_trace_picture: "Drawing in Cinematic 3D",
   aideos_add_picture: "Adding the picture",
   aideos_list_takes: "Looking at earlier tries",
   aideos_pin_take: "Choosing the picture",

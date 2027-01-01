@@ -9,13 +9,14 @@
  * Used by: backend/mcp/server.ts, backend/mcp/chatTools.ts.
  */
 
+import { beaconExample, scenePath, tracePicture } from "../pictures/trace/render";
 import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic } from "../fsAtomic";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Film } from "../../src/dl/schema";
-import { changeFilm, FILM_ID, readFilm, VIDEOS_DIR } from "../pipeline/filmStore";
+import { changeFilm, FILM_ID, packageDir, readFilm, VIDEOS_DIR } from "../pipeline/filmStore";
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
 import { parseSvgDocument, repeatedSvgIds } from "../../src/dl/scene/svgDocument";
 import { validateSceneWithNodeAssets } from "../scene/validateSceneNode";
@@ -29,7 +30,7 @@ import type { StoryboardFormat } from "../../src/storyboard/storyboardTypes";
 import { storyboardBuildRefusal } from "../team/storyboardStop";
 import { readVision } from "../vision/store";
 import { YOU_DECIDE } from "../../src/vision";
-import { reply } from "./reply";
+import { guarded, reply } from "./reply";
 
 // The ids a drawing uses more than once. A drawing that cannot be read is left to the checks that already judge it.
 function repeatedIdsOf(svg: string): string[] {
@@ -41,7 +42,7 @@ function repeatedIdsOf(svg: string): string[] {
 }
 
 /** Files an agent may read inside a film package. */
-export const READABLE = /^(cinema\/BRIEF\.md|(?:reel\/)?cinema\/manifest\.json|reel\/(REEL_BRIEF\.md|cut\.json|script\.md|film\.json|voiceover_words\.json)|script\.md|voiceover_words\.json|vision\.json|design\/(design|look|status|visual-choices|base-film)\.json|design\/(BRIEF|LOOK_BRIEF|LOOK)\.md|visuals\/[a-z0-9-]+\.svg|film\.json)$/;
+export const READABLE = /^(cinema\/BRIEF\.md|(?:reel\/)?cinema\/manifest\.json|reel\/(REEL_BRIEF\.md|cut\.json|script\.md|film\.json|voiceover_words\.json)|script\.md|voiceover_words\.json|vision\.json|design\/(design|look|status|visual-choices|base-film)\.json|design\/(BRIEF|LOOK_BRIEF|LOOK)\.md|visuals\/[a-z0-9-]+\.(?:svg|metal)|film\.json)$/;
 /** Files an agent may write inside a film package. */
 export const WRITABLE = /^((?:reel\/)?cinema\/manifest\.json|design\/(design|look)\.json|visuals\/[a-z0-9-]+\.svg)$/;
 /** Largest file an agent may write. */
@@ -64,6 +65,7 @@ export function resolveFilmFile(filmId: string, rel: string, rule: RegExp): stri
   if (!FILM_ID.test(filmId)) throw new Error(`"${filmId}" is not a film id`);
   const clean = rel.replace(/^\.?\//, "");
   if (!rule.test(clean)) throw new Error(`"${rel}" is not a file this tool may touch (allowed: ${rule.source})`);
+  if (clean.endsWith(".metal")) return scenePath(filmId, path.basename(clean, ".metal"));
   const pkg = path.join(VIDEOS_DIR, filmId);
   if (!fs.existsSync(path.join(pkg, "film.json")) && !fs.existsSync(path.join(pkg, "cinema/BRIEF.md"))) throw new Error(`there is no film "${filmId}"`);
   return path.join(pkg, clean);
@@ -107,6 +109,29 @@ export function writeDesignFile(filmId: string, rel: string, contents: string): 
 
 /** Registers the design tools on a server. */
 export function registerDesignTools(server: McpServer, options: DesignToolOptions = {}): void {
+  server.registerTool(
+    "aideos_trace_picture",
+    {
+      title: "Draw a Cinematic 3D picture",
+      description: "Draw a Metal scene in visuals/<scene>.metal. With example:true get source and a camera to adapt. Supply source once per change. Inspect the result, then merge pictures.items into design.json with unique ids. Drafts are quarter size.",
+      inputSchema: {
+        filmId: z.string(), example: z.boolean().optional(), scene: z.string().optional(),
+        source: z.string().max(65536).optional(), camera: z.record(z.string(), z.unknown()).optional(),
+        atlas: z.string().optional().describe("Read visuals/<atlas>.png using picture(uv) in mat"), draft: z.boolean().optional(),
+      },
+    },
+    args => guarded(async () => {
+      if (args.example) return reply(JSON.stringify(beaconExample()));
+      if (!args.scene) throw new Error("Give a scene name, or use example:true.");
+      const result = await tracePicture({ ...args, scene: args.scene, camera: args.camera });
+      const sharp = (await import("sharp")).default;
+      const thumbnail = await sharp(path.join(packageDir(args.filmId), result.file)).resize({
+        width: 720, height: 720, fit: "inside", withoutEnlargement: true,
+      }).png().toBuffer();
+      return reply([{ type: "text", text: JSON.stringify(result) }, { type: "image", data: thumbnail.toString("base64"), mimeType: "image/png" }]);
+    }),
+  );
+
   // Cuts a reply that is too long for the agent and says how to read on in the film's file `rel`.
   const capped = (rel: string, contents: string): string => {
     const totalBytes = Buffer.byteLength(contents, "utf8");

@@ -157,8 +157,8 @@ const REMOTE_INSTRUCTIONS =
   "work only through these tools. Call aideos_toolbox first: it lists every creative tool you have. To design a film: aideos_look_brief, write design/look.json, call aideos_look_check, " +
   "then aideos_design_brief and aideos_write_file for design/design.json " +
   "and visuals/<name>.svg, then aideos_design_build until it prints PASS, and aideos_design_check to review. " +
-  "Report progress with aideos_report_step. For a shot film, aideos_prompt_pack gives the image and video prompts to run on your own tools. If a design needs pictures or a shot needs a clip, make them with your own image and video tools " +
-  "(aideos never generates them) and hand each file over with aideos_add_picture or aideos_add_clip, with its prompt, tool and take; " +
+  "Report progress with aideos_report_step. For a shot film, aideos_prompt_pack gives the image and video prompts to run on your own tools. For Cinematic 3D use aideos_trace_picture. For external pictures and clips, use your own image and video tools " +
+  "and hand each file over with aideos_add_picture or aideos_add_clip, with its prompt, tool and take; " +
   "aideos_list_takes lists the takes and aideos_pin_take chooses the one the film uses. The task ends when you stop.";
 
 /** Builds the server and registers every tool on it. */
@@ -179,12 +179,12 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         "status needs_look, read design/LOOK_BRIEF.md, write design/look.json with aideos_write_file, " +
         "call aideos_look_check, then call aideos_produce_film again with the same slug. If status " +
         "is needs_design, read design/BRIEF.md, write design/design.json and its SVGs, build the design, " +
-        "then call aideos_produce_film again with the same slug. Aideos never generates pictures or video: make them with your own native image and video tools and hand each file over " +
+        "then call aideos_produce_film again with the same slug. For Cinematic 3D use aideos_trace_picture. For external pictures or video, make them with your own native image and video tools and hand each file over " +
         "with aideos_add_picture or aideos_add_clip (with its prompt, tool and take), list the takes with aideos_list_takes and choose one with aideos_pin_take. To lay out a shot's composition for your own image tool, " +
         "write a grey-box blocking scene, call aideos_blocking_check then aideos_blocking_render, and give the reference PNGs it writes " +
         "to your own image tool; aideos never calls an image service itself. For a shot film made with your own image and video tools, " +
         "aideos_prompt_pack returns the per-shot image prompts, video prompts (with a SOUND RULE and timed AUDIO lines) and a take log skeleton; " +
-        "aideos never generates pictures or video itself.",
+        "aideos never calls a paid image or video service.",
     },
   );
 

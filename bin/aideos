@@ -84,7 +84,7 @@ run_backend() {
 case "${1:-}" in
   review|gate|study|compare|verdict|all-check|cinema|channel|youtube|approval|delete|restore|deleted|vision|toolbox|voice-clean|voice-polish|voice-setup|beat) ;;
   design) case "${2:-}" in check|build|brief) ;; *) load_channel ;; esac ;;
-  pictures) case "${2:-}" in status|add|takes|pin-take|exhibit) ;; *) load_channel ;; esac ;;
+  pictures) case "${2:-}" in status|add|takes|pin-take|exhibit|trace) ;; *) load_channel ;; esac ;;
   blocking) case "${2:-}" in check|render) ;; *) load_channel ;; esac ;;
   assets) case "${2:-}" in add|list|retire|rights|tag|consent|previews) ;; *) load_channel ;; esac ;;
   clips) case "${2:-}" in add|list|pin) ;; *) load_channel ;; esac ;;
@@ -244,7 +244,7 @@ if [ "$#" -gt 0 ]; then
       SUB="${1:-}"
       shift || true
       case "$SUB" in
-        status|add|takes|pin-take|exhibit)
+        status|add|takes|pin-take|exhibit|trace)
           run_backend "pictures-$SUB" "$@"
           ;;
         *)
@@ -252,6 +252,7 @@ if [ "$#" -gt 0 ]; then
           echo "       aideos pictures add <film> <picture> <file.png> --seconds <s> [--pin] [--replace] [--model <m>] [--seed <s>] [--take <n>]" >&2
           echo "       aideos pictures takes <film> <picture>" >&2
           echo "       aideos pictures pin-take <film> <picture> <take>" >&2
+          echo "       aideos pictures trace --help" >&2
           echo "       aideos pictures exhibit --help" >&2
           exit 1
           ;;
@@ -436,6 +437,7 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos reel brief|check|build <film> Write, check or build a condensed reel narration cut"
       echo "  aideos design check|brief|build <film>  Check, brief or build a film's bespoke design (aideos design --help)"
       echo "  aideos pictures status|add <film>  List a film's generated pictures, or store one made on the Mac"
+      echo "  aideos pictures trace <film>       Draw a Cinematic 3D scene with Metal"
       echo "  aideos pictures exhibit <film>     Store a local original PNG and its source record"
       echo "  aideos blocking check|render <scene.json>  Check or render a grey-box blocking scene to reference frames for your own image tool (docs/BLOCKING.md)"
       echo "  aideos clips add|list|pin <film>   Hand over a clip your agent made with its own video tool as a take of a shot, list the takes, pin the one the film plays"
