@@ -1,0 +1,569 @@
+/**
+ * File Description: Unit and integration tests for the visual storyboard step between voice and filming: SVG safety/quality/rasterization, legacy/designed/raw-clip exemptions, per-shape wide/tall independence, byte-for-byte revision locking, 2-failure owner-only skip, non-destructive stale-line detection, voice-off script timing, owner-click HTTP guards, restart recovery, and TeamRunner enforcement.
+ * Inputs and outputs: synthetic SVG strings, isolated fixture film packages, HTTP requests, and stubbed TeamRunner turns -> assertions covering all storyboard rules.
+ * Used by: npm test (backend/**\/*.test.ts).
+ */
+
+import "../testSupport/fixtureVideosDir";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
+import { Readable } from "node:stream";
+import test from "node:test";
+import { filmContextText } from "../filmContext";
+import { buildNewProjectFilm } from "../newProjectFilm";
+import { packageDir, readStoredFilm, writeFilm } from "../pipeline/filmStore";
+import { writeReelFilm } from "../reelCut/store";
+import { handleStoryboardRoute } from "../server/routes/storyboard";
+import { sha256Hex } from "../sha256";
+import { storyboardQuestion, storyboardStop } from "../team/storyboardStop";
+import { TeamRefusal } from "../team/teamStore";
+import { TeamRunner } from "../team/teamRunner";
+import { jobPrompt } from "../team/jobPrompt";
+import { teamDesk } from "../testSupport/teamDesk";
+import { parseOwnerStoryboardUploads, saveOwnerStoryboard } from "./ownerStoryboard";
+import {
+  approveStoryboard,
+  beginStoryboardDraw,
+  enableStoryboardGate,
+  finishStoryboardDraw,
+  readStoryboard,
+  recordStoryboardFailure,
+  requestStoryboardRevision,
+  retryStoryboard,
+  setStoryboardComment,
+  skipStoryboard,
+  storyboardBriefText,
+  storyboardTimingState,
+  writeStoryboardFrame,
+} from "./storyboardStore";
+import { renderStoryboardSvg, StoryboardSvgRefusal, validateStoryboardSvg } from "./svgRaster";
+
+function wideSvg(label: string, accent = "#a63d2f"): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720">
+    <rect x="0" y="0" width="1280" height="720" fill="#fbf7f1" />
+    <rect x="96" y="110" width="480" height="440" rx="28" fill="${accent}" />
+    <circle cx="910" cy="330" r="170" fill="#1d1917" />
+    <text x="140" y="290" font-size="64" font-weight="700" fill="#fffcf8">${label}</text>
+  </svg>`;
+}
+
+function tallSvg(label: string, accent = "#2e8fd6"): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 1280">
+    <rect x="0" y="0" width="720" height="1280" fill="#fbf7f1" />
+    <rect x="80" y="200" width="560" height="460" rx="28" fill="${accent}" />
+    <circle cx="360" cy="890" r="160" fill="#1d1917" />
+    <text x="120" y="420" font-size="56" font-weight="700" fill="#fffcf8">${label}</text>
+  </svg>`;
+}
+
+function makeFilmDir(slug: string, opts: { gated?: boolean; voiceOff?: boolean; script?: string; withVoice?: boolean } = {}): string {
+  const dir = packageDir(slug);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const script = opts.script ?? "Opening hook on the sunlit table.\n\nA close look at the gears turning inside.\n\nFinal takeaway with a clean callout.";
+  fs.writeFileSync(path.join(dir, "script.md"), script, "utf8");
+  if (opts.withVoice) {
+    fs.writeFileSync(path.join(dir, "voiceover.wav"), Buffer.from("RIFF0000WAVE"), "utf8");
+    fs.writeFileSync(
+      path.join(dir, "voiceover_words.json"),
+      JSON.stringify({
+        words: [
+          { word: "Opening", start: 0, end: 0.6 },
+          { word: "hook", start: 0.6, end: 1.1 },
+          { word: "on", start: 1.1, end: 1.4 },
+          { word: "the", start: 1.4, end: 1.7 },
+          { word: "sunlit", start: 1.7, end: 2.3 },
+          { word: "table.", start: 2.3, end: 3.0 },
+          { word: "A", start: 3.3, end: 3.5 },
+          { word: "close", start: 3.5, end: 3.8 },
+          { word: "look", start: 3.8, end: 4.3 },
+          { word: "at", start: 4.3, end: 4.5 },
+          { word: "the", start: 4.5, end: 4.8 },
+          { word: "gears", start: 4.8, end: 5.4 },
+          { word: "turning", start: 5.4, end: 6.0 },
+          { word: "inside.", start: 6.0, end: 6.8 },
+          { word: "Final", start: 7.2, end: 7.6 },
+          { word: "takeaway", start: 7.6, end: 8.5 },
+          { word: "with", start: 8.5, end: 8.9 },
+          { word: "a", start: 8.9, end: 9.1 },
+          { word: "clean", start: 9.1, end: 9.7 },
+          { word: "callout.", start: 9.7, end: 10.6 },
+        ],
+      }),
+      "utf8",
+    );
+  }
+  const baseFilm = buildNewProjectFilm({
+    id: slug,
+    title: "Test Storyboard Film",
+    script,
+  });
+  writeFilm(
+    slug,
+    {
+      ...baseFilm,
+      ...(opts.withVoice ? { voiceover: { src: "voiceover.wav", voice: "af_heart" } } : {}),
+      ...(opts.voiceOff ? { production: { ...baseFilm.production, voice: "off" } } : {}),
+    },
+    { owner: false },
+  );
+  if (opts.gated) enableStoryboardGate(slug);
+  return dir;
+}
+
+async function callActionRoute(
+  url: string,
+  body: unknown,
+  headers: Record<string, string>,
+  teamStub?: { storyboardChanged: TeamRunner["storyboardChanged"] },
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const payload = Buffer.from(JSON.stringify(body), "utf8");
+  const req = Readable.from([payload]) as unknown as IncomingMessage;
+  req.method = "POST";
+  req.url = url;
+  req.headers = {
+    host: "127.0.0.1:4197",
+    "content-type": "application/json",
+    "content-length": String(payload.length),
+    ...headers,
+  };
+  (req as unknown as { socket: { remoteAddress: string } }).socket = { remoteAddress: "127.0.0.1" };
+  let status = 0;
+  let parsed: Record<string, unknown> = {};
+  let done!: () => void;
+  const finished = new Promise<void>((resolve) => {
+    done = resolve;
+  });
+  const res = { setHeader: () => undefined } as unknown as ServerResponse;
+  const handled = handleStoryboardRoute(req, res, url, {
+    sendJson: (_res, s, data) => {
+      status = s;
+      parsed = (data ?? {}) as Record<string, unknown>;
+      done();
+    },
+    serveFile: () => {
+      status = 200;
+      done();
+    },
+    team: () =>
+      teamStub ?? {
+        storyboardChanged: async () => ({ teamResumed: false, teamStarted: false }),
+      },
+  });
+  assert.equal(handled, true);
+  await finished;
+  return { status, body: parsed };
+}
+
+function expectSvgRefused(svg: string, format: "long" | "reel", pattern: RegExp): void {
+  assert.throws(
+    () => validateStoryboardSvg(svg, format),
+    (err: unknown) =>
+      err instanceof StoryboardSvgRefusal &&
+      err.reasons.some((r) => pattern.test(r)),
+  );
+}
+
+test("validateStoryboardSvg and renderStoryboardSvg accept crisp wide/tall drawings and refuse bad ones", async () => {
+  const okWide = await renderStoryboardSvg(wideSvg("Step 1"), "long");
+  assert.equal(okWide.width, 1280);
+  assert.equal(okWide.height, 720);
+  assert.equal(okWide.png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+  assert.equal(okWide.sha256, sha256Hex(okWide.png));
+
+  const okTall = await renderStoryboardSvg(tallSvg("Short 1"), "reel");
+  assert.equal(okTall.width, 720);
+  assert.equal(okTall.height, 1280);
+
+  // Wrong aspect ratio (wide SVG for tall reel)
+  expectSvgRefused(wideSvg("Wrong"), "reel", /aspect ratio/i);
+
+  // Empty / nearly empty SVG
+  const emptySvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720"><rect x="0" y="0" width="1280" height="720" fill="#fbf7f1" /></svg>`;
+  expectSvgRefused(emptySvg, "long", /empty/i);
+
+  // Placeholder text
+  expectSvgRefused(wideSvg("Placeholder TBD"), "long", /placeholder/i);
+
+  // Text running out of frame
+  const overflowSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720">
+    <rect x="0" y="0" width="1280" height="720" fill="#fbf7f1" />
+    <rect x="80" y="100" width="420" height="400" fill="#a63d2f" />
+    <text x="1180" y="360" font-size="64" fill="#1d1917">This headline runs far past the edge</text>
+  </svg>`;
+  expectSvgRefused(overflowSvg, "long", /runs out of the frame/i);
+
+  // Tiny unreadable text
+  const tinySvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720">
+    <rect x="0" y="0" width="1280" height="720" fill="#fbf7f1" />
+    <rect x="80" y="100" width="420" height="400" fill="#a63d2f" />
+    <text x="120" y="300" font-size="10" fill="#1d1917">Microscopic note</text>
+  </svg>`;
+  expectSvgRefused(tinySvg, "long", /too small/i);
+
+  // Wall of text
+  const wallText = Array.from({ length: 45 }, (_, i) => `word${i}`).join(" ");
+  const wallSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720">
+    <rect x="0" y="0" width="1280" height="720" fill="#fbf7f1" />
+    <rect x="80" y="100" width="420" height="400" fill="#a63d2f" />
+    <text x="100" y="200" font-size="24" fill="#1d1917">${wallText}</text>
+  </svg>`;
+  expectSvgRefused(wallSvg, "long", /wall of text/i);
+
+  // Forbidden script tag / image / external URL
+  const unsafeSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720"><script>alert(1)</script><image href="https://example.com/a.png" width="500" height="500" /><a href="https://example.com"><rect x="100" y="100" width="400" height="400" fill="#a63d2f" /></a></svg>`;
+  expectSvgRefused(unsafeSvg, "long", /<script>/i);
+  expectSvgRefused(unsafeSvg, "long", /<image>/i);
+  expectSvgRefused(unsafeSvg, "long", /external/i);
+
+  // Visually flat monochrome raster (shapes painted identical color as background)
+  const flatSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720">
+    <rect x="0" y="0" width="1280" height="720" fill="#fbf7f1" />
+    <rect x="100" y="100" width="900" height="500" fill="#fbf7f1" />
+  </svg>`;
+  await assert.rejects(() => renderStoryboardSvg(flatSvg, "long"), StoryboardSvgRefusal);
+});
+
+test("Adjustment 1: existing films, designed films, and raw-clip films are never stopped", () => {
+  // 1) Existing film (no gate.json)
+  const legacy = "sb-legacy-film";
+  makeFilmDir(legacy, { gated: false, withVoice: true });
+  const legacyStop = storyboardStop(legacy, "long");
+  assert.equal(legacyStop.required, false);
+  assert.equal(legacyStop.needs, "ready");
+
+  // 2) New gated film IS stopped
+  const gated = "sb-gated-film";
+  const gatedDir = makeFilmDir(gated, { gated: true, withVoice: true });
+  const gatedStop = storyboardStop(gated, "long");
+  assert.equal(gatedStop.required, true);
+  assert.equal(gatedStop.needs, "draw");
+
+  // 3) Designed film is never stopped even with gate.json
+  const storedGated = readStoredFilm(gated)!;
+  writeFilm(
+    gated,
+    {
+      ...storedGated.film,
+      design: { source: "agent" },
+    },
+    { owner: false, baseRev: storedGated.rev },
+  );
+  assert.equal(storyboardStop(gated, "long").required, false);
+  assert.equal(storyboardStop(gated, "long").needs, "ready");
+
+  // 4) Raw-clip film is never stopped even with gate.json
+  const rawSlug = "sb-raw-clip-film";
+  const rawDir = makeFilmDir(rawSlug, { gated: true, withVoice: true });
+  fs.mkdirSync(path.join(rawDir, "raw-clip"), { recursive: true });
+  fs.writeFileSync(path.join(rawDir, "raw-clip", "cutlist.json"), "{}", "utf8");
+  assert.equal(storyboardStop(rawSlug, "long").required, false);
+  assert.equal(storyboardStop(rawSlug, "long").needs, "ready");
+
+  fs.rmSync(packageDir(legacy), { recursive: true, force: true });
+  fs.rmSync(gatedDir, { recursive: true, force: true });
+  fs.rmSync(rawDir, { recursive: true, force: true });
+});
+
+test("Adjustments 2, 3, 5 + byte-for-byte revision lock, owner pictures, voice-off timing, and restart recovery", async (t) => {
+  const slug = "sb-full-flow";
+  const dir = makeFilmDir(slug, { gated: true, withVoice: true });
+  try {
+    // Save one owner storyboard picture so we test "Yours" standing in its place
+    const ownerPng = (await renderStoryboardSvg(wideSvg("Owner Sketch", "#1e5c43"), "long")).png;
+    const ownerUploads = parseOwnerStoryboardUploads([
+      { name: "sketch.png", dataUrl: `data:image/png;base64,${ownerPng.toString("base64")}` },
+    ]);
+    const ownerSaved = saveOwnerStoryboard(slug, ownerUploads);
+
+    // Draw 3 wide frames: #1 owner, #2 drawn, #3 drawn
+    beginStoryboardDraw(slug, "long", 3);
+    await writeStoryboardFrame(slug, "long", {
+      id: "f1",
+      order: 1,
+      source: "owner",
+      ownerFile: ownerSaved.items[0].file,
+      scriptLine: "Opening hook on the sunlit table.",
+      fromSec: 0,
+      toSec: 3,
+      plannedCount: 3,
+    });
+    const f2First = await writeStoryboardFrame(slug, "long", {
+      id: "f2",
+      order: 2,
+      source: "drawn",
+      svg: wideSvg("Gears V1"),
+      scriptLine: "A close look at the gears turning inside.",
+      fromSec: 3.1,
+      toSec: 6.8,
+      plannedCount: 3,
+    });
+    const f3First = await writeStoryboardFrame(slug, "long", {
+      id: "f3",
+      order: 3,
+      source: "drawn",
+      svg: wideSvg("Takeaway V1"),
+      scriptLine: "Final takeaway with a clean callout.",
+      fromSec: 7.0,
+      toSec: 10.6,
+      plannedCount: 3,
+    });
+    finishStoryboardDraw(slug, "long");
+
+    const f3Path = path.join(dir, "storyboard", "long", "frames", f3First.frame.imageFile);
+    const f3BytesBefore = fs.readFileSync(f3Path);
+    assert.equal(storyboardStop(slug, "long").state, "review");
+    assert.equal(storyboardStop(slug, "long").needs, "review");
+
+    // Restart recovery leaves "review" untouched on a fresh TeamRunner (simulating Studio restart)
+    const restartDesk = await teamDesk(t, slug);
+    restartDesk.runner.list(slug);
+    assert.equal(readStoryboard(slug, "long")?.state, "review");
+
+    // Owner comments on picture #2 with a pin and requests revision
+    setStoryboardComment(slug, "long", "f2", "Make the gear larger", { x: 64.5, y: 42.1 });
+    const rev = requestStoryboardRevision(slug, "long");
+    assert.equal(rev.commented.length, 1);
+    assert.equal(rev.doc.round, 2);
+    assert.equal(rev.doc.state, "revising");
+
+    // Untouched frame f3 cannot be overwritten during revision
+    await assert.rejects(
+      () =>
+        writeStoryboardFrame(slug, "long", {
+          id: "f3",
+          order: 3,
+          source: "drawn",
+          svg: wideSvg("Illegal overwrite"),
+          scriptLine: "Final takeaway with a clean callout.",
+          fromSec: 7.0,
+          toSec: 10.6,
+        }),
+      /must stay untouched/i,
+    );
+
+    // Finishing before redrawing f2 is refused
+    assert.throws(() => finishStoryboardDraw(slug, "long"), /have not been redrawn yet/i);
+
+    // Redraw ONLY f2
+    const f2Redrawn = await writeStoryboardFrame(slug, "long", {
+      id: "f2",
+      order: 2,
+      source: "drawn",
+      svg: wideSvg("Bigger Gears V2", "#2e8fd6"),
+      scriptLine: "A close look at the gears turning inside.",
+      fromSec: 3.1,
+      toSec: 6.8,
+    });
+    finishStoryboardDraw(slug, "long");
+
+    const afterRev = storyboardStop(slug, "long");
+    assert.equal(afterRev.state, "review");
+    assert.equal(afterRev.round, 2);
+    assert.equal(afterRev.frames[0].source, "owner");
+    assert.equal(afterRev.frames[0].round, 1);
+    assert.equal(afterRev.frames[1].round, 2);
+    assert.notEqual(f2Redrawn.frame.sha256, f2First.frame.sha256);
+    assert.equal(afterRev.frames[2].round, 1);
+    assert.equal(afterRev.frames[2].sha256, f3First.frame.sha256);
+    assert.deepEqual(fs.readFileSync(f3Path), f3BytesBefore);
+
+    // Owner approves wide storyboard; context now contains binding Approved storyboard
+    approveStoryboard(slug, "long");
+    assert.equal(storyboardStop(slug, "long").needs, "ready");
+    assert.match(filmContextText(slug), /Approved storyboard/);
+
+    // Adjustment 3: Short ("reel") still has its own independent storyboard
+    fs.mkdirSync(path.join(dir, "reel"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "reel", "script.md"), "Fast vertical hook.\n\nQuick payoff.", "utf8");
+    const reelBase = buildNewProjectFilm({
+      id: slug,
+      title: "Test Short",
+      script: "Fast vertical hook.\n\nQuick payoff.",
+    });
+    writeReelFilm(slug, reelBase);
+    const reelStop = storyboardStop(slug, "reel");
+    assert.equal(reelStop.required, true);
+    assert.equal(reelStop.needs, "draw");
+    assert.equal(reelStop.frames.length, 0);
+
+    // Adjustment 2: Drawing failures on reel; skip blocked at 1 failure, allowed at 2 failures
+    recordStoryboardFailure(slug, "reel", "First failure");
+    assert.equal(storyboardStop(slug, "reel").canSkip, false);
+    assert.throws(() => skipStoryboard(slug, "reel"), /fails 2 times/i);
+
+    recordStoryboardFailure(slug, "reel", "Second failure");
+    assert.equal(storyboardStop(slug, "reel").canSkip, true);
+    skipStoryboard(slug, "reel");
+    assert.equal(storyboardStop(slug, "reel").state, "skipped");
+    assert.equal(storyboardStop(slug, "reel").needs, "ready");
+
+    // Adjustment 5: Changing script line 2 after approval reports stale picture #2 without deleting anything
+    fs.writeFileSync(
+      path.join(dir, "script.md"),
+      "Opening hook on the sunlit table.\n\nCompletely different middle scene about solar sails.\n\nFinal takeaway with a clean callout.",
+      "utf8",
+    );
+    const staleStop = storyboardStop(slug, "long");
+    assert.equal(staleStop.stale?.changed, true);
+    assert.deepEqual(staleStop.stale?.frameNumbers, [2]);
+    assert.equal(staleStop.frames.length, 3);
+
+    // Studio restart during an active draw marks it failed (retryable)
+    beginStoryboardDraw(slug, "reel", 4);
+    const restartDesk2 = await teamDesk(t, slug);
+    restartDesk2.runner.list(slug);
+    assert.equal(readStoryboard(slug, "reel")?.state, "failed");
+    retryStoryboard(slug, "reel");
+    assert.equal(readStoryboard(slug, "reel")?.state, "drawing");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Voice-off film gets timed by script and pauses at the storyboard stop", () => {
+  const slug = "sb-voice-off";
+  const dir = makeFilmDir(slug, { gated: true, voiceOff: true, withVoice: false });
+  try {
+    const timing = storyboardTimingState(slug, "long");
+    assert.equal(timing.hasVoiceTiming, false);
+    assert.equal(timing.moments.length, 3);
+    assert.ok(timing.moments[0].toSec > timing.moments[0].fromSec);
+    assert.ok(timing.moments[2].toSec > timing.moments[1].toSec);
+    const stop = storyboardStop(slug, "long");
+    assert.equal(stop.required, true);
+    assert.equal(stop.needs, "draw");
+    assert.match(storyboardBriefText(slug, "long"), /timed by script/i);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("HTTP storyboard action routes refuse agents and allow owner clicks only", async () => {
+  const slug = "sb-http-guard";
+  const dir = makeFilmDir(slug, { gated: true, withVoice: true });
+  try {
+    await writeStoryboardFrame(slug, "long", {
+      id: "f1",
+      order: 1,
+      source: "drawn",
+      svg: wideSvg("Guard Test"),
+      scriptLine: "Opening hook on the sunlit table.",
+      fromSec: 0,
+      toSec: 3,
+    });
+    finishStoryboardDraw(slug, "long");
+
+    // Agent/curl call without Origin + Sec-Fetch-Site is refused with 403
+    const agentAttempt = await callActionRoute(`/api/films/${slug}/storyboard/long/approve`, {}, {});
+    assert.equal(agentAttempt.status, 403);
+    assert.equal(storyboardStop(slug, "long").state, "review");
+
+    // Owner click in local Studio (Origin + Sec-Fetch-Site: same-origin) succeeds
+    const ownerComment = await callActionRoute(
+      `/api/films/${slug}/storyboard/long/comment`,
+      { frameId: "f1", text: "Brighter sky", pin: { x: 25, y: 20 } },
+      { origin: "http://127.0.0.1:4197", "sec-fetch-site": "same-origin" },
+    );
+    assert.equal(ownerComment.status, 200);
+    assert.equal(readStoryboard(slug, "long")?.frames[0].comment?.text, "Brighter sky");
+
+    const ownerApprove = await callActionRoute(
+      `/api/films/${slug}/storyboard/long/approve`,
+      {},
+      { origin: "http://127.0.0.1:4197", "sec-fetch-site": "same-origin" },
+    );
+    assert.equal(ownerApprove.status, 200);
+    assert.equal(storyboardStop(slug, "long").state, "approved");
+
+    // Path traversal on frame GET route is refused
+    let getStatus = 0;
+    const req = {
+      method: "GET",
+      url: `/api/films/${slug}/storyboard/long/frames/..%2F..%2Ffilm.json`,
+      headers: { host: "127.0.0.1:4197" },
+      socket: { remoteAddress: "127.0.0.1" },
+    } as unknown as IncomingMessage;
+    const res = { setHeader: () => undefined } as unknown as ServerResponse;
+    handleStoryboardRoute(req, res, req.url!, {
+      sendJson: (_r, s) => {
+        getStatus = s;
+      },
+      serveFile: () => {
+        getStatus = 200;
+      },
+    });
+    assert.ok(getStatus === 400 || getStatus === 404);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("TeamRunner stops between voice and filming for gated films, refuses flow before approval, and resumes on owner approve", async (t) => {
+  const slug = "sb-team-runner";
+  const dir = makeFilmDir(slug, { gated: true, withVoice: true });
+  let leadTurns = 0;
+  const desk = await teamDesk(t, slug, {
+    prompt: (film, work) => jobPrompt(film, work),
+    runSeat: async ({ prompt }) => {
+      if (prompt.includes("You lead the film.")) {
+        leadTurns += 1;
+        const activeLead = desk.runner.list(slug).find((w) => w.job === "orchestrator" && w.state === "working")!;
+        if (leadTurns === 1) {
+          // Attempting to start flow before storyboard approval must be refused
+          await assert.rejects(
+            () => desk.runner.give(activeLead.id, "flow", "Animate scenes"),
+            (err: unknown) => err instanceof TeamRefusal && err.status === 409 && /storyboard/i.test(err.message),
+          );
+          await desk.runner.give(activeLead.id, "pictures", "Draw the storyboard for the wide film.");
+          return { ok: true, output: "Asked pictures to draw the storyboard.", cancelled: false };
+        }
+        // After owner approval, Lead's prompt carries the binding approved storyboard and can give flow
+        assert.match(prompt, /APPROVED STORYBOARD \(BINDING\)/);
+        await desk.runner.give(activeLead.id, "flow", "Animate the approved storyboard scenes.");
+        return { ok: true, output: "Storyboard approved, handed off to flow.", cancelled: false };
+      }
+      if (prompt.includes("Your job right now is ONLY the storyboard")) {
+        await writeStoryboardFrame(slug, "long", {
+          id: "f1",
+          order: 1,
+          source: "drawn",
+          svg: wideSvg("Team Picture 1"),
+          scriptLine: "Opening hook on the sunlit table.",
+          fromSec: 0,
+          toSec: 3,
+        });
+        finishStoryboardDraw(slug, "long");
+        return { ok: true, output: "Storyboard drawn.", cancelled: false };
+      }
+      return { ok: true, output: "Flow finished.", cancelled: false };
+    },
+  });
+  const runner = desk.runner;
+  try {
+    await runner.start(slug, "orchestrator", "Make the film from my script and my voice.", undefined, {
+      scriptAccepted: true,
+    });
+    await runner.whenIdle();
+
+    // Lead must be paused in needs_you waiting on the owner's storyboard click
+    const pausedLead = runner.list(slug).find((w) => w.job === "orchestrator")!;
+    assert.equal(pausedLead.state, "needs_you");
+    assert.equal(pausedLead.storyboard?.format, "long");
+    assert.equal(pausedLead.storyboard?.state, "review");
+    assert.equal(pausedLead.question, storyboardQuestion(storyboardStop(slug, "long")));
+
+    // Owner approves the storyboard -> TeamRunner resumes Lead and runs flow
+    approveStoryboard(slug, "long");
+    const resumed = await runner.storyboardChanged(slug, "long", "approved");
+    assert.equal(resumed.teamResumed, true);
+    await runner.whenIdle();
+
+    const finalWork = runner.list(slug);
+    assert.equal(finalWork.some((w) => w.job === "flow" && w.state === "done"), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

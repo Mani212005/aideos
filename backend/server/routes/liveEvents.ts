@@ -80,6 +80,7 @@ export function handleLiveEventsRoute(
   if (local) {
     unsubs.push((deps.team ?? teamRunner)().listenAll((filmId, work) => writeEvent("team_work", { filmId, work })));
     unsubs.push(traceBus.onVersionsChange((change) => writeEvent("versions_changed", change)));
+    unsubs.push(traceBus.onStoryboardChange((change) => writeEvent("storyboard_updated", change)));
   }
 
   const heartbeat = setInterval(() => writeRaw(": heartbeat\n\n"), HEARTBEAT_MS);

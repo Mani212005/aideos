@@ -111,6 +111,8 @@ export interface Work {
   said?: Array<{ at: string; text: string }>;
   /** Set with the question after a script. A plain yes then is answer { done: true, scriptRev: script.rev }. */
   script?: ScriptStop;
+  /** Set while the team waits for the owner to review and approve the storyboard of this shape. */
+  storyboard?: { format: Shape; round: number; state: string };
   sceneId?: string;
   startedAt?: string;
   endedAt?: string;

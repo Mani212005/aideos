@@ -25,6 +25,7 @@ import { checkFilmDesignById, formatDesignReport } from "../designCheck/designCh
 import { writeLookBrief } from "../lookPlan/brief";
 import { checkLookPlanById, formatLookReport } from "../lookPlan/check";
 import { writeLookMd } from "../lookPlan/render";
+import { storyboardStop } from "../team/storyboardStop";
 import { reply } from "./reply";
 
 // The ids a drawing uses more than once. A drawing that cannot be read is left to the checks that already judge it.
@@ -204,6 +205,13 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
     },
     async ({ filmId, requestId, ownerChoseNew }) => {
       if (!FILM_ID.test(filmId)) return reply(`"${filmId}" is not a film id`, true);
+      const sb = storyboardStop(filmId, "long");
+      if (sb.required && sb.needs !== "ready") {
+        return reply(
+          "Nothing was built: the owner has not approved the storyboard yet. Draw the storyboard with aideos_storyboard_brief, aideos_write_storyboard_frame and aideos_finish_storyboard, then stop so the owner can review and approve it.",
+          true,
+        );
+      }
       const replace = ownerChoseNew ? options.askedAbout?.() ?? [] : [];
       if (ownerChoseNew && replace.length === 0) return reply("Not built: nobody asked the owner about a clash yet. Build without ownerChoseNew.", true);
       const status = buildDesign(filmId, "agent", { ...(requestId ? { requestId } : {}), replace });

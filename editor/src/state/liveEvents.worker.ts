@@ -11,6 +11,7 @@ type ServerEventName =
   | "films_changed"
   | "team_work"
   | "versions_changed"
+  | "storyboard_updated"
   | "test_swim";
 
 interface TabMessage {
@@ -50,6 +51,7 @@ const SERVER_EVENTS: readonly ServerEventName[] = [
   "films_changed",
   "team_work",
   "versions_changed",
+  "storyboard_updated",
   "test_swim",
 ];
 

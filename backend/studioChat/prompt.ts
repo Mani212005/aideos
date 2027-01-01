@@ -9,6 +9,8 @@ import { buildTimeline } from "../../src/dl/camera";
 import { generateWordsFromFilm } from "../../src/dl/captionsParser";
 import { formatDurationSec } from "../formatDurationSec";
 import { ownerStoryboardBriefText } from "../storyboard/ownerStoryboard";
+import { approvedStoryboardBriefText } from "../storyboard/storyboardStore";
+import { activeStoryboardFormat, storyboardStop } from "../team/storyboardStop";
 import type { ChatMessage, ChatMoment, SentComment, SpokenProposal } from "./types";
 import { sha256Hex } from "../sha256";
 
@@ -140,6 +142,13 @@ export function chatPrompt(film: Film, message: ChatMessage, earlier: ChatMessag
   const last = answered[answered.length - 1];
   const rules = rulesTemplate(film.title, film.id, options.paints);
   const storyboardText = ownerStoryboardBriefText(film.id);
+  const activeFormat = message.moment?.format ?? activeStoryboardFormat(film.id, message.text);
+  const sb = storyboardStop(film.id, activeFormat);
+  const approvedText = approvedStoryboardBriefText(film.id, activeFormat);
+  const sbRule =
+    sb.required && sb.needs !== "ready"
+      ? `STORYBOARD STEP REQUIRED\nBefore building design/design.json for the ${activeFormat === "reel" ? "tall Short" : "wide film"}, draw the storyboard first: call aideos_storyboard_brief (format: "${activeFormat}"), call aideos_write_storyboard_frame for each picture, then call aideos_finish_storyboard (format: "${activeFormat}") and stop so the owner can review and press "No changes, make the film".`
+      : "";
   const ruleBlock = !continued
     ? [rules]
     : options.replacedRules
@@ -148,6 +157,8 @@ export function chatPrompt(film: Film, message: ChatMessage, earlier: ChatMessag
   return [
     ...ruleBlock,
     ...(!continued && storyboardText ? [`THE OWNER'S STORYBOARD\n${storyboardText}`] : []),
+    ...(approvedText ? [`APPROVED STORYBOARD (BINDING)\n${approvedText}`] : []),
+    ...(sbRule ? [sbRule] : []),
     ...(!continued && answered.length ? [`THE CONVERSATION SO FAR\n${answered.slice(-HISTORY_KEPT).map(recall).join("\n\n")}`] : []),
     ...(continued && last?.change?.undone ? ["The owner undid your last change: the film and its files are as they were before it."] : []),
     ...(continued && last?.id.startsWith("m-put-") && !last.change?.undone ? [`The owner pressed the button: the script you showed is now in ${last.change?.scriptParts?.includes("short") ? "the Short" : "the full film's script"}.`] : []),

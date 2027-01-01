@@ -51,6 +51,7 @@ const workSchema = z.object({
   }).optional(),
   readyToExport: z.literal(true).optional(),
   scriptAccepted: z.literal(true).optional(),
+  storyboard: z.object({ format: z.enum(["long", "reel"]), round: z.number(), state: z.string() }).optional(),
   makes: z.enum(["long", "reel"]).optional(),
   after: z.string().optional(),
 });

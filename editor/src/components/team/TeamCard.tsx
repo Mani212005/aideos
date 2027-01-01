@@ -144,6 +144,11 @@ export function TeamCard({ filmId, wish, whole, busy, connections = [], onAnswer
           </Ask>
         );
         // What the Lead last said or asked stands with the words.
+        if (work.storyboard) return (
+          <Ask key={work.id} job="pictures" title="Your storyboard is ready" text={work.question}>
+            <Button size="sm" tone="primary" onClick={onWords}>Open storyboard</Button>
+          </Ask>
+        );
         if (work.script) return needsReading(work) ? (
           <Ask key={work.id} job="script" title="The words are written" text={work.result ?? "Read them. Nobody draws before you say yes."} copy={work.result ? "Copy the answer" : undefined}>
             <Button size="sm" tone="primary" onClick={onWords}>Read the words</Button>
