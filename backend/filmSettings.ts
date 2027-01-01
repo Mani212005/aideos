@@ -41,11 +41,6 @@ export function notAskedText(rules: ChannelRules): string {
   return free.length ? `Not asked for on this film, whatever another text says: ${free.join("; ")}. Use them only if the film is better for it.` : "";
 }
 
-// Reads the rules of the channel the owner named; a film without a channel has none.
-export function filmRules(answers: Pick<VisionAnswers, "channel">): ChannelRules {
-  return answers.channel === NO_CHANNEL ? {} : channelRules(loadChannelProfile(answers.channel));
-}
-
 // True for a film started before films had settings of their own. Answers its owner gives later do not remake it.
 export function startedBefore(slug: string): boolean {
   const film = readFilm(slug);

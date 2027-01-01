@@ -130,6 +130,29 @@ test("the Lead is told every fault of the check, also when the review's note is 
   assert.match((await calls()[1].call("aideos_job_result", { filmId, id })).text, /- Second 6\.6: a line is cut off at both edges/);
 });
 
+test("after a review ends, the Lead is told how many full checks were used and how many remain", async (t) => {
+  const filmId = "check-budget-note", { give, giveFor, drawn, until, turns } = await desk(t, filmId);
+  const lead = await give(undefined, "make and check it");
+  // First review finishes without running a full check (e.g. stopped early on cheap look).
+  const firstReview = await giveFor(lead, "review", "check all of it");
+  lead.turn.end("Given.");
+  firstReview.turn.end("Cheap look found a missing picture.");
+  const leadCalls = () => turns.filter(({ mcpUrl }) => mcpUrl.endsWith(lead.work.id));
+  await until(() => leadCalls().length === 2);
+  assert.match(leadCalls()[1].prompt, /Full film checks used so far: 0 of 3 \(3 remaining\)/);
+
+  // Second review completes one full check; Lead sees 1 of 3 used (2 remaining).
+  const secondReview = await giveFor(lead, "review", "check all of it again");
+  leadCalls()[1].end("Given again.");
+  await secondReview.turn.call("aideos_check_film", { filmId });
+  drawn[0].end({ faults: [], sheet: NONE });
+  await secondReview.turn.call("aideos_check_film", { filmId });
+  await secondReview.turn.call("aideos_note_stills", { filmId, faults: [] });
+  secondReview.turn.end("Clean.");
+  await until(() => leadCalls().length === 3);
+  assert.match(leadCalls()[2].prompt, /Full film checks used so far: 1 of 3 \(2 remaining\)/);
+});
+
 test("a fault seen earlier in a wish stays open until a check of the changed film sees it gone, whatever else the check says", async (t) => {
   const filmId = "check-again", { give, giveFor, runner, drawn, until } = await desk(t, filmId);
   const lead = await give(undefined, "check it");

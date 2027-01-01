@@ -25,6 +25,8 @@ import { checkFilmDesignById, formatDesignReport } from "../designCheck/designCh
 import { writeLookBrief } from "../lookPlan/brief";
 import { checkLookPlanById, formatLookReport } from "../lookPlan/check";
 import { writeLookMd } from "../lookPlan/render";
+import { readVision } from "../vision/store";
+import { YOU_DECIDE } from "../../src/vision";
 import { reply } from "./reply";
 
 // The ids a drawing uses more than once. A drawing that cannot be read is left to the checks that already judge it.
@@ -37,7 +39,7 @@ function repeatedIdsOf(svg: string): string[] {
 }
 
 /** Files an agent may read inside a film package. */
-export const READABLE = /^(cinema\/BRIEF\.md|(?:reel\/)?cinema\/manifest\.json|reel\/(REEL_BRIEF\.md|cut\.json|script\.md|film\.json|voiceover_words\.json)|script\.md|voiceover_words\.json|design\/(design|look|status|visual-choices|base-film)\.json|design\/(BRIEF|LOOK_BRIEF|LOOK)\.md|visuals\/[a-z0-9-]+\.svg|film\.json)$/;
+export const READABLE = /^(cinema\/BRIEF\.md|(?:reel\/)?cinema\/manifest\.json|reel\/(REEL_BRIEF\.md|cut\.json|script\.md|film\.json|voiceover_words\.json)|script\.md|voiceover_words\.json|vision\.json|design\/(design|look|status|visual-choices|base-film)\.json|design\/(BRIEF|LOOK_BRIEF|LOOK)\.md|visuals\/[a-z0-9-]+\.svg|film\.json)$/;
 /** Files an agent may write inside a film package. */
 export const WRITABLE = /^((?:reel\/)?cinema\/manifest\.json|design\/(design|look)\.json|visuals\/[a-z0-9-]+\.svg)$/;
 /** Largest file an agent may write. */
@@ -166,7 +168,7 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
     "aideos_read_file",
     {
       title: "Read a design file",
-      description: "Read cinema/BRIEF.md, script.md, voiceover_words.json, either Cinema manifest, or a design file from a film package: film.json, design/design.json, design/status.json, design/visual-choices.json, design/BRIEF.md or visuals/<name>.svg.",
+      description: "Read cinema/BRIEF.md, script.md, voiceover_words.json, vision.json, either Cinema manifest, or a design file from a film package: film.json, design/design.json, design/status.json, design/visual-choices.json, design/BRIEF.md or visuals/<name>.svg.",
       inputSchema: { filmId: z.string(), path: z.string().describe("Path inside the film package, e.g. design/design.json") },
     },
     async ({ filmId, path: rel }) => {
@@ -233,7 +235,16 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
     async ({ filmId }) => {
       if (!FILM_ID.test(filmId)) return reply(`"${filmId}" is not a film id`, true);
       const report = checkFilmDesignById(filmId);
-      return reply(formatDesignReport(report), !report.ok);
+      let style: string | undefined;
+      try {
+        style = readVision(filmId)?.answers.style?.trim();
+      } catch {
+        // Corrupt vision.json must not prevent running the mechanical design check.
+      }
+      const visionReminder = style && style.toLowerCase() !== YOU_DECIDE.toLowerCase()
+        ? `\nOwner's visual brief (vision.json): "${style}" - check the rendered stills with aideos_look_at_film against these words too; a mechanical PASS does not mean flat icons or easy work meet what the owner asked for.`
+        : "";
+      return reply(`${formatDesignReport(report)}${visionReminder}`, !report.ok);
     },
   );
 }

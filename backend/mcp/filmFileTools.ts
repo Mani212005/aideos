@@ -5,12 +5,14 @@
  */
 
 import fs from "node:fs";
+import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { buildDesign, buildFaults, readDesignStatus, type DesignBuildStatus } from "../designSpec/build";
-import { readFilm } from "../pipeline/filmStore";
+import { packageDir, readFilm } from "../pipeline/filmStore";
 import { sharedCinemaPreviewEngine } from "../preview/cinemaPreview";
 import { sharedPreviewEngine } from "../preview/previewRoutes";
+import { isDesigned } from "../scriptToFilm";
 import { READABLE, resolveFilmFile, WRITABLE, writeDesignFile } from "./designTools";
 import { type Content, guarded, reply } from "./reply";
 
@@ -51,9 +53,27 @@ export function afterFailedBuild(film: string, status: DesignBuildStatus | undef
   if (status?.clashes?.length) return [...back, canReplace && status.clashes.every(({ replaceable }) => replaceable)
     ? "The film was changed at the same place since the last build, by the owner or at their wish. Tell them both versions plainly and call aideos_ask_owner so they can choose, then stop. If they choose the new one, make your changes again and call aideos_design_build with ownerChoseNew: true."
     : "The film was changed at the same place since the last build, by the owner or at their wish. That version stays, and yours cannot take its place, so do not offer it. Do what goes without it, and tell the owner in one sentence what stands in the way."];
-  // The design that belongs to the film is back in place: only when that one does not pass either is the change not to blame.
+  // The design that belongs to the film is back in place: only when a prior passing design exists and no longer passes is the film old.
+  const designFile = path.join(packageDir(film), "design", "design.json");
+  if (!fs.existsSync(designFile)) {
+    const faults = status ? buildFaults(status).slice(0, 3) : [];
+    return [
+      ...back,
+      faults.length > 0
+        ? `This film has no design yet; your build failed with: ${faults.join("; ")}. Fix those errors in your design and run aideos_design_build again.`
+        : "This film has no design yet. Fix the errors above in your design and run aideos_design_build again.",
+    ];
+  }
   const before = buildDesign(film, "agent", { checkOnly: true });
   if (before.state === "passed" || before.clashes?.length) return back;
+  // A brand-new or template-fallback film whose design has never been built into film.json is not an older version.
+  const current = readFilm(film);
+  if (!current || !isDesigned(current)) {
+    const faults = buildFaults(before).slice(0, 3);
+    return [...back, faults.length > 0
+      ? `This film has no passing design yet; the build failed with: ${faults.join("; ")}. Fix those errors and run aideos_design_build again.`
+      : "This film has no passing design yet. Fix the errors above and run aideos_design_build again."];
+  }
   // A check that became stricter refuses what it once passed; otherwise something in the film no longer fits its design.
   const last = readDesignStatus(film);
   if (last && (last.state !== "passed" || (last.inputHash && last.inputHash !== before.inputHash))) {
