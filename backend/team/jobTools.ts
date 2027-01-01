@@ -156,7 +156,7 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
     "aideos_ask_owner",
     {
       title: "Ask the owner",
-      description: "Puts one question to the owner of the film. Only for what you truly cannot decide. Call it once, then stop: you go on with their answer.",
+      description: "Puts one question to the owner of the film. Only for what only the owner can know: never for facts already in channel settings (such as the end-card handle) or vision.json, never for your own mistake that you can undo or repair, and never to ask permission for another check while full checks remain. Call it once, then stop: you go on with their answer.",
       inputSchema: {
         filmId: z.string(),
         question: z.string().min(1).max(1000).describe("The question in plain words, with the possible answers when there are some"),

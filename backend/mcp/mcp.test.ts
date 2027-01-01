@@ -18,6 +18,8 @@ import { readFilm } from "../pipeline/filmStore";
 import { removeFilmPackage, writeFixtureFilm } from "../testSupport/writeFixtureFilm";
 import { writeDesignFile } from "./designTools";
 import { loadFixtureFilm } from "../testSupport/fixtureFilms";
+import { saveVision } from "../vision/store";
+import { NO_CHANNEL, YOU_DECIDE } from "../../src/vision";
 
 test("MCP look tools expose an executable look-first contract and produce defaults to inline", async () => {
   await withMcpClient({}, async (client) => {
@@ -234,6 +236,42 @@ test("a drawing that gives two parts one id is refused when it is written", () =
     assert.throws(() => writeDesignFile(slug, rel, '<svg xmlns="http://www.w3.org/2000/svg"><g id="near"/><g id="far"/><g id="near"/></svg>'), /same id: near\./);
     assert.equal(fs.existsSync(path.join(TEST_VIDEOS_DIR, slug, rel)), false);
     writeDesignFile(slug, rel, '<svg xmlns="http://www.w3.org/2000/svg"><g id="near"/><g id="far"/></svg>');
+  } finally {
+    removeFilmPackage(slug);
+  }
+});
+
+test("MCP design check reminds agents of the owner's visual brief when vision.json sets a style, and vision.json is readable", async () => {
+  const slug = `mcp-vision-check-${Date.now().toString(36)}`;
+  writeFixtureFilm(slug, { ...loadFixtureFilm("fixture-canvas-a"), id: slug });
+  try {
+    const style = "Grounded studio diagrams with rich lighting and texture, not bare flat icons";
+    saveVision(slug, {
+      channel: NO_CHANNEL,
+      voice: "own-recording",
+      feeling: YOU_DECIDE,
+      audience: YOU_DECIDE,
+      style,
+      music: YOU_DECIDE,
+      shape: YOU_DECIDE,
+      extra: YOU_DECIDE,
+    }, "the owner in the Studio");
+
+    await withMcpClient({}, async (client) => {
+      const readRes = await client.callTool({ name: "aideos_read_file", arguments: { filmId: slug, path: "vision.json" } });
+      assert.equal(readRes.isError, undefined);
+      assert.ok(toolText(readRes).includes(style));
+
+      const checkRes = await client.callTool({ name: "aideos_design_check", arguments: { filmId: slug } });
+      const checkText = toolText(checkRes);
+      assert.match(checkText, /Owner's visual brief \(vision\.json\):/);
+      assert.ok(checkText.includes(style));
+      assert.match(checkText, /mechanical PASS does not mean flat icons or easy work meet what the owner asked for/i);
+
+      saveVision(slug, { style: YOU_DECIDE }, "the owner in the Studio");
+      const undecidedRes = await client.callTool({ name: "aideos_design_check", arguments: { filmId: slug } });
+      assert.doesNotMatch(toolText(undecidedRes), /Owner's visual brief \(vision\.json\):/);
+    });
   } finally {
     removeFilmPackage(slug);
   }

@@ -1015,7 +1015,14 @@ export class TeamRunner {
 
     const order = this.deps.prompt(film, work);
     const ended = this.jobsOf(work.id).filter((job) => !job.told && !isUnfinished(job.work));
-    const news = [...ended.map(({ work: job }) => `The job "${job.job}" you gave has ended (${job.state}). Asked for: ${job.what}\nIts note:\n${noteOf(job) || "(none)"}`), ...(task.next ? [task.next] : [])];
+    const checkBudgetNote = work.job === "orchestrator" && ended.some(({ work: job }) => job.job === "review")
+      ? `Full film checks used so far: ${task.checks ?? 0} of ${CHECKS_PER_WISH} (${Math.max(0, CHECKS_PER_WISH - (task.checks ?? 0))} remaining). A review that stopped early or failed before drawing did not use up a check.`
+      : "";
+    const news = [
+      ...ended.map(({ work: job }) => `The job "${job.job}" you gave has ended (${job.state}). Asked for: ${job.what}\nIts note:\n${noteOf(job) || "(none)"}`),
+      ...(checkBudgetNote ? [checkBudgetNote] : []),
+      ...(task.next ? [task.next] : []),
+    ];
     const goOn = [...news, "Go on with your job."].join("\n\n");
     const wanted = news.length === 0 ? order : task.session ? goOn : `${order}\n\n${goOn}`;
     const prompt = [wanted, work.job === "orchestrator" ? recordingsNote(film, shapeOf(work)) : ""].filter(Boolean).join("\n\n");

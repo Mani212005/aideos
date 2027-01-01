@@ -172,6 +172,31 @@ test("an agent whose build fails is told what does not fit, and only a stricter 
   const { inputHash } = buildDesign(id, "agent", { checkOnly: true });
   fs.writeFileSync(statusFile, JSON.stringify({ ...JSON.parse(read("design/status.json")), state: "passed", inputHash }));
   assert.match(afterFailedBuild(id, undefined, false, true).join("\n"), /older version/);
+
+  // B6: A brand-new film whose first drawing fails (design/design.json taken back, or never passed) must report what is really wrong and never say "older version".
+  fs.rmSync(statusFile, { force: true });
+  fs.rmSync(design, { force: true });
+  const freshFailed = afterFailedBuild(id, {
+    state: "failed", source: "agent", at: new Date().toISOString(),
+    errors: ["design.json assets.0: missing visuals/intro.svg"], findings: [],
+  }, true, false).join("\n");
+  assert.match(freshFailed, /missing visuals\/intro\.svg/);
+  assert.doesNotMatch(freshFailed, /older version/);
+
+  // Also when design/design.json sits on disk on an undesigned or template-fallback film with no prior passing build.
+  fs.writeFileSync(design, "{not valid json");
+  const filmObj = JSON.parse(fs.readFileSync(path.join(pkg, "film.json"), "utf8")) as Record<string, unknown>;
+  delete filmObj.design;
+  delete filmObj.scene;
+  fs.writeFileSync(path.join(pkg, "film.json"), JSON.stringify(filmObj, null, 2));
+  const neverPassed = afterFailedBuild(id, undefined, false, false).join("\n");
+  assert.match(neverPassed, /not valid JSON/i);
+  assert.doesNotMatch(neverPassed, /older version/);
+
+  fs.writeFileSync(path.join(pkg, "film.json"), JSON.stringify({ ...filmObj, design: { source: "templates", note: "fallback" } }, null, 2));
+  const templateFallback = afterFailedBuild(id, undefined, false, false).join("\n");
+  assert.match(templateFallback, /not valid JSON/i);
+  assert.doesNotMatch(templateFallback, /older version/);
 });
 
 test("a cue on changed words always names words that are said, and one beside them keeps its own", () => {
