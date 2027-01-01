@@ -11,35 +11,46 @@ cat >"$RUNNER_TEMP/compass.svg" <<'SVG'
 SVG
 (cd editor && exec ./node_modules/.bin/vite --port 4177 --strictPort --host 127.0.0.1) >"$RUNNER_TEMP/brand-vite.log" 2>&1 &
 server=$!
-trap 'kill "$server" "${browser:-}" 2>/dev/null || true' EXIT
+trap 'kill "$server" 2>/dev/null || true' EXIT
 xdotool type --delay 25 -- '# Make a brand for Compass Club and see it on a new film.'
 xdotool key Return
 curl --retry 12 --retry-connrefused --retry-delay 1 --max-time 10 -fsS http://127.0.0.1:4177/ >/dev/null
-chrome=$(command -v google-chrome || command -v chromium)
-"$chrome" --test-type --no-sandbox --disable-gpu --disable-dev-shm-usage --disable-extensions --mute-audio --no-first-run \
-  --no-default-browser-check --password-store=basic --user-data-dir="$RUNNER_TEMP/book-chrome" --remote-debugging-port=9222 \
-  --window-position=0,0 --window-size=1280,720 --app=http://127.0.0.1:4177/#films >/dev/null 2>&1 &
-browser=$!
 node --input-type=module <<'NODE'
+import { spawn } from "node:child_process";
 import { setTimeout as wait } from "node:timers/promises";
-let tab;
-for (let i = 0; i < 60 && !tab; i++) {
-  const tabs = await fetch("http://127.0.0.1:9222/json/list").then(r => r.json()).catch(() => []);
-  tab = tabs.find(page => page.type === "page");
-  if (!tab) await wait(100);
-}
-const ws = new WebSocket(tab.webSocketDebuggerUrl);
-await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
-let id = 0;
+// Talk to this Chrome over its own pipes, without a second port or a discovery request.
+const browser = spawn("google-chrome", [
+  "--test-type", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--disable-extensions",
+  "--mute-audio", "--no-first-run", "--no-default-browser-check", "--password-store=basic",
+  "--user-data-dir=" + process.env.RUNNER_TEMP + "/book-chrome", "--remote-debugging-pipe",
+  "--window-position=0,0", "--window-size=1280,720", "--app=http://127.0.0.1:4177/#films",
+], { stdio: ["ignore", "ignore", "inherit", "pipe", "pipe"] });
+process.on("exit", () => browser.kill());
+let id = 0, sessionId, buffer = "";
+const pending = new Map();
+browser.stdio[4].setEncoding("utf8").on("data", data => {
+  const messages = (buffer + data).split("\0");
+  buffer = messages.pop();
+  for (const raw of messages) {
+    const message = JSON.parse(raw);
+    pending.get(message.id)?.(message);
+    pending.delete(message.id);
+  }
+});
 function send(method, params = {}) {
   return new Promise((resolve, reject) => {
-    ws.onmessage = e => {
-      const message = JSON.parse(e.data);
-      if (message.id === id) message.error ? reject(Error(message.error.message)) : resolve(message.result);
-    };
-    ws.send(JSON.stringify({ id: ++id, method, params }));
+    pending.set(++id, message => message.error ? reject(Error(message.error.message)) : resolve(message.result));
+    browser.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + "\0");
   });
 }
+let page;
+for (let i = 0; i < 60 && !page; i++) {
+  const { targetInfos } = await send("Target.getTargets");
+  page = targetInfos.find(t => t.type === "page" && t.url.includes("127.0.0.1:4177"));
+  if (!page) await wait(100);
+}
+if (!page) throw Error(JSON.stringify(await send("Target.getTargets")));
+({ sessionId } = await send("Target.attachToTarget", { targetId: page.targetId, flatten: true }));
 const js = async expression => (await send("Runtime.evaluate", { expression, returnByValue: true })).result?.value;
 async function until(expression) {
   for (let i = 0; i < 75; i++) {
@@ -71,7 +82,7 @@ async function pick(selector, value) {
   await js(`(() => { const s=${field(selector)}; s.scrollIntoView({block:"nearest"}); s.focus(); s.value="${value}"; s.dispatchEvent(new Event("change",{bubbles:true})); })()`);
   await wait(850);
 }
-await until("document.querySelector('[aria-label=Story]')");
+await until("!!document.querySelector('[aria-label=Story]')");
 await wait(1200);
 if (await js(`Boolean(${button("Later")})`)) await click(button("Later"));
 await click(button("Settings"));
@@ -100,5 +111,5 @@ await click(button("Film"));
 await click(button("Watch the rough draft"));
 await click(field('[title="Every film ends with this card"]'));
 await wait(4800);
-ws.close();
+browser.kill();
 NODE
