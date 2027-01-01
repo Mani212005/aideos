@@ -520,6 +520,11 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                   onOpenScript={(shape) => { setStage("script"); script.show(shape); }}
                   onUndo={undo.askMessage}
                   team={team}
+                  shownElsewhereWorkIds={
+                    showProcessingScreen && filmScreen.mode === "processing"
+                      ? [filmScreen.view.asking?.work.id, filmScreen.view.stuck?.work.id].filter((id): id is string => Boolean(id))
+                      : undefined
+                  }
                   onOpenTank={openTank}
                   onUndoWork={undo.askWork}
                   onWords={() => setStage("cut")}

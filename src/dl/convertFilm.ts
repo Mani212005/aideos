@@ -106,7 +106,7 @@ export function filmLaneState(film: Pick<Film, "layers">): FilmLaneState {
 }
 
 /** A subtitle clip whose id matches the pattern forward-conversion synthesizes from voiceover words. */
-function isDerivedSubtitleId(id: string): boolean {
+export function isDerivedSubtitleId(id: string): boolean {
   return /^clip-sub-\d+-/.test(id);
 }
 
@@ -432,6 +432,7 @@ export function convertFilmToLayeredFilm(film: Film): LayeredFilm {
 
   return {
     id: film.id,
+    ...(film.captions !== undefined ? { captions: film.captions } : {}),
     captionSize: film.captionSize,
     captionPlacement: film.captionPlacement,
     title: film.title,
@@ -721,6 +722,7 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
   const film: Film = {
     ...(base ?? {}),
     id: layeredFilm.id,
+    ...(layeredFilm.captions !== undefined ? { captions: layeredFilm.captions } : {}),
     captionSize: layeredFilm.captionSize,
     captionPlacement: layeredFilm.captionPlacement,
     title: layeredFilm.title,
@@ -731,8 +733,11 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
     chapters: layeredFilm.chapters,
     shots,
     // Lanes are only written out once they differ from the derived default set, so untouched
-    // films never gain a layers block they did not ask for.
-    ...(isDefaultLayerSet(layeredFilm.layers) ? { layers: base?.layers } : { layers: layeredFilm.layers }),
+    // films never gain a layers block they did not ask for. When a hidden/muted default lane is
+    // shown or unmuted again, drop the stale non-default base layers so the change takes effect.
+    ...(isDefaultLayerSet(layeredFilm.layers)
+      ? { layers: base?.layers && isDefaultLayerSet(base.layers) ? base.layers : undefined }
+      : { layers: layeredFilm.layers }),
     ...(voiceover ? { voiceover } : {}),
     ...(audioClips ? { audioClips } : { audioClips: undefined }),
     ...(videoClips ? { videoClips } : { videoClips: undefined }),
