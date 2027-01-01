@@ -77,6 +77,7 @@ const JOB_TOOLS: Record<string, JobTool> = {
   aideos_change_file: { jobs: ["pictures", "flow"], why: "A small change in a long file, without writing all of it again.", doing: "Drawing and arranging", writes: ({ path }) => [fileName(path)], changes: true },
   aideos_design_build: { jobs: ["pictures", "flow"], why: "Only a passing build brings their files into the film.", doing: "Building the film", uses: [DESIGN_FILE], changes: true },
   aideos_edit_film: { jobs: ["flow"], why: "Cuts, pauses and volume are the flow of the film.", doing: "Editing the timeline", changes: true },
+  aideos_undo_step: { jobs: ["pictures", "flow"], why: "Every job that changes the film can take back its own mistake without asking the owner to press Undo.", doing: "Undoing the last step" },
   aideos_list_takes: { jobs: ["pictures", "review"], why: "The takes are the pictures' work, and the review names the wrong one.", doing: "Looking at the takes" },
   aideos_add_picture: { jobs: ["pictures"], why: "Only the pictures job makes pictures.", doing: "Adding a picture", writes: (args) => pictureFiles(args, args.pin === true), changes: true },
   aideos_add_clip: { jobs: ["pictures"], why: "Only the pictures job makes clips.", doing: "Adding a clip", writes: ({ shot }) => [`clips/${String(shot)}`], changes: true },
@@ -98,7 +99,7 @@ async function placesOf(film: string, format: FilmCheck["format"], faults: SeenF
 }
 
 /** What the tools need to know about the running team. */
-export type RunningTeam = Pick<TeamRunner, "running" | "doing" | "ask" | "give" | "given" | "writerOf" | "takeFile" | "change" | "check" | "looked">;
+export type RunningTeam = Pick<TeamRunner, "running" | "doing" | "ask" | "give" | "given" | "writerOf" | "takeFile" | "change" | "undoStep" | "check" | "looked">;
 
 /** Builds the server of one piece of work, or null when no such work runs. */
 export function createJobMcpServer(id: string, team: RunningTeam): McpServer | null {
@@ -147,7 +148,7 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
   registerDesignTools(server, { maxReadBytes: MAX_FIND_BYTES, onBuild: (status) => { lastBuild = status; } });
   registerFilmFileTools(server);
   registerStoryboardTools(server);
-  registerEditTools(server);
+  registerEditTools(server, { undoStep: () => team.undoStep(id) });
   registerTakeTools(server, { handoverDirs: [folder] });
   registerToolboxTools(server);
   registerScriptTool(server, { lastRead: () => seen.get(SCRIPT), ownerApproved: () => Boolean(team.running(id)?.work.said?.length) });

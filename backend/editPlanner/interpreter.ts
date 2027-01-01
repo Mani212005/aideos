@@ -18,10 +18,11 @@ import {
   DEFAULT_CAPTION_PLACEMENT_BY_FORMAT,
   setCaptionPlacement,
 } from "../../src/dl/captionPlacement";
+import { parseVtt, timedWordsToVtt, type TimedCaptionWord } from "../../src/dl/captionsParser";
 import { withAccent } from "../../src/projectTheme";
 import { REEL_CAPTION_SAFE_ZONE } from "../../src/dl/fullScreenHeroLayout";
 import { animationPayloadSchema } from "../../src/dl/layeredSchema";
-import { convertLayeredFilmToFilm, CONVERTED_LAYER_IDS } from "../../src/dl/convertFilm";
+import { convertLayeredFilmToFilm, CONVERTED_LAYER_IDS, isDerivedSubtitleId, isSoundtrackClipId } from "../../src/dl/convertFilm";
 import {
   clipDuration,
   moveLayerClip,
@@ -292,11 +293,18 @@ function applySingleOp(
       working = ensureLayerExists(working, layerId, "Subtitles", 20);
 
       if (context && context.transcript && context.transcript.length > 0) {
+        const hasRange = op.fromSec !== undefined || op.toSec !== undefined;
         const fromSec = op.fromSec ?? 0;
         const toSec = op.toSec ?? Infinity;
-        const relevantWords = context.transcript.filter(
-          (w) => w.start >= fromSec - 0.01 && w.end <= toSec + 0.01,
+        const inRange = (startSec: number) => startSec >= fromSec - 0.005 && startSec <= toSec + 0.005;
+        const relevantWords = context.transcript.filter((w) => inRange(w.start));
+
+        // Remove existing subtitle clips (including any stray standalone subtitle overlays) overlapping the target range.
+        const nonConflictingClips = working.clips.filter(
+          (c) => c.kind !== "subtitle" || (c.position + clipDuration(c) <= fromSec - 0.005 || c.position >= toSec + 0.005),
         );
+        const usedIds = new Set(nonConflictingClips.map((c) => c.id));
+        let nextIdIndex = 0;
 
         const newSubtitleClips: Clip[] = [];
         let prevEnd = fromSec;
@@ -313,16 +321,27 @@ function applySingleOp(
           }
           cueDur = Math.max(0.01, round3(cueDur));
           prevEnd = round3(pos + cueDur);
+          const text = w.punctuated_word || w.word;
+          const token = text.toLowerCase().replace(/[^a-z0-9]/g, "") || "w";
+          let clipId = `clip-sub-${nextIdIndex}-${token}`;
+          while (usedIds.has(clipId)) {
+            nextIdIndex += 1;
+            clipId = `clip-sub-${nextIdIndex}-${token}`;
+          }
+          usedIds.add(clipId);
+          nextIdIndex += 1;
 
+          // Derived subtitle clip id (`clip-sub-<index>-...`) stays on the main caption track
+          // rather than writing duplicate standalone subtitle overlays into film.overlayClips.
           newSubtitleClips.push({
-            id: `clip-sub-ai-${i}-${shortId()}`,
+            id: clipId,
             layerId,
             position: pos,
             start: 0,
             end: cueDur,
             kind: "subtitle",
             payload: {
-              text: w.punctuated_word || w.word,
+              text,
               startFrame: Math.round(pos * (working.fps || DEFAULT_FPS)),
               endFrame: Math.round((pos + cueDur) * (working.fps || DEFAULT_FPS)),
             },
@@ -331,13 +350,32 @@ function applySingleOp(
           });
         }
 
-        // Filter out existing subtitles in the target range to avoid overlaps
-        const nonConflictingClips = working.clips.filter(
-          (c) => c.layerId !== layerId || c.position < fromSec - 0.005 || c.position > toSec + 0.005,
-        );
+        // Write exact word-timed WebVTT onto film.captions so preview and export follow voiceover_words.json.
+        let captionWords: TimedCaptionWord[] = relevantWords;
+        if (hasRange) {
+          const outside: TimedCaptionWord[] = working.captions?.includes("-->")
+            ? parseVtt(working.captions).flatMap((cue): TimedCaptionWord[] => {
+                const tokens = cue.text.split(/\s+/).filter(Boolean);
+                if (tokens.length === 0) return [];
+                const dur = Math.max(0.001, cue.endSec - cue.startSec);
+                const per = dur / tokens.length;
+                return tokens
+                  .map((token, idx) => ({
+                    word: token,
+                    punctuated_word: token,
+                    start: cue.startSec + idx * per,
+                    end: idx === tokens.length - 1 ? cue.endSec : cue.startSec + (idx + 1) * per,
+                  }))
+                  .filter((word) => !inRange(word.start));
+              })
+            : context.transcript.filter((w) => !inRange(w.start));
+          captionWords = [...outside, ...relevantWords].sort((a, b) => a.start - b.start);
+        }
+        const exactVtt = timedWordsToVtt(captionWords);
 
         working = {
           ...working,
+          ...(exactVtt ? { captions: exactVtt } : {}),
           clips: [...nonConflictingClips, ...newSubtitleClips],
         };
       } else {
@@ -438,6 +476,29 @@ function applySingleOp(
 
     case "move_clip": {
       working = moveLayerClip(working, op.clipId, op.toSec, op.laneHint).film;
+      break;
+    }
+
+    case "remove_clip": {
+      if (isDerivedSubtitleId(op.clipId)) {
+        throw new Error(`Cannot remove derived subtitle clip "${op.clipId}": use hide_lane to hide subtitles or add_caption_track to resync them`);
+      }
+      if (op.clipId === "clip-voiceover-spine" || op.clipId === "clip-music-main" || /^clip-sfx-\d+$/.test(op.clipId) || isSoundtrackClipId(op.clipId)) {
+        throw new Error(`Cannot remove summary audio clip "${op.clipId}": use mute_lane or set_volume, or edit the soundtrack in design/design.json`);
+      }
+      const target = working.clips.find((c) => c.id === op.clipId);
+      if (!target) throw new Error(`Clip "${op.clipId}" not found for remove_clip`);
+      const layer = working.layers.find((l) => l.id === target.layerId);
+      if (layer?.locked) throw new Error(`Cannot remove clip "${op.clipId}": layer "${layer.label}" is locked`);
+      if (target.kind === "animation" && working.clips.filter((c) => c.kind === "animation").length <= 1) {
+        throw new Error(`Cannot remove clip "${op.clipId}": a film must keep at least one scene`);
+      }
+      working = {
+        ...working,
+        clips: working.clips
+          .filter((c) => c.id !== op.clipId)
+          .map((c) => (c.linkedClipId === op.clipId ? { ...c, linkedClipId: null } : c)),
+      };
       break;
     }
 

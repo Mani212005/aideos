@@ -10,7 +10,10 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { buildTimeline } from "../src/dl/camera";
+import { captionWordsForFilm } from "../src/dl/captionsParser";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../src/dl/convertFilm";
+import { readReelFilm } from "./reelCut/store";
+import { sha256File } from "./sha256";
 import { encodeWav } from "./pcm";
 import { retimeFilm } from "./filmRetime";
 import { readFilm, readStoredFilm, readUneditedFilm, writeFilm } from "./pipeline/filmStore";
@@ -126,4 +129,41 @@ test("the owner's own recording: the scenes get its words, and one too short for
   const long = await use(["cat", "dog", "bird"].map(line), "aaaaa2");
   assert.equal(long.result.captions.status, "retimed", long.result.captions.message);
   assert.deepEqual(words(), [line("cat"), line("dog"), "By hand."]);
+
+  // B2: wide captions follow voiceover_words.json exactly after attaching a recording.
+  const wideAfter = readFilm(slug)!;
+  const savedWide = (JSON.parse(fs.readFileSync(path.join(pkg, "voiceover_words.json"), "utf8")) as { words: Array<{ word: string; punctuated_word?: string; start: number; end: number }> }).words;
+  const wideCaptions = captionWordsForFilm(wideAfter);
+  assert.equal(wideCaptions.length, savedWide.length);
+  for (let i = 0; i < savedWide.length; i++) {
+    assert.equal(wideCaptions[i].startFrame, Math.round(savedWide[i].start * wideAfter.fps), `wide word ${i} start`);
+    assert.equal(wideCaptions[i].endFrame, Math.round(savedWide[i].end * wideAfter.fps), `wide word ${i} end`);
+  }
+
+  // B2: Short captions follow reel/voiceover_words.json exactly, even with uneven word durations.
+  const shortLine = "First word waits a long moment then rushes through quickly.";
+  fs.mkdirSync(path.join(pkg, "reel"), { recursive: true });
+  fs.writeFileSync(path.join(pkg, "reel", "script.md"), scriptOf([shortLine]));
+  const shortTakeId = "short-20261227T120001Z-bbbbb1";
+  const shortDir = path.join(pkg, "voice-booth", "takes", shortTakeId);
+  fs.mkdirSync(shortDir, { recursive: true });
+  const shortMaster = path.join(shortDir, "master.wav");
+  fs.writeFileSync(shortMaster, encodeWav(new Float32Array(5 * RATE), RATE));
+  const unevenWords = shortLine.split(" ").map((w, i) => ({
+    word: w.replace(/[^a-zA-Z]/g, "").toLowerCase(),
+    punctuated_word: w,
+    start: i === 0 ? 0.1 : Number((3.0 + (i - 1) * 0.2).toFixed(3)),
+    end: i === 0 ? 2.9 : Number((3.0 + i * 0.2).toFixed(3)),
+  }));
+  fs.writeFileSync(path.join(shortDir, "words.json"), JSON.stringify({ masterSha256: sha256File(shortMaster), words: unevenWords }));
+  const shortAttached = await attachVoiceBoothTake({ filmId: slug, takeId: shortTakeId, align: () => unevenWords });
+  assert.equal(shortAttached.captions.status, "retimed", shortAttached.captions.message);
+  const shortFilm = readReelFilm(slug)!;
+  const savedShort = (JSON.parse(fs.readFileSync(path.join(pkg, "reel", "voiceover_words.json"), "utf8")) as { words: Array<{ word: string; punctuated_word?: string; start: number; end: number }> }).words;
+  const shortCaptions = captionWordsForFilm(shortFilm);
+  assert.equal(shortCaptions.length, savedShort.length);
+  for (let i = 0; i < savedShort.length; i++) {
+    assert.equal(shortCaptions[i].startFrame, Math.round(savedShort[i].start * shortFilm.fps), `short word ${i} start`);
+    assert.equal(shortCaptions[i].endFrame, Math.round(savedShort[i].end * shortFilm.fps), `short word ${i} end`);
+  }
 });

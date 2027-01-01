@@ -156,6 +156,32 @@ export function cuesToVtt(cues: readonly VttCue[]): string {
   return ["WEBVTT", ...cues.map((cue) => `${formatVttTime(cue.startSec + 0.0005)} --> ${formatVttTime(cue.endSec + 0.0005)}\n${cue.text}`)].join("\n\n");
 }
 
+/** One spoken word with its start and end time in seconds, as stored in voiceover_words.json. */
+export interface TimedCaptionWord {
+  word: string;
+  punctuated_word?: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * Writes measured per-word timings as one-word-per-cue WebVTT so `parseVtt` + `vttToCaptionWords`
+ * recovers the exact start and end time of every spoken word without evenly dividing multi-word cues.
+ */
+export function timedWordsToVtt(words: readonly TimedCaptionWord[]): string {
+  const cues: VttCue[] = [];
+  for (const item of words) {
+    const text = (item.punctuated_word || item.word).replace(/\s+/g, " ").trim();
+    if (!text) continue;
+    const rawStart = Number.isFinite(item.start) ? Math.max(0, item.start) : 0;
+    const startMs = Math.round(rawStart * 1000);
+    const rawEnd = Number.isFinite(item.end) ? item.end : rawStart;
+    const endMs = Math.max(startMs + 1, Math.round(rawEnd * 1000));
+    cues.push({ startSec: startMs / 1000, endSec: endMs / 1000, text });
+  }
+  return cues.length > 0 ? cuesToVtt(cues) : "";
+}
+
 // Converts structured CaptionWord array into standard WebVTT cue string.
 export function captionWordsToVtt(words: CaptionWord[], fps = 30, wordsPerCue = 5): string {
   if (!Number.isInteger(wordsPerCue) || wordsPerCue < 1) throw new Error("Caption cue word count must be a positive integer");

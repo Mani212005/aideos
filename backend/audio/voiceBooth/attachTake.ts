@@ -21,9 +21,12 @@ import { plainTextToTaggedScript } from "../../scriptIntake";
 import { buildFilmPartsFromScript, isDesigned, withBuiltScenes } from "../../scriptToFilm";
 import { scriptSaying } from "../../storyScript";
 import { deliveryTimeline } from "../../../src/dl/delivery";
+import { timedWordsToVtt } from "../../../src/dl/captionsParser";
 import { HOUSE_PACE } from "../../../src/dl/pacingProfile";
 import { filmCaptionsOff } from "../../../src/dl/productionControls";
 import { filmSchema, filmUnderFloorMessage, MIN_SCENE_DURATION_SEC, type Film } from "../../../src/dl/schema";
+import type { TimedWord } from "../../pcm";
+import { readTimedWords } from "../../timedWords";
 import { sameBytes, voiceBoothTakesDir } from "./attachedTake";
 import { probeAudioDurationSecAsync, type BoothChild } from "./childRun";
 import { recogniseInBackground, wordsOfTake } from "./takeWords";
@@ -208,7 +211,13 @@ export function keepOwnRecording(pkgDir: string, takeKind: "long" | "short" = "l
 // Times the film to its new narration and builds its design again, so the artwork, effects and cuts land on the spoken words. Says what the owner should know, or nothing.
 function followNarration(filmId: string, narration: ReturnType<typeof publishOwnNarration>): string {
   const spine = spineOf(narration.segments, narration.shotDurations, narration.totalAudioDuration);
-  const written = giveVoice(filmId, spine, { src: `videos/${filmId}/voiceover.wav`, volume: readStoredFilm(filmId)?.film.voiceover?.volume ?? 1, speed: 1 });
+  const captions = timedWordsToVtt(narration.words) || undefined;
+  const written = giveVoice(
+    filmId,
+    spine,
+    { src: `videos/${filmId}/voiceover.wav`, volume: readStoredFilm(filmId)?.film.voiceover?.volume ?? 1, speed: 1 },
+    { captions },
+  );
   if (!written) return "";
   const { film } = written;
   if (film.shots.length !== spine.shotDurations.length) return " The film has other scenes than the script has lines, so they were stretched evenly: check the cuts.";
@@ -341,7 +350,7 @@ export async function materializeShortFilm(
   pkgDir: string,
   options: {
     readScript?: string;
-    narration?: Pick<ReturnType<typeof publishOwnNarration>, "segments" | "shotDurations" | "totalAudioDuration"> & { captionsVttContent?: string };
+    narration?: Pick<ReturnType<typeof publishOwnNarration>, "segments" | "shotDurations" | "totalAudioDuration"> & { captionsVttContent?: string; words?: readonly TimedWord[] };
     durationSec?: number;
     voice?: string;
     language?: "en" | "hi" | "auto";
@@ -357,9 +366,12 @@ export async function materializeShortFilm(
   const durationSec = options.narration?.totalAudioDuration
     ?? options.durationSec
     ?? Math.max(MIN_SCENE_DURATION_SEC, await probeAudioDurationSecAsync(reelVoicePath));
+  const timedWords = options.narration?.words ?? readTimedWords(path.join(pkgDir, "reel", "voiceover_words.json"));
+  const exactVtt = timedWords.length > 0 ? timedWordsToVtt(timedWords) : "";
   const vttPath = path.join(pkgDir, "reel", "captions.vtt");
-  const captionsText = options.narration?.captionsVttContent
-    ?? (fs.existsSync(vttPath) ? fs.readFileSync(vttPath, "utf8") : undefined);
+  const captionsText = exactVtt
+    || options.narration?.captionsVttContent
+    || (fs.existsSync(vttPath) ? fs.readFileSync(vttPath, "utf8") : undefined);
   const savedShortScript = readShortScriptText(pkgDir).trim();
   const shortScriptSource = options.readScript?.trim() || savedShortScript;
   const voiceoverSpec = {

@@ -217,17 +217,18 @@ export function FilmProcessingScreen({
             <div
               role="status"
               data-testid="processing-stuck"
-              className="flex flex-col gap-2.5 rounded-lg border border-warn bg-sunken p-3.5 font-sans text-sm"
+              className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-warn bg-sunken p-3.5 font-sans text-sm"
             >
               <p className="font-semibold text-ink">{view.stuck.jobLabel} has to wait</p>
-              <p className="text-ink-soft">{view.stuck.reason}</p>
-              <div className="flex flex-wrap gap-2">
+              <p className="whitespace-pre-line break-words text-ink-soft">{view.stuck.reason}</p>
+              <div className="flex min-w-0 flex-wrap gap-2">
                 {view.stuck.alternatives.map((alt) => (
                   <Button
                     key={`${alt.id}:${alt.model ?? ""}`}
                     size="sm"
                     tone="primary"
                     disabled={readOnly}
+                    className="h-auto min-h-8 max-w-full shrink whitespace-normal break-words py-1.5 text-left leading-snug"
                     onClick={() => onInstead(view.stuck!.work.job, alt.id, alt.model)}
                   >
                     {alt.label ?? `Let ${alt.name} do it`}
@@ -244,19 +245,19 @@ export function FilmProcessingScreen({
             <div
               role="status"
               data-testid="processing-question"
-              className="flex flex-col gap-2.5 rounded-lg border border-select bg-sunken p-3.5 font-sans text-sm"
+              className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-select bg-sunken p-3.5 font-sans text-sm"
             >
               <p className="font-semibold text-ink">{view.asking.jobLabel} asks</p>
               <p className="whitespace-pre-line break-words text-ink">{view.asking.question}</p>
               {view.asking.choices.length > 0 ? (
-                <div className="flex flex-wrap gap-2">
+                <div className="flex min-w-0 flex-wrap gap-2">
                   {view.asking.choices.map((choice, idx) => (
                     <Button
                       key={choice}
                       size="sm"
                       tone={idx === 0 ? "primary" : "default"}
                       disabled={readOnly}
-                      className="h-auto min-h-8 whitespace-normal py-1.5 text-left"
+                      className="h-auto min-h-8 max-w-full shrink whitespace-normal break-words py-1.5 text-left leading-snug"
                       onClick={() => onAnswer(view.asking!.work, choice)}
                     >
                       {choice}
