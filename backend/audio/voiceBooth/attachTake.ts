@@ -150,7 +150,7 @@ interface AttachRequest {
   readScript?: string;
   /** The owner takes the recording as it was spoken: where they said a line in other words, the script follows them. */
   asSpoken?: boolean;
-  /** The Studio picked this take by itself: it must say lines of the script, also when there is no voice yet to replace. */
+  /** The take must say lines of the script, also when there is no voice yet to replace: it becomes the voice by one press, or the Studio picked it. */
   onlyScript?: boolean;
 }
 

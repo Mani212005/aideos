@@ -278,7 +278,7 @@ export function handleVoiceBoothRoute(
           deps.sendJson(res, 400, { error: "Expected a valid takeId." });
           return;
         }
-        const attached = await attachVoiceBoothTake({ filmId: payload.filmId, takeId: payload.takeId, recogniser: deps.recogniser, ...(typeof payload.script === "string" ? { readScript: payload.script } : {}), asSpoken: payload.asSpoken === true });
+        const attached = await attachVoiceBoothTake({ filmId: payload.filmId, takeId: payload.takeId, recogniser: deps.recogniser, ...(typeof payload.script === "string" ? { readScript: payload.script } : {}), asSpoken: payload.asSpoken === true, onlyScript: payload.asSpoken === true });
         const runner = deps.team ?? teamRunner();
         const readyForTeam = payload.asSpoken === true && attached.captions.status !== "waiting" && !attached.linesToRecord?.length;
         const team = readyForTeam

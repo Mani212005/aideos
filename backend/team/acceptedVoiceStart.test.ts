@@ -17,6 +17,7 @@ import { sha256File } from "../sha256";
 import { designedFilm, voiceWav } from "../testSupport/designedFilm";
 import { teamDesk } from "../testSupport/teamDesk";
 import { jobPrompt } from "./jobPrompt";
+import { scriptStop } from "./scriptStop";
 import type { TeamRunner } from "./teamRunner";
 import type { VoiceBoothAttachResult } from "../audio/voiceBooth/boothTypes";
 
@@ -286,4 +287,40 @@ test("a Short voice that arrives while the team is at the wide film is queued, a
 
   runner.stopAll(filmId);
   await until((work) => work.every((one) => one.state === "stopped"));
+});
+
+test("the Short's recording used while a team waits: both shapes still get made", async (t) => {
+  const filmId = "short-used-first";
+  const { folder, runner, give, giveFor, until } = await teamDesk(t, filmId);
+  makeBothShapes(filmId, folder);
+  seedSilentTake(folder, "long-20261230T150000Z-aaa111", LONG_LINES);
+  seedSilentTake(folder, "short-20261230T150100Z-bbb222", SHORT_LINES);
+  const lead = await give(undefined, "Let the team make my film");
+  await giveFor(lead, "script", "write the words");
+  lead.turn.end("Gave script.");
+
+  const res = await callAttach({ filmId, takeId: "short-20261230T150100Z-bbb222", asSpoken: true }, runner);
+  assert.equal(res.body.teamGoesOn, true);
+  const leads = await until((all) => all.filter((work) => work.job === "orchestrator").length === 2);
+  const [first, second] = leads.filter((work) => work.job === "orchestrator");
+  assert.deepEqual([second.makes, second.after], ["reel", first.id]);
+  assert.ok(fs.existsSync(path.join(folder, "voiceover.wav")), "the waiting wide recording is used too");
+
+  runner.stopAll(filmId);
+  await until((work) => work.every((one) => one.state === "stopped"));
+});
+
+test("a newest take that says nothing of the script is listed last and refused, also when there is no voice yet", async (t) => {
+  const filmId = "junk-take-newest";
+  const { folder, runner } = await teamDesk(t, filmId);
+  makeBothShapes(filmId, folder);
+  const good = "short-20261230T160000Z-aaa111", junk = "short-20261230T160100Z-bbb222";
+  seedSilentTake(folder, good, SHORT_LINES);
+  seedSilentTake(folder, junk, ["yes yes yes yes yes"]);
+  assert.deepEqual(scriptStop(filmId).takes?.map(({ id }) => id), [good, junk]);
+
+  const res = await callAttach({ filmId, takeId: junk, asSpoken: true }, runner);
+  assert.match(res.body.captions.message, /was not used/);
+  assert.equal(fs.existsSync(path.join(folder, "reel", "voiceover.wav")), false);
+  assert.equal(runner.list(filmId).length, 0);
 });

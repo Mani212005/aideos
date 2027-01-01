@@ -387,7 +387,7 @@ export class TeamRunner {
         if (now.needs === "nothing") {
           task.next = [task.next, "The owner confirmed their recording and it is now attached to the film. Keep their spoken words exactly as written and go on with pictures, flow, and review."].filter(Boolean).join("\n\n");
           const agreed = this.agree(film, id, now.rev);
-          await this.makeOtherShape(film, outcome.attached.takeKind === "short" ? "reel" : "long", attachShape);
+          await this.makeShapes(film, outcome.attached.takeKind === "short" ? "reel" : "long", attachShape);
           return agreed;
         }
         task.work.script = now;
@@ -484,8 +484,8 @@ export class TeamRunner {
     if (!continued && !this.speaks(film, shape)) return { started: false, continued: false };
     try {
       const work = continued ? undefined : await this.makeShape(film, shape);
-      // Only a film that is being made now gets its other shape: a new voice on a finished film starts nothing by itself.
-      if (work || continued) await this.makeOtherShape(film, shape, attachShape);
+      // Only a film that is being made now gets its shapes: a new voice on a finished film starts nothing by itself.
+      if (work || continued) await this.makeShapes(film, shape, attachShape);
       return { started: work !== undefined, continued, ...(work ? { work } : {}) };
     } catch (error) {
       if (error instanceof TeamRefusal) return { started: false, continued, refused: error.message };
@@ -540,10 +540,12 @@ export class TeamRunner {
     });
   }
 
-  // Queues the other shape of a film that wants both, once its voice is there or a waiting recording gives it one.
-  private async makeOtherShape(film: string, made: Shape, attachShape?: AttachShapeTake): Promise<void> {
-    const other: Shape = made === "long" ? "reel" : "long";
-    if (!this.wants(film, other) || !this.wants(film, made)) return;
+  // Queues what is still to make of a film that wants both shapes, each once its voice is there or a waiting recording gives it
+  // one. The team that went on may be at either shape, so the shape of the recording just used is looked at too.
+  private async makeShapes(film: string, used: Shape, attachShape?: AttachShapeTake): Promise<void> {
+    const other: Shape = used === "long" ? "reel" : "long";
+    if (!this.wants(film, other) || !this.wants(film, used)) return;
+    if (this.speaks(film, used)) await this.makeShape(film, used);
     if (!this.speaks(film, other) && !(attachShape && (await attachShape(film, other)) && this.speaks(film, other))) return;
     await this.makeShape(film, other);
   }
