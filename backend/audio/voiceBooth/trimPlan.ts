@@ -5,7 +5,7 @@
  */
 import { z } from "zod";
 import { detectFillers } from "../../editContext/detectFillers";
-import { likeness } from "../../narrationLines";
+import { asDigits, likeness } from "../../narrationLines";
 import type { TranscribedWord } from "../../transcribe";
 
 import type { VoiceBackend } from "./neuralEnhance";
@@ -100,10 +100,41 @@ function normalize(text: string): string {
   return text.toLowerCase().replace(/[^\p{L}\p{N}'\s]/gu, "").replace(/\s+/g, " ").trim();
 }
 
-// Compare adjacent readings first, then check for a paused, unfinished prefix of the next reading.
-export function detectRetakes(words: TranscribedWord[], expectedLines: string[] = []): Span[] {
-  const script = " " + normalize(expectedLines.join(" ")) + " ";
-  const parts = words.map((item) => normalize(item.word));
+// Words as a repeat is judged: a number is the same written in digits or in words.
+function spokenForm(text: string): string {
+  return asDigits(normalize(text.replace(/-/g, " ")));
+}
+
+const DIGITS_ONLY = /^\d( \d)*$/;
+
+// How many times in a row the phrase stands in the words, starting at `from`.
+function copies(parts: readonly string[], from: number, size: number): number {
+  let count = 1;
+  while (from + (count + 1) * size <= parts.length
+    && parts.slice(from, from + size).every((part, i) => part === parts[from + count * size + i])) count++;
+  return count;
+}
+
+/**
+ * Compare adjacent readings first, then check for a paused, unfinished prefix of the next reading.
+ * Without a script, a repeat inside a number being read out is not cut; it is put in `held` for the person.
+ */
+export function detectRetakes(words: TranscribedWord[], expectedLines: string[] = [], held: Span[] = []): Span[] {
+  const script = " " + spokenForm(expectedLines.join(" ")) + " ";
+  const inScript = (text: string) => script.includes(` ${spokenForm(text)} `);
+  const parts = words.map((item) => spokenForm(item.word));
+  // Whether the script itself says the phrase as many times in a row as it was heard from `first` on.
+  const written = (first: number, size: number): boolean => {
+    const phrase = spokenForm(words.slice(first, first + size).map((item) => item.word).join(" "));
+    const heard = copies(parts, first, size);
+    return script.includes(" " + Array(Math.max(2, heard)).fill(phrase).join(" ") + " ");
+  };
+  // A repeated number with another number before or after it, when there is no script to say whether it is meant.
+  const readOut = (first: number, size: number): boolean => {
+    if (expectedLines.length > 0 || !parts.slice(first, first + size).every((part) => DIGITS_ONLY.test(part))) return false;
+    const after = first + copies(parts, first, size) * size;
+    return [parts[first - 1], parts[after]].some((part) => part !== undefined && DIGITS_ONLY.test(part));
+  };
   const cuts: Span[] = [];
   // Follow only earlier occurrences of the same opening word, nearest first.
   const last = new Map<string, number>();
@@ -126,10 +157,13 @@ export function detectRetakes(words: TranscribedWord[], expectedLines: string[] 
         let matched = 1;
         while (matched < size && parts[first + matched] === parts[next + matched]) matched++;
         if (matched !== size) continue;
-        const phrase = parts.slice(first, next).join(" ");
-        if (script.includes(` ${phrase} ${phrase} `)) continue;
+        if (written(first, size)) continue;
         // A shared opening alone is not a second complete sentence.
         if (complete && !/[.!?]$/.test(words[next + size - 1].word) && next + size < words.length) continue;
+        if (readOut(first, size)) {
+          if (!held.some((span) => span.end > words[first].start)) held.push({ start: words[first].start, end: words[next - 1].end });
+          continue;
+        }
         cuts.push({ start: words[first].start, end: words[next - 1].end });
         earliest = next;
         break;
@@ -140,19 +174,19 @@ export function detectRetakes(words: TranscribedWord[], expectedLines: string[] 
       if (first > 0 && first !== earliest && words[first].start - words[first - 1].end < 0.15
         && !/[.!?]$/.test(words[first - 1].word)) continue;
       const attempt = parts.slice(first, next).join(" ");
-      if (!attempt || script.includes(` ${attempt} ${attempt} `)) continue;
+      if (!attempt || written(first, next - first) || readOut(first, next - first)) continue;
       const restart = parts.slice(next, next + 16).join(" ");
       const prefix = attempt.split(" ");
       let matched = 0;
       const following = restart.split(" ");
       while (matched < prefix.length && following[matched] === prefix[matched]) matched++;
-      const guided = expectedLines.length > 0 && script.includes(" " + following.slice(0, matched + 1).join(" ") + " ");
+      const guided = expectedLines.length > 0 && inScript(following.slice(0, matched + 1).join(" "));
       if (matched < 2 && !(guided && matched === 1 && prefix.length === 1)) continue;
       if (matched < prefix.length && (!guided || prefix.length - matched > 2)) continue;
       if (following.length <= matched && !guided) continue;
       // Preserve complete scripted sentences even when the next sentence shares a lead-in.
-      if (/[.!?]$/.test(words[next - 1].word) && (!guided || script.includes(" " + attempt + " "))) continue;
-      if (matched < prefix.length && script.includes(" " + attempt + " ")) continue;
+      if (/[.!?]$/.test(words[next - 1].word) && (!guided || inScript(attempt))) continue;
+      if (matched < prefix.length && inScript(attempt)) continue;
       cuts.push({ start: words[first].start, end: words[next - 1].end });
       earliest = next;
       break;
@@ -1046,13 +1080,14 @@ export function detectUnscriptedRetakes(words: TranscribedWord[], pauses: Span[]
 }
 
 // Every restart of a reading: exact repeats, clear unscripted retakes, and with a script also tries that were broken off or said a little differently.
-function restarts(words: TranscribedWord[], expectedLines: string[], pauses: Span[] = []): { cuts: Span[]; review: Array<Span & { keptText: string; reason: string }> } {
+function restarts(words: TranscribedWord[], expectedLines: string[], pauses: Span[] = []): { cuts: Span[]; review: Array<Span & { keptText: string; reason: string; number: boolean }> } {
   const tries = falseStarts(words, expectedLines);
   const left = words.filter((_, i) => !tries.some(({ from, to }) => i >= from && i < to));
   const unscripted = expectedLines.length === 0 ? detectUnscriptedRetakes(left, pauses) : { autoCuts: [], reviewCuts: [] };
+  const held: Span[] = [];
   const all = [
     ...tries.map(({ from, to }) => ({ start: words[from].start, end: words[to - 1].end })),
-    ...detectRetakes(left, expectedLines),
+    ...detectRetakes(left, expectedLines, held),
     ...unscripted.autoCuts,
   ];
   // A try that holds a smaller repeat is one restart; two tries after each other stay two, so each can be restored.
@@ -1062,7 +1097,14 @@ function restarts(words: TranscribedWord[], expectedLines: string[], pauses: Spa
     if (last && cut.start < last.end) last.end = Math.max(last.end, cut.end);
     else out.push({ ...cut });
   }
-  const review = unscripted.reviewCuts.filter((r) => !out.some((c) => c.start < r.end && c.end > r.start));
+  const numbers = held.map((span) => ({
+    ...span,
+    keptText: words.find((item) => item.start >= span.end)?.word ?? "",
+    reason: "Repeated number inside a number being read out; kept for your ear.",
+    number: true,
+  }));
+  const review = [...unscripted.reviewCuts.map((r) => ({ ...r, number: false })), ...numbers]
+    .filter((r) => !out.some((c) => c.start < r.end && c.end > r.start));
   return { cuts: out, review };
 }
 
@@ -1234,7 +1276,8 @@ export function planTrim(
     }),
     ...foundRestarts.review.flatMap((span): CutDecision[] => {
       const text = textIn(span, spoken);
-      if (normalize(text).split(" ").filter(Boolean).length < 2 || !span.keptText.trim()) return [];
+      // A repeated number is one word and still worth the person's ear.
+      if ((!span.number && normalize(text).split(" ").filter(Boolean).length < 2) || !span.keptText.trim()) return [];
       return [{
         start: span.start,
         end: span.end,

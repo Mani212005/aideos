@@ -16,6 +16,7 @@ import { saidInstead } from "../../narrationLines";
 import { cachedModel, pieces as soundPieces, utteranceIslands, whisperWords } from "./localWhisper";
 import { scriptSplit } from "./scriptSplit";
 import { falseStarts } from "./falseStarts";
+import { asDigits } from "../../narrationLines";
 import { alignWordsToAcousticPauses, findPauses, findQuietValleys, snapSpeechCutsToPauses } from "./speechPauses";
 import { addFalseStarts, detectRetakes, detectUnscriptedRetakes, mergeVerbatimIslands, planTrim, RATE, transcriptWords } from "./trimPlan";
 
@@ -793,4 +794,45 @@ test("property: across 40 seeded takes with drifting ASR timestamps, pause-only 
       assert.ok(!leaked, `seed ${seed}: removed retake phrase [${p1Start}..${p1End}] leaked into keptSegments`);
     }
   }
+});
+
+// Words 0.4 s apart with touching times, as a recogniser gives them.
+const readOut = (text: string, lines: string[] = []) => {
+  const words = text.split(" ").map((word, i) => ({ word, start: i * 0.4, end: (i + 1) * 0.4 }));
+  return planTrim(words.length * 0.4, words, [], lines);
+};
+const cutTexts = (text: string, lines: string[] = []) => readOut(text, lines).retakeCuts!.map((cut) => cut.text);
+
+test("a repeat the script has is kept, whether numbers are written as digits or words", () => {
+  const bits = ["Take four bits from that photo: one, zero, zero, one."];
+  assert.deepEqual(cutTexts("Take four bits from that photo: 1, 0, 0, 1.", bits), []);
+  assert.deepEqual(cutTexts("Take four bits from that photo: one, zero, zero, one.", ["Take 4 bits from that photo: 1, 0, 0, 1."]), []);
+  assert.deepEqual(cutTexts("They say 2012, 2012 again.", ["They say two thousand twelve, two thousand twelve again."]), []);
+  assert.deepEqual(cutTexts("They say two thousand twelve, two thousand twelve again.", ["They say 2012, 2012 again."]), []);
+});
+
+test("a repeat the script does not have is still cut, also between numbers", () => {
+  const bits = ["Take four bits from that photo: one, zero, zero, one."];
+  assert.deepEqual(cutTexts("Take four bits from that photo: 1, 0, 0, 0, 1.", bits), ["0,"]);
+  assert.deepEqual(cutTexts("Take four bits from that photo: one, zero, zero, zero, one.", bits), ["zero,"]);
+  assert.deepEqual(cutTexts("It was 2012, 2012 when we met.", ["It was two thousand twelve when we met."]), ["2012,"]);
+  assert.deepEqual(cutTexts("Look at the the camera now.", ["Look at the camera now."]), ["the"]);
+});
+
+test("without a script a repeated digit in a number being read out is kept and shown to the person", () => {
+  for (const text of ["The code is 1, 0, 0, 1.", "The code is one zero zero one."]) {
+    const report = readOut(text);
+    assert.deepEqual(report.retakeCuts, [], text);
+    assert.deepEqual(report.flaggedCuts?.map((cut) => cut.text.replace(",", "")), [text.includes("1") ? "0" : "zero"], text);
+  }
+});
+
+test("property: every number to 9999 in words has the same digits as written in figures", () => {
+  const small = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
+  const tens = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+  const say = (n: number): string => n < 20 ? small[n]
+    : n < 100 ? [tens[Math.floor(n / 10) - 2], n % 10 ? small[n % 10] : ""].join(" ").trim()
+    : n < 1000 ? `${small[Math.floor(n / 100)]} hundred ${n % 100 ? say(n % 100) : ""}`.trim()
+    : `${say(Math.floor(n / 1000))} thousand ${n % 1000 ? say(n % 1000) : ""}`.trim();
+  for (let n = 0; n < 10_000; n++) assert.equal(asDigits(say(n)), asDigits(String(n)), say(n));
 });

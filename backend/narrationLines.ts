@@ -59,6 +59,9 @@ const MAX_JOIN = 5;
 
 const NUMBER_WORDS = new Set(("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen "
   + "twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion trillion").split(" "));
+const SMALL_NUMBERS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
+const TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+const SCALES: Record<string, number> = { thousand: 1e3, lakh: 1e5, million: 1e6, crore: 1e7, billion: 1e9, trillion: 1e12 };
 /** Said for a sign that the script or the recogniser may write as a symbol, so neither side can be held to it. */
 const SIGN_WORDS = new Set("percent dollar dollars cent cents degree degrees point plus minus equals times slash dash dot".split(" "));
 const FILLERS = new Set(["um", "uh", "uhm", "erm", "hmm"]);
@@ -72,6 +75,47 @@ export function transcriptWords(text: string): string[] {
   return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
     .replace(/[‘’]/g, "'").replace(/'s\b/g, "").replace(/(\d)[,.](?=\d)/g, "$1").replace(/'/g, "")
     .replace(/([a-z])(?=\d)|(\d)(?=[a-z])/g, "$1$2 ").split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+/**
+ * Writes every number, in words or in digits, as its digits one by one, so "zero, zero" equals "0, 0" and "two thousand twelve" equals
+ * "2012". Digits said one after another stay apart: "one zero" is 1 0, never a sum. Takes lowercase words without punctuation.
+ */
+export function asDigits(text: string): string {
+  const out: string[] = [];
+  const words = text.split(" ").filter(Boolean);
+  let total = 0, current = 0, open = false;
+  const close = () => {
+    if (open) out.push(...String(total + current));
+    [total, current, open] = [0, 0, false];
+  };
+  for (const [i, word] of words.entries()) {
+    const small = SMALL_NUMBERS.indexOf(word), tens = TENS.indexOf(word);
+    const value = small >= 0 ? small : tens >= 0 ? 20 + 10 * tens : null;
+    if (value !== null) {
+      // A unit completes "twenty" or "hundred"; a teen or a ten only completes "hundred". Anything else is a new number.
+      const room = value > 9 ? current % 100 === 0 : current % 10 === 0 && current % 100 !== 10;
+      if (!open || value === 0 || !room || (total + current) === 0) close();
+      current += value;
+      open = true;
+    } else if (word === "hundred") {
+      current = (current || 1) * 100;
+      open = true;
+    } else if (Object.hasOwn(SCALES, word)) {
+      total += (current || 1) * SCALES[word];
+      current = 0;
+      open = true;
+    } else if (word === "and" && open && (total + current) % 100 === 0 && NUMBER_WORDS.has(words[i + 1] ?? "")) {
+      continue;
+    } else if (word === "a" && (words[i + 1] === "hundred" || Object.hasOwn(SCALES, words[i + 1] ?? ""))) {
+      continue;
+    } else {
+      close();
+      out.push(/^\d+$/.test(word) ? [...word].join(" ") : word);
+    }
+  }
+  close();
+  return out.join(" ");
 }
 
 // Joins letters spelled out one by one ("H N S W") into the one word the recogniser writes.
