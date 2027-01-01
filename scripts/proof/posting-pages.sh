@@ -39,9 +39,10 @@ JS
 server=$!
 trap 'kill "$server" "${chrome:-}" 2>/dev/null || true' EXIT
 curl --retry 10 --retry-connrefused --retry-delay 1 --max-time 10 -fsS http://127.0.0.1:48328/api/health
-google-chrome --test-type --no-sandbox --disable-gpu --disable-dev-shm-usage --no-first-run --mute-audio \
+browser=$(command -v google-chrome || command -v chromium || command -v chromium-browser)
+"$browser" --password-store=basic --disable-background-networking --test-type --no-sandbox --disable-gpu --disable-dev-shm-usage --no-first-run --mute-audio \
   --no-default-browser-check --user-data-dir="$RUNNER_TEMP/posting-chrome" --remote-debugging-port=9222 \
-  --window-position=0,0 --window-size=1280,720 --app="http://127.0.0.1:48328/#films" >/dev/null 2>&1 &
+  --window-position=0,0 --window-size=1280,720 --app="http://127.0.0.1:48328/#films" >"$RUNNER_TEMP/posting-chrome.log" 2>&1 &
 chrome=$!
 node --import tsx - <<'JS'
 const {filmFolder}=require("./backend/posting/store")
@@ -66,8 +67,13 @@ node --input-type=module - <<'JS'
 import {execFileSync} from "node:child_process";
 import {setTimeout as pause} from "node:timers/promises";
 const mouse = (...args) => execFileSync("xdotool", args.map(String), {timeout: 2000});
-const tabs = await (await fetch("http://127.0.0.1:9222/json/list")).json();
-const ws = new WebSocket(tabs.find(tab => tab.type === "page").webSocketDebuggerUrl);
+let page;
+while (!page) {
+  const tabs = await fetch("http://127.0.0.1:9222/json/list").then(r => r.json()).catch(() => []);
+  page = tabs.find(tab => tab.type === "page" && tab.url.includes("48328"));
+  if (!page) await pause(100);
+}
+const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise(done => ws.onopen = done);
 let id = 0;
 function read(expression) {
@@ -101,7 +107,8 @@ async function click(expr, delay = 1200) {
   mouse("click", 1);
   await pause(delay);
 }
-await click(button("Later"));
+await center(button("Calendar"));
+if (await read(`Boolean(${button("Later")})`)) await click(button("Later"));
 await click(button("Calendar"), 700);
 await read('document.querySelector("[aria-label=\\\"Films view\\\"]").scrollIntoView({block:"start",behavior:"smooth"})');
 await pause(1700);
