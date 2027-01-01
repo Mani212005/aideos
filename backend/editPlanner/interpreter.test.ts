@@ -10,7 +10,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { applyEditProgram } from "./interpreter";
 import { validateEditProgram } from "./validator";
-import { convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
+import { convertFilmToLayeredFilm, convertLayeredFilmToFilm, CONVERTED_LAYER_IDS, filmLaneState } from "../../src/dl/convertFilm";
+import { captionWordsForFilm } from "../../src/dl/captionsParser";
 import { MIN_SCENE_DURATION_SEC, shotSchema } from "../../src/dl/schema";
 import type { LayeredFilm, Clip } from "../../src/dl/layeredSchema";
 import { createLinkedFixture } from "../testSupport/linkedFilmFixture";
@@ -436,4 +437,91 @@ test("trim_range across every 0.1 s start and length keeps scenes valid, contigu
 
   assert.equal(checkedAccepted + checkedRefused, (50 * 51) / 2);
   assert.ok(checkedRefused > 0 && checkedAccepted > 1000);
+});
+
+test("B1/B2: hide_lane(false) and mute_lane(false) restore default lanes, add_caption_track updates film.captions without overlayClips, and remove_clip deletes added clips", () => {
+  const baseFilm = { ...convertLayeredFilmToFilm(createLinkedFixture()), layers: undefined };
+  const filmWithStray = {
+    ...baseFilm,
+    captions: "bottom",
+    overlayClips: [
+      { id: "clip-sub-ai-0-stray", kind: "subtitle" as const, position: 0.1, start: 0, end: 0.4, opacity: 1, payload: { text: "Quick" } },
+    ],
+  };
+
+  // 1. add_caption_track syncs film.captions to exact transcript word times and clears stray subtitle overlays.
+  const words = [
+    { word: "quick", punctuated_word: "Quick", start: 0.1, end: 2.5 },
+    { word: "words", punctuated_word: "words.", start: 2.6, end: 3.1 },
+  ];
+  const layered0 = convertFilmToLayeredFilm(filmWithStray);
+  const ctx0 = buildEditContext(layered0, words, [], [], { fps: 30, durationSec: 12 }, words);
+  const synced = applyEditProgram(layered0, [{ op: "add_caption_track" }], ctx0);
+  assert.deepEqual(synced.rejected, []);
+  const afterSync = convertLayeredFilmToFilm(synced.film, filmWithStray);
+  assert.equal(afterSync.overlayClips, undefined, "add_caption_track must not dump standalone subtitle overlays into film.overlayClips");
+  assert.deepEqual(
+    captionWordsForFilm(afterSync),
+    [
+      { text: "Quick", startFrame: 3, endFrame: 75 },
+      { text: "words.", startFrame: 78, endFrame: 93 },
+    ],
+  );
+
+  // 2. hide_lane(true) then hide_lane(false) brings the subtitle lane back in Film.
+  const hidden = applyEditProgram(convertFilmToLayeredFilm(afterSync), [{ op: "hide_lane", laneId: CONVERTED_LAYER_IDS.subtitles, hidden: true }], ctx0);
+  const afterHide = convertLayeredFilmToFilm(hidden.film, afterSync);
+  assert.equal(filmLaneState(afterHide).isHidden(CONVERTED_LAYER_IDS.subtitles), true);
+
+  const shown = applyEditProgram(convertFilmToLayeredFilm(afterHide), [{ op: "hide_lane", laneId: CONVERTED_LAYER_IDS.subtitles, hidden: false }], ctx0);
+  const afterShow = convertLayeredFilmToFilm(shown.film, afterHide);
+  assert.equal(filmLaneState(afterShow).isHidden(CONVERTED_LAYER_IDS.subtitles), false, "hide_lane(false) must show a hidden default lane again");
+
+  // 3. mute_lane(true) then mute_lane(false) unmutes the lane again in Film.
+  const muted = applyEditProgram(convertFilmToLayeredFilm(afterShow), [{ op: "mute_lane", laneId: CONVERTED_LAYER_IDS.voiceover, muted: true }], ctx0);
+  const afterMute = convertLayeredFilmToFilm(muted.film, afterShow);
+  assert.equal(filmLaneState(afterMute).isMuted(CONVERTED_LAYER_IDS.voiceover), true);
+
+  const unmuted = applyEditProgram(convertFilmToLayeredFilm(afterMute), [{ op: "mute_lane", laneId: CONVERTED_LAYER_IDS.voiceover, muted: false }], ctx0);
+  const afterUnmute = convertLayeredFilmToFilm(unmuted.film, afterMute);
+  assert.equal(filmLaneState(afterUnmute).isMuted(CONVERTED_LAYER_IDS.voiceover), false, "mute_lane(false) must unmute a default lane again");
+
+  // 4. add_text_overlay then remove_clip deletes the added text clip cleanly.
+  const added = applyEditProgram(convertFilmToLayeredFilm(afterUnmute), [{ op: "add_text_overlay", text: "Extra label", startSec: 1, endSec: 3 }], ctx0);
+  const afterText = convertLayeredFilmToFilm(added.film, afterUnmute);
+  const addedId = afterText.overlayClips?.find((c) => c.kind === "text")?.id;
+  assert.ok(addedId, "added text overlay must exist");
+  const layeredWithText = convertFilmToLayeredFilm(afterText);
+  const ctxWithText = buildEditContext(layeredWithText, words, [], [], { fps: 30, durationSec: 12 }, words);
+  const removed = applyEditProgram(layeredWithText, [{ op: "remove_clip", clipId: addedId! }], ctxWithText);
+  assert.deepEqual(removed.rejected, []);
+  const afterRemove = convertLayeredFilmToFilm(removed.film, afterText);
+  assert.equal(afterRemove.overlayClips, undefined, "remove_clip must delete the added text overlay");
+
+  // 5. remove_clip refuses derived subtitle clips and legacy summary audio clips.
+  const bad = validateEditProgram([{ op: "remove_clip", clipId: "clip-sub-0-quick" }], ctxWithText);
+  assert.equal(bad.valid, false);
+  const badSummary = applyEditProgram(layeredWithText, [{ op: "remove_clip", clipId: "clip-voiceover-spine" }], ctxWithText);
+  assert.equal(badSummary.rejected.length, 1);
+
+  // 6. Partial-range add_caption_track on a non-VTT film with repeated words keeps unique IDs, no overlaps, and preserves outside words.
+  const manyWords = [
+    { word: "the", punctuated_word: "The", start: 0.1, end: 0.4 },
+    { word: "the", punctuated_word: "the", start: 1.0, end: 1.5 },
+    { word: "lamp", punctuated_word: "lamp", start: 1.6, end: 2.1 },
+    { word: "the", punctuated_word: "the", start: 3.0, end: 3.4 },
+    { word: "bay", punctuated_word: "bay.", start: 3.5, end: 4.0 },
+  ];
+  const nonVtt = { ...baseFilm, captions: "bottom" };
+  const layeredNonVtt = convertFilmToLayeredFilm(nonVtt);
+  const ctxMany = buildEditContext(layeredNonVtt, manyWords, [], [], { fps: 30, durationSec: 12 }, manyWords);
+  const partial = applyEditProgram(layeredNonVtt, [{ op: "add_caption_track", fromSec: 0.9, toSec: 2.2 }], ctxMany);
+  assert.deepEqual(partial.rejected, []);
+  const afterPartial = convertLayeredFilmToFilm(partial.film, nonVtt);
+  assert.equal(afterPartial.overlayClips, undefined);
+  assert.deepEqual(
+    captionWordsForFilm(afterPartial).map((w) => w.text),
+    ["The", "the", "lamp", "the", "bay."],
+    "partial add_caption_track preserves words outside the edited range",
+  );
 });

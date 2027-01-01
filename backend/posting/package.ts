@@ -5,16 +5,77 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { latestDeliveredMaster } from "../deliveredMaster";
+import { deliveryCandidates, latestDeliveredMaster } from "../deliveredMaster";
 import { renderFilmHash } from "../renderFilmHash";
 import { readFilm, withFilmLock } from "../pipeline/filmStore";
 import { execFileSyncBounded } from "../proc";
 import { reelForRender } from "../reelCut/store";
 import { matchesProductionRender } from "../renderJob";
-import { current, filmFolder, posts, type Post, type Version } from "./store";
+import { listVideoPackages } from "../videoPackageLoader";
+import type { CalendarData } from "./schema";
+import { calendar, current, filmFolder, posts, type Post, type Version } from "./store";
 
+const REVISION_FILE = ".aideos-revision";
 const SAFE_POST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UNSUPPORTED_LINK = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"]);
+
+function finished(record: Record<string, unknown>, film: string, format: Post["format"]) {
+  const gate = record.gate as { schema?: unknown; finished?: unknown; format?: unknown; videoNotChecked?: unknown } | undefined;
+  return record.filmId === film && record.profile === "final" && gate?.schema === "aideos.export-gate/1" &&
+    gate.finished === true && gate.format === format && !gate.videoNotChecked;
+}
+
+// Listing reads receipts only. Preparing the selected post checks the actual video bytes.
+function exportedFormats(film: string): Post["format"][] {
+  const formats = ["long", "reel"] as const;
+  let source;
+  let dir;
+  try {
+    dir = filmFolder(film);
+    source = readFilm(film);
+  } catch {
+    return [];
+  }
+  if (!source) return [];
+  const main = source;
+  const renders = path.join(dir, "renders");
+  return formats.filter(format => {
+    try {
+      const delivery = deliveryCandidates(film, main.title, format).next().value;
+      const file = delivery?.path ?? path.join(renders, format + ".mp4");
+      if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() ||
+          !fs.lstatSync(file + ".render.json", { throwIfNoEntry: false })?.isFile()) return false;
+      const record = JSON.parse(fs.readFileSync(file + ".render.json", "utf8"));
+      if (!finished(record, film, format) || record.renderer !== "native" || record.output?.format !== format ||
+          record.frames !== undefined || !record.outputHash || (delivery && delivery.sha256 !== record.outputHash)) return false;
+      return record.filmHash === renderFilmHash(format === "long" ? main : reelForRender(film));
+    } catch {
+      return false;
+    }
+  });
+}
+
+export function postingCalendar(): CalendarData {
+  const ids = listVideoPackages();
+  const unavailable: string[] = [];
+  const entries = calendar(Date.now(), id => unavailable.push(id), ids);
+  const films = ids.filter(id => !unavailable.includes(id)).map(film => ({ film, formats: exportedFormats(film) }))
+    .filter(item => item.formats.length > 0);
+  return { entries, unavailable, films };
+}
+
+export function preparedFile(film: string, version: Version, name: "video.mp4" | "cover.png" | "post.txt") {
+  current(posts(film), version);
+  const root = path.join(filmFolder(film), "post-packages");
+  const folder = path.join(root, version.id);
+  const file = path.join(folder, name);
+  if (!fs.lstatSync(root)?.isDirectory() || !fs.lstatSync(folder)?.isDirectory() || !fs.lstatSync(file)?.isFile())
+    throw new Error("Prepare this post again.");
+  const stamp = path.join(folder, REVISION_FILE);
+  if (!fs.lstatSync(stamp, { throwIfNoEntry: false })?.isFile() || fs.readFileSync(stamp, "utf8") !== String(version.revision))
+    throw new Error("Post changed. Prepare it again.");
+  return file;
+}
 
 async function verifiedVideo(film: string, item: Post) {
   const dir = filmFolder(film);
@@ -42,10 +103,7 @@ async function verifiedVideo(film: string, item: Post) {
       }
     };
     const original = source();
-    const gate = record.gate as { schema?: unknown; finished?: unknown; format?: unknown; videoNotChecked?: unknown } | undefined;
-    if (original && record.filmId === film && record.profile === "final" &&
-        gate?.schema === "aideos.export-gate/1" && gate.finished === true &&
-        gate.format === item.format && !gate.videoNotChecked &&
+    if (original && finished(record, film, item.format) &&
         await matchesProductionRender([original], file, item.format)) {
       const check = () => {
         const latest = source();
@@ -105,10 +163,11 @@ export async function prepare(film: string, version: Version) {
       }
       const postText = [item.title, item.description, item.tags.join(", ")].filter(Boolean).join("\n\n") + "\n";
       fs.writeFileSync(path.join(temp, "post.txt"), postText);
+      fs.writeFileSync(path.join(temp, REVISION_FILE), String(item.revision));
       const previous = temp + ".previous";
       const folderStat = fs.lstatSync(folder, { throwIfNoEntry: false });
       if (folderStat) {
-        const owned = ["video.mp4", "cover.png", "post.txt"];
+        const owned = ["video.mp4", "cover.png", "post.txt", REVISION_FILE];
         if (!folderStat.isDirectory() || fs.readdirSync(folder, { withFileTypes: true })
           .some(entry => !entry.isFile() || !owned.includes(entry.name)))
           throw new Error("Move extra files out of the package before preparing it again.");

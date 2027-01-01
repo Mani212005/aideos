@@ -123,6 +123,7 @@ export type Clip = z.infer<typeof clipSchema>;
 
 /** Layered Film Schema */
 export const layeredFilmSchema = z.object({
+  captions: z.string().optional(),
   captionSize: captionSizeSchema.optional(),
   captionPlacement: captionPlacementByFormatSchema.optional(),
   id: z.string().regex(/^[a-z0-9-]+$/),

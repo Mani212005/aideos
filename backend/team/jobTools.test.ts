@@ -109,3 +109,110 @@ test("Work addresses: text goes to the Lead, a question comes to the page, the a
   owner.local = false;
   assert.equal((await post("work", { text: "x" })).status, 403);
 });
+
+test("B1: flow and pictures jobs can undo their own steps, show hidden lanes, and remove added clips without clobbering owner edits", async (t) => {
+  const { folder, give, until } = await teamDesk(t, "agent-self-undo");
+  const filmId = "agent-self-undo";
+
+  // 1. Flow job hides subtitles, shows them again, adds a text overlay, removes it, then makes a mistake and undoes it with aideos_undo_step.
+  const flow = await give("flow", "adjust subtitles and titles");
+  const readCtx = async () => JSON.parse((await flow.call("aideos_edit_context", { slug: filmId })).text) as {
+    rev: string;
+    lanes: Array<{ id: string; hidden: boolean }>;
+    clips: Array<{ id: string; kind: string }>;
+  };
+
+  let ctx = await readCtx();
+  const hideRes = JSON.parse((await flow.call("aideos_edit_film", {
+    slug: filmId, rev: ctx.rev, request: "hide subtitles", plan: "Hide subtitle lane",
+    ops: [{ op: "hide_lane", laneId: "layer-subtitles-main", hidden: true }],
+  })).text) as { applied: boolean };
+  assert.equal(hideRes.applied, true);
+  ctx = await readCtx();
+  assert.equal(ctx.lanes.find((l) => l.id === "layer-subtitles-main")?.hidden, true);
+
+  const showRes = JSON.parse((await flow.call("aideos_edit_film", {
+    slug: filmId, rev: ctx.rev, request: "show subtitles", plan: "Show subtitle lane again",
+    ops: [{ op: "hide_lane", laneId: "layer-subtitles-main", hidden: false }],
+  })).text) as { applied: boolean };
+  assert.equal(showRes.applied, true);
+  ctx = await readCtx();
+  assert.equal(ctx.lanes.find((l) => l.id === "layer-subtitles-main")?.hidden, false, "flow job must be able to show the subtitle lane again");
+
+  // Add a text overlay and delete it via remove_clip.
+  const addText = JSON.parse((await flow.call("aideos_edit_film", {
+    slug: filmId, rev: ctx.rev, request: "add text", plan: "Add overlay text",
+    ops: [{ op: "add_text_overlay", text: "Mistake", startSec: 0, endSec: 2 }],
+  })).text) as { applied: boolean };
+  assert.equal(addText.applied, true);
+  ctx = await readCtx();
+  const textClip = ctx.clips.find((c) => c.kind === "text");
+  assert.ok(textClip, "added text clip must appear in edit context");
+
+  const delText = JSON.parse((await flow.call("aideos_edit_film", {
+    slug: filmId, rev: ctx.rev, request: "remove text", plan: "Delete the overlay text",
+    ops: [{ op: "remove_clip", clipId: textClip.id }],
+  })).text) as { applied: boolean };
+  assert.equal(delText.applied, true);
+  ctx = await readCtx();
+  assert.equal(ctx.clips.some((c) => c.id === textClip.id), false, "remove_clip must delete the text clip");
+
+  // Make a title mistake and take it back with aideos_undo_step.
+  const originalTitle = (JSON.parse(fs.readFileSync(path.join(folder, "film.json"), "utf8")) as { title: string }).title;
+  const wrongTitle = JSON.parse((await flow.call("aideos_edit_film", {
+    slug: filmId, rev: ctx.rev, request: "wrong title", plan: "Set wrong title",
+    ops: [{ op: "set_title", title: "Accidental Title" }],
+  })).text) as { applied: boolean };
+  assert.equal(wrongTitle.applied, true);
+  assert.equal((JSON.parse(fs.readFileSync(path.join(folder, "film.json"), "utf8")) as { title: string }).title, "Accidental Title");
+
+  const undone = await flow.call("aideos_undo_step", { slug: filmId });
+  assert.equal(undone.isError, false, undone.text);
+  assert.equal((JSON.parse(fs.readFileSync(path.join(folder, "film.json"), "utf8")) as { title: string }).title, originalTitle, "aideos_undo_step must revert the flow job's last edit");
+
+  // Pending unbuilt design files stay pending (not promoted to goodDesign) after undoing an unrelated film edit.
+  const unbuiltPath = path.join(folder, "design/design.json");
+  assert.equal((await flow.call("aideos_write_file", { filmId, path: "design/design.json", content: "{\"unbuilt\":true}" })).isError, false);
+  ctx = await readCtx();
+  assert.equal((JSON.parse((await flow.call("aideos_edit_film", {
+    slug: filmId, rev: ctx.rev, request: "temp title", plan: "Set temporary title",
+    ops: [{ op: "set_title", title: "Temp Title" }],
+  })).text) as { applied: boolean }).applied, true);
+  assert.equal((await flow.call("aideos_undo_step", { slug: filmId })).isError, false);
+
+  // If someone else edits film.json after the flow job's step, aideos_undo_step refuses cleanly instead of clobbering.
+  ctx = await readCtx();
+  assert.equal((JSON.parse((await flow.call("aideos_edit_film", {
+    slug: filmId, rev: ctx.rev, request: "another title", plan: "Set another title",
+    ops: [{ op: "set_title", title: "Agent Title" }],
+  })).text) as { applied: boolean }).applied, true);
+  const ownerFilm = JSON.parse(fs.readFileSync(path.join(folder, "film.json"), "utf8")) as { title: string };
+  ownerFilm.title = "Owner Saved Title";
+  fs.writeFileSync(path.join(folder, "film.json"), JSON.stringify(ownerFilm, null, 2));
+  const refusedUndo = await flow.call("aideos_undo_step", { slug: filmId });
+  assert.equal(refusedUndo.isError, true, "aideos_undo_step must refuse when someone else changed film.json");
+  assert.equal((JSON.parse(fs.readFileSync(path.join(folder, "film.json"), "utf8")) as { title: string }).title, "Owner Saved Title");
+
+  flow.turn.end("Cleaned up.");
+  await until((all) => all[0].state === "done");
+  assert.equal(fs.existsSync(unbuiltPath), false, "unbuilt design/design.json must still be taken back when the job ends");
+
+  // 2. Pictures job writes a drawing and undoes it with aideos_undo_step.
+  const pictures = await give("pictures", "try a drawing");
+  const svgPath = path.join(folder, "visuals/trial.svg");
+  assert.equal(fs.existsSync(svgPath), false);
+  const wrote = await pictures.call("aideos_write_file", { filmId, path: "visuals/trial.svg", content: "<svg/>" });
+  assert.equal(wrote.isError, false);
+  assert.equal(fs.existsSync(svgPath), true);
+
+  const undonePic = await pictures.call("aideos_undo_step", { slug: filmId });
+  assert.equal(undonePic.isError, false, undonePic.text);
+  assert.equal(fs.existsSync(svgPath), false, "aideos_undo_step must remove a newly created drawing");
+
+  // Undoing when nothing is left returns a clean error.
+  const nothingLeft = await pictures.call("aideos_undo_step", { slug: filmId });
+  assert.equal(nothingLeft.isError, true);
+
+  pictures.turn.end("Done.");
+  await until((all) => all[1].state === "done");
+});

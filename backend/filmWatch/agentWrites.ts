@@ -9,7 +9,7 @@ import { z } from "zod";
 import { writeJsonAtomic } from "../fsAtomic";
 import { isDrawingInFilm } from "../mcp/designTools";
 import { showPinnedTakes } from "../pictures/cli";
-import { readStoredFilm, type StoredFilm } from "../pipeline/filmStore";
+import { isHandEdited, readStoredFilm, undoFilm, type StoredFilm } from "../pipeline/filmStore";
 import { processAlive } from "../proc";
 import { buildSvgSources } from "../scene/buildSvgSources";
 import { describeChange } from "../studioChat/changes";
@@ -27,6 +27,32 @@ const unbuiltSchema = z.object({
   files: z.record(z.string(), z.object({ wrote: z.string().nullable(), good: z.string().nullable() })),
 });
 
+/** Maximum number of reversible steps one run keeps in memory for self-undo. */
+const MAX_UNDO_STEPS = 30;
+
+/** One completed mutating step of a run, with the exact bytes before and after it. */
+interface AgentStepSnapshot {
+  tool: string;
+  summary: string;
+  beforeFilmText: string;
+  beforeRev: string;
+  beforeHandEdited: boolean;
+  afterRev: string;
+  beforeDesign: Map<string, Buffer>;
+  afterDesign: Map<string, Buffer>;
+  touchedFiles: string[];
+  hadPendingTake: boolean;
+  pushedStep: boolean;
+  prevGoodDesign: Map<string, Buffer>;
+  prevPendingDesign: Map<string, Buffer | null>;
+  prevPendingTake: boolean;
+}
+
+/** Result of undoing the last step an agent made in its current run. */
+export type AgentUndoResult =
+  | { ok: true; tool: string; summary: string; remaining: number }
+  | { ok: false; error: string };
+
 /** What one run writes into one film. */
 export class AgentWrites {
   /** True once somebody else changed the film while the run was at it. */
@@ -37,13 +63,23 @@ export class AgentWrites {
   /** Revision of the film after the agent's last own write; another one means the owner edited meanwhile. */
   private agentRev: string | null;
   /** The film and its drawings when the agent's present tool call began. */
-  private present?: { stored: StoredFilm; drawings: Map<string, string>; design: Map<string, Buffer> };
+  private present?: {
+    stored: StoredFilm;
+    handEdited: boolean;
+    drawings: Map<string, string>;
+    design: Map<string, Buffer>;
+    goodDesign: Map<string, Buffer>;
+    pendingDesign: Map<string, Buffer | null>;
+    pendingTake: boolean;
+  };
   /** Last design/drawing bytes known to belong to film.json on disk (updated after each good step). */
   private goodDesign: Map<string, Buffer>;
   /** Files modified by design/picture tools since `goodDesign`, mapped to the bytes the agent wrote (null when deleted). */
   private readonly pendingDesign = new Map<string, Buffer | null>();
   /** True while a picture take was stored or chosen that no build has used yet: the image under a picture's own name changes with it. */
   private pendingTake = false;
+  /** Reversible steps this run has completed, newest last. */
+  private readonly undoStack: AgentStepSnapshot[] = [];
   /** Where the unbuilt design is noted for a Studio that starts after this one was killed. */
   private readonly keptIn?: string;
 
@@ -68,12 +104,23 @@ export class AgentWrites {
       if (now) this.goodDesign.set(rel, now);
       else this.goodDesign.delete(rel);
     }
-    this.present = stored ? { stored, drawings: drawingsIn(filmFolder(this.filmId)), design } : undefined;
+    this.present = stored
+      ? {
+          stored,
+          handEdited: isHandEdited(this.filmId),
+          drawings: drawingsIn(filmFolder(this.filmId)),
+          design,
+          goodDesign: new Map(this.goodDesign),
+          pendingDesign: new Map(this.pendingDesign),
+          pendingTake: this.pendingTake,
+        }
+      : undefined;
     this.agentRev = stored?.rev ?? null;
   }
 
   /** After a tool call, at once, before a save of the owner can come in between. True when a failed build took the agent's design files back. */
   after(outcome: { tool?: string; failed?: boolean } = {}): boolean {
+    if (outcome.tool === "aideos_undo_step") return false;
     let takenBack = false;
     const stored = readStoredFilm(this.filmId);
     const before = this.present;
@@ -85,6 +132,7 @@ export class AgentWrites {
         const b = nowDesign.get(rel);
         return a === undefined ? b !== undefined : b === undefined || !a.equals(b);
       });
+      const isTakeTool = outcome.tool === "aideos_add_picture" || outcome.tool === "aideos_pin_take";
       if (outcome.tool === "aideos_design_build" && !outcome.failed) {
         // A passing build brings design files and film.json back in step.
         this.pendingDesign.clear();
@@ -96,7 +144,7 @@ export class AgentWrites {
         for (const rel of touchedFiles) this.pendingDesign.set(rel, nowDesign.get(rel) ?? null);
         this.takeUnbuiltBack();
       } else {
-        if (outcome.tool === "aideos_add_picture" || outcome.tool === "aideos_pin_take") this.pendingTake = true;
+        if (isTakeTool) this.pendingTake = true;
         // Any drawing already used by the film shows immediately regardless of which tool wrote it; new drawings and design files stay pending until a passing build.
         for (const rel of touchedFiles) {
           if (!outcome.failed && isDrawingInFilm(stored.film, this.filmId, rel)) {
@@ -110,10 +158,70 @@ export class AgentWrites {
       }
       const step = describeChange(before.stored.film, stored.film, [before.drawings, now]);
       if (step) this.steps.push(step);
+      const filmChanged = before.stored.rev !== stored.rev;
+      if (!outcome.failed && (filmChanged || touchedFiles.length > 0 || isTakeTool)) {
+        const summary = step?.title
+          ?? (touchedFiles.length > 0 ? touchedFiles.join(", ") : outcome.tool ?? "change");
+        this.undoStack.push({
+          tool: outcome.tool ?? "edit",
+          summary,
+          beforeFilmText: before.stored.text,
+          beforeRev: before.stored.rev,
+          beforeHandEdited: before.handEdited,
+          afterRev: stored.rev,
+          beforeDesign: new Map(touchedFiles.flatMap((rel) => (before.design.has(rel) ? [[rel, before.design.get(rel)!]] : []))),
+          afterDesign: new Map(touchedFiles.flatMap((rel) => (nowDesign.has(rel) ? [[rel, nowDesign.get(rel)!]] : []))),
+          touchedFiles,
+          hadPendingTake: isTakeTool,
+          pushedStep: Boolean(step),
+          prevGoodDesign: before.goodDesign,
+          prevPendingDesign: before.pendingDesign,
+          prevPendingTake: before.pendingTake,
+        });
+        if (this.undoStack.length > MAX_UNDO_STEPS) this.undoStack.shift();
+      }
     }
     this.agentRev = stored?.rev ?? null;
     this.keep();
     return takenBack;
+  }
+
+  /** Reverts the newest completed change made by this run, refusing cleanly if somebody else edited the film or those files since. */
+  undoLastStep(): AgentUndoResult {
+    const entry = this.undoStack[this.undoStack.length - 1];
+    if (!entry) return { ok: false, error: "There is no earlier change from this run to undo." };
+    const current = readStoredFilm(this.filmId);
+    if (!current) return { ok: false, error: `There is no film "${this.filmId}".` };
+    if (current.rev !== entry.afterRev) {
+      return { ok: false, error: "Cannot undo that step because someone else changed the film after it. Read the film again first." };
+    }
+    const nowDesign = readDesignState(this.filmId);
+    for (const rel of entry.touchedFiles) {
+      const expected = entry.afterDesign.get(rel);
+      const actual = nowDesign.get(rel);
+      if (expected === undefined ? actual !== undefined : actual === undefined || !actual.equals(expected)) {
+        return { ok: false, error: `Cannot undo that step because ${rel} changed after it. Read the film again first.` };
+      }
+    }
+    if (entry.beforeRev !== entry.afterRev) {
+      undoFilm(this.filmId, { text: entry.beforeFilmText, handEdited: entry.beforeHandEdited }, current.rev);
+    }
+    if (entry.touchedFiles.length > 0) {
+      const wrote = new Map<string, Buffer | null>(entry.touchedFiles.map((rel) => [rel, entry.afterDesign.get(rel) ?? null]));
+      restoreAgentDesignWrites(this.filmId, entry.beforeDesign, wrote);
+      buildSvgSources();
+    }
+    if (entry.hadPendingTake) showPinnedTakes(this.filmId);
+    this.undoStack.pop();
+    if (entry.pushedStep && this.steps.length > 0) this.steps.pop();
+    const afterUndo = readStoredFilm(this.filmId);
+    this.agentRev = afterUndo?.rev ?? null;
+    this.goodDesign = new Map(entry.prevGoodDesign);
+    this.pendingDesign.clear();
+    for (const [rel, val] of entry.prevPendingDesign) this.pendingDesign.set(rel, val);
+    this.pendingTake = entry.prevPendingTake;
+    this.keep();
+    return { ok: true, tool: entry.tool, summary: entry.summary, remaining: this.undoStack.length };
   }
 
   /** Somebody else's build passed: what this run had written by then is in the film now, or belongs beside it. */

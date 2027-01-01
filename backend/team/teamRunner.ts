@@ -14,7 +14,7 @@ import { trackAgentStop } from "../agentRun/processGroup";
 import type { runSeat } from "../agentRun/seatRun";
 import type { checkFilm, CheckOutcome, Sheet } from "../filmCheck/studioCheck";
 import { filmMark } from "../filmCheck/studioCheck";
-import { AgentWrites, takeBackAfterKill } from "../filmWatch/agentWrites";
+import { AgentWrites, takeBackAfterKill, type AgentUndoResult } from "../filmWatch/agentWrites";
 import { VOICED, WorkRecord } from "../filmWatch/workRecord";
 import { autoCheckpointFilm } from "../filmVersions/store";
 import { readPackageFilm } from "../pipeline/filmStore";
@@ -679,6 +679,30 @@ export class TeamRunner {
     }
   }
 
+  /** Reverts the newest step that a running piece of work made, while no other job changes this film. */
+  async undoStep(id: string): Promise<AgentUndoResult> {
+    const task = this.find(id);
+    if (!task) throw new Error("this work is over");
+    const busy = await this.alone(task, this.deps.changeWaitMs ?? CHANGE_WAIT_MS);
+    if (typeof busy !== "function") {
+      return { ok: false, error: `Wait: the ${busy.work.job} job is changing the film right now (${busy.work.now ?? "working"}). Call this again in a moment.` };
+    }
+    try {
+      if (!task.abort || task.abort.signal.aborted) throw new Error("this work is over");
+      if (!task.writes) return { ok: false, error: "There is no earlier change from this run to undo." };
+      const holders = this.holdersOf(task);
+      for (const one of holders) (one.record ??= this.recordOf(one)).before();
+      const result = task.writes.undoLastStep();
+      if (result.ok) {
+        for (const one of holders) this.note(one);
+        this.changed(task.film);
+      }
+      return result;
+    } finally {
+      busy();
+    }
+  }
+
   /** Has the whole film drawn and judged for running work. It takes minutes, so this returns after a while with how far it is, and the next call goes on waiting. A film that was judged and not changed since is not drawn again. Returns the check with its sheet of stills, what the tools found and the faults seen earlier in this wish, or why there is none. */
   async check(id: string, format: FilmCheck["format"]): Promise<CheckNow | string> {
     const task = this.find(id);
@@ -1015,7 +1039,14 @@ export class TeamRunner {
 
     const order = this.deps.prompt(film, work);
     const ended = this.jobsOf(work.id).filter((job) => !job.told && !isUnfinished(job.work));
-    const news = [...ended.map(({ work: job }) => `The job "${job.job}" you gave has ended (${job.state}). Asked for: ${job.what}\nIts note:\n${noteOf(job) || "(none)"}`), ...(task.next ? [task.next] : [])];
+    const checkBudgetNote = work.job === "orchestrator" && ended.some(({ work: job }) => job.job === "review")
+      ? `Full film checks used so far: ${task.checks ?? 0} of ${CHECKS_PER_WISH} (${Math.max(0, CHECKS_PER_WISH - (task.checks ?? 0))} remaining). A review that stopped early or failed before drawing did not use up a check.`
+      : "";
+    const news = [
+      ...ended.map(({ work: job }) => `The job "${job.job}" you gave has ended (${job.state}). Asked for: ${job.what}\nIts note:\n${noteOf(job) || "(none)"}`),
+      ...(checkBudgetNote ? [checkBudgetNote] : []),
+      ...(task.next ? [task.next] : []),
+    ];
     const goOn = [...news, "Go on with your job."].join("\n\n");
     const wanted = news.length === 0 ? order : task.session ? goOn : `${order}\n\n${goOn}`;
     const prompt = [wanted, work.job === "orchestrator" ? recordingsNote(film, shapeOf(work)) : ""].filter(Boolean).join("\n\n");

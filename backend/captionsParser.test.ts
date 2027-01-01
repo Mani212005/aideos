@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseVtt, vttToCaptionWords, generateWordsFromFilm, captionWordsToVtt } from "../src/dl/captionsParser";
+import { parseVtt, vttToCaptionWords, generateWordsFromFilm, captionWordsToVtt, timedWordsToVtt } from "../src/dl/captionsParser";
 
 // A narrated number on its own is a cue of digits: it is cue text, never a cue identifier.
 test("Captions: parseVtt keeps single-word numeric cues and drops only identifiers above a timing line", () => {
@@ -113,4 +113,25 @@ test("Captions: captionWordsToVtt chunks words into standard WebVTT cues", () =>
   assert.ok(vtt.startsWith("WEBVTT"));
   assert.ok(vtt.includes("-->"));
   assert.ok(vtt.includes("Word1 Word2 Word3"));
+});
+
+test("Captions: timedWordsToVtt preserves exact per-word uneven timings across round-trip", () => {
+  const measured = [
+    { word: "first", punctuated_word: "First", start: 0.1, end: 2.9 },
+    { word: "quick", punctuated_word: "quick", start: 3.0, end: 3.12 },
+    { word: "burst", punctuated_word: "burst!", start: 3.15, end: 3.15 }, // zero-length edge case gets 1ms floor
+    { word: "end", punctuated_word: "End.", start: 4.5, end: 5.0 },
+  ];
+  const vtt = timedWordsToVtt(measured);
+  const parsed = generateWordsFromFilm({ fps: 30, captions: vtt });
+  assert.deepEqual(
+    parsed,
+    [
+      { text: "First", startFrame: 3, endFrame: 87 },
+      { text: "quick", startFrame: 90, endFrame: 94 },
+      { text: "burst!", startFrame: 95, endFrame: 95 },
+      { text: "End.", startFrame: 135, endFrame: 150 },
+    ],
+  );
+  assert.equal(timedWordsToVtt([]), "");
 });

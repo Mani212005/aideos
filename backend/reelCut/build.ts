@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseFilm, type Film, type OverlayClip, type VideoClip } from "../../src/dl/schema";
+import { timedWordsToVtt } from "../../src/dl/captionsParser";
 import { filmCaptionsOff } from "../../src/dl/productionControls";
 import { buildTimeline } from "../../src/dl/camera";
 import { carryCaptionPlacement } from "../../src/dl/captionPlacement";
@@ -170,7 +171,7 @@ export function compileReel(input: {
     return withLongFootage({ ...source, dur: narration.shotDurations[index], start: undefined, end: undefined, position: undefined, startSec: undefined, scriptText: entry.narration }, current);
   });
   let reel = carryCaptionPlacement({ ...long, shots: long.shots.filter((s) => keptIds.has(s.id)) }, {
-    ...base, shots, captions: filmCaptionsOff(long) ? "off" : narration.captionsVttContent,
+    ...base, shots, captions: filmCaptionsOff(long) ? "off" : (timedWordsToVtt(narration.words) || narration.captionsVttContent),
     voiceover: { volume: long.voiceover?.volume ?? 1, speed: long.voiceover?.speed, src: `videos/${long.id}/reel/voiceover.wav`, durationSec: narration.totalAudioDuration },
     endCardVoice: long.endCardVoice,
     soundtrack: long.soundtrack?.defaultScore ? undefined : long.soundtrack,
