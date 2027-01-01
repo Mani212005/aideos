@@ -11,6 +11,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
+import { newProjectFilmTheme } from "../../src/projectTheme";
 import { filmContextText } from "../filmContext";
 import { buildNewProjectFilm } from "../newProjectFilm";
 import { packageDir, readStoredFilm, writeFilm } from "../pipeline/filmStore";
@@ -98,16 +99,18 @@ function makeFilmDir(slug: string, opts: { gated?: boolean; voiceOff?: boolean; 
   const baseFilm = buildNewProjectFilm({
     id: slug,
     title: "Test Storyboard Film",
-    script,
+    theme: newProjectFilmTheme(undefined, undefined),
+    storyScript: script,
+    autoCompile: false,
   });
   writeFilm(
     slug,
     {
       ...baseFilm,
-      ...(opts.withVoice ? { voiceover: { src: "voiceover.wav", voice: "af_heart" } } : {}),
+      ...(opts.withVoice ? { voiceover: { src: "voiceover.wav", voice: "af_heart", volume: 1 } } : {}),
       ...(opts.voiceOff ? { production: { ...baseFilm.production, voice: "off" } } : {}),
     },
-    { owner: false },
+    { owner: false, baseRev: null },
   );
   if (opts.gated) enableStoryboardGate(slug);
   return dir;
@@ -381,7 +384,9 @@ test("Adjustments 2, 3, 5 + byte-for-byte revision lock, owner pictures, voice-o
     const reelBase = buildNewProjectFilm({
       id: slug,
       title: "Test Short",
-      script: "Fast vertical hook.\n\nQuick payoff.",
+      theme: newProjectFilmTheme(undefined, undefined),
+      storyScript: "Fast vertical hook.\n\nQuick payoff.",
+      autoCompile: false,
     });
     writeReelFilm(slug, reelBase);
     const reelStop = storyboardStop(slug, "reel");
@@ -518,12 +523,12 @@ test("TeamRunner stops between voice and filming for gated films, refuses flow b
             (err: unknown) => err instanceof TeamRefusal && err.status === 409 && /storyboard/i.test(err.message),
           );
           await desk.runner.give(activeLead.id, "pictures", "Draw the storyboard for the wide film.");
-          return { ok: true, output: "Asked pictures to draw the storyboard.", cancelled: false };
+          return { ok: true, output: "Asked pictures to draw the storyboard.", cancelled: false, stop: "end_turn", exitCode: 0 };
         }
         // After owner approval, Lead's prompt carries the binding approved storyboard and can give flow
         assert.match(prompt, /APPROVED STORYBOARD \(BINDING\)/);
         await desk.runner.give(activeLead.id, "flow", "Animate the approved storyboard scenes.");
-        return { ok: true, output: "Storyboard approved, handed off to flow.", cancelled: false };
+        return { ok: true, output: "Storyboard approved, handed off to flow.", cancelled: false, stop: "end_turn", exitCode: 0 };
       }
       if (prompt.includes("Your job right now is ONLY the storyboard")) {
         await writeStoryboardFrame(slug, "long", {
@@ -536,9 +541,9 @@ test("TeamRunner stops between voice and filming for gated films, refuses flow b
           toSec: 3,
         });
         finishStoryboardDraw(slug, "long");
-        return { ok: true, output: "Storyboard drawn.", cancelled: false };
+        return { ok: true, output: "Storyboard drawn.", cancelled: false, stop: "end_turn", exitCode: 0 };
       }
-      return { ok: true, output: "Flow finished.", cancelled: false };
+      return { ok: true, output: "Flow finished.", cancelled: false, stop: "end_turn", exitCode: 0 };
     },
   });
   const runner = desk.runner;
