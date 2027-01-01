@@ -9,25 +9,9 @@ import { z } from "zod";
 import { writeJsonAtomic } from "../fsAtomic";
 import { FILM_ID, packageDir, packageFilmFilePath, readFilm, withFilmLock } from "../pipeline/filmStore";
 import { listVideoPackages, resolvePackageDir } from "../videoPackageLoader";
+import { draft, post, type Post, type Version } from "./schema";
+export type { Post, Version } from "./schema";
 
-const draft = z.object({
-  platform: z.enum(["youtube", "linkedin", "instagram", "tiktok", "x"]),
-  format: z.enum(["long", "reel"]),
-  title: z.string().trim().min(1).max(200),
-  description: z.string().max(10000),
-  tags: z.array(z.string().trim().min(1).max(100)).max(50),
-  coverSeconds: z.number().nonnegative().finite(),
-  at: z.string().datetime({ offset: true }).nullable(),
-}).strict();
-const post = draft.extend({
-  id: z.string().uuid(),
-  revision: z.number().int().positive(),
-  state: z.enum(["draft", "scheduled", "reminder", "missed", "uploading", "posted", "failed"]),
-  postedAt: z.string().datetime().optional(),
-  videoId: z.string().regex(/^[\w-]{11}$/).optional(),
-  error: z.string().optional(),
-});
-export type Post = z.infer<typeof post>;
 const fileSchema = z.object({
   schema: z.literal("aideos.posts/1"),
   posts: z.array(post).refine(items => new Set(items.map(item => item.id)).size === items.length, "Duplicate post id"),
@@ -105,20 +89,21 @@ export function posts(film: string, now = Date.now()): Post[] {
   return readStoredPosts(film).map(item => projectPost(item, now));
 }
 
-export function calendar(now = Date.now()) {
-  return listVideoPackages().flatMap(film => {
+export function calendar(now = Date.now(), onUnreadable?: (film: string) => void, films = listVideoPackages()) {
+  return films.flatMap(film => {
     if (!FILM_ID.test(film)) return [];
-    if (!fs.lstatSync(path.join(packageDir(film), "posts.json"), { throwIfNoEntry: false })) return [];
     try {
+      if (!fs.lstatSync(path.join(packageDir(film), "posts.json"), { throwIfNoEntry: false })) return [];
       return posts(film, now).map(item => ({ film, ...item }));
     } catch (error) {
       if (!fs.existsSync(packageFilmFilePath(packageDir(film)))) return [];
-      throw error;
+      if (!onUnreadable) throw error;
+      onUnreadable(film);
+      return [];
     }
   }).sort((a, b) => Date.parse(a.postedAt ?? a.at ?? "9999") - Date.parse(b.postedAt ?? b.at ?? "9999"));
 }
 
-export type Version = Pick<Post, "id" | "revision">;
 export function current(items: Post[], version: Version): Post {
   const item = items.find(p => p.id === version.id && p.revision === version.revision);
   if (!item) throw new Error("Post changed. Reload before continuing.");
@@ -144,4 +129,11 @@ export function saveDraft(film: string, id: string, revision: number, input: z.i
   return changePost(film, revision ? { id, revision } : null, previous => ({
     ...data, id, revision: revision + 1, state: transition(previous?.state ?? "draft", data.at ? "plan" : "edit"),
   }));
+}
+
+export function markPosted(film: string, version: Version) {
+  return changePost(film, version, previous => {
+    if (!previous) throw new Error("Post not found");
+    return { ...previous, revision: previous.revision + 1, state: transition(previous.state, "mark"), postedAt: new Date().toISOString() };
+  });
 }

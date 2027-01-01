@@ -18,7 +18,7 @@ import { WAITING_FOR_PLACE } from "../agentRun/programSlots";
 import { RespeakError } from "../filmRespeak";
 import { formatDurationSec } from "../formatDurationSec";
 import { teamRunner } from "../team/studioTeam";
-import { AgentWrites } from "../filmWatch/agentWrites";
+import { AgentWrites, type AgentUndoResult } from "../filmWatch/agentWrites";
 import { drawingsIn, filmFolder, putFilmBack } from "../filmWatch/filmCopy";
 import { changedParts, readFilm, readStoredFilm } from "../pipeline/filmStore";
 import { planSpokenLine, respeakFromRecording, speakLine, stopWaiting, waitForRecording, type SpokenAt } from "../spokenLine";
@@ -72,6 +72,7 @@ const DOING: Record<string, string> = {
   aideos_look_check: "Checking the film",
   aideos_edit_context: "Listening to the film",
   aideos_edit_film: "Editing the film",
+  aideos_undo_step: "Undoing the last step",
   aideos_ask_owner: "Writing a question",
   aideos_comments_done: "Going through your comments",
   aideos_change_spoken_line: "Preparing the new words",
@@ -300,6 +301,12 @@ export function watchFilm(filmId: string, moment: "before" | "after", outcome: {
   if (moment === "after") return live.writes.after(outcome);
   live.writes.before();
   return false;
+}
+
+/** Reverts the last change made by the running chat turn for this film. */
+export function undoChatStep(filmId: string): AgentUndoResult {
+  if (live?.filmId !== filmId) return { ok: false, error: "There is no earlier change from this run to undo." };
+  return live.writes.undoLastStep();
 }
 
 /** The message being worked on in a film, for the tools that need its pictures or put a question to the owner. */

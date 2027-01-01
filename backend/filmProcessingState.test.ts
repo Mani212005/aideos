@@ -287,4 +287,15 @@ test("buildProcessingSteps handles stuck maker alternatives and questions honest
   const screen = deriveFilmScreen(baseInput({ openWish: wish, latestWish: wish }));
   assert.equal(screen.mode, "processing");
   assert.equal(screen.view.stuck?.alternatives[0]?.id, "codex");
+  assert.notEqual(screen.view.detail, screen.view.stuck?.reason, "stuck reason is shown once inside the callout, not repeated in the header detail");
+
+  const longQuestion = "Which framing should open scene one so viewers notice the lens before the coast?";
+  const askingWish: Wish = {
+    lead: work({ state: "needs_you", question: longQuestion, choices: ["Wide harbor view", "Tight brass lens view"] }),
+    jobs: [],
+  };
+  const askingScreen = deriveFilmScreen(baseInput({ openWish: askingWish, latestWish: askingWish }));
+  assert.equal(askingScreen.mode, "processing");
+  assert.equal(askingScreen.view.asking?.question, longQuestion);
+  assert.notEqual(askingScreen.view.detail, longQuestion, "B3: long question is shown once in the question card, not duplicated in the header detail");
 });

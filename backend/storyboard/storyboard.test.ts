@@ -11,8 +11,12 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { newProjectFilmTheme } from "../../src/projectTheme";
 import { filmContextText } from "../filmContext";
+import { registerDesignTools } from "../mcp/designTools";
 import { buildNewProjectFilm } from "../newProjectFilm";
 import { packageDir, readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { writeReelFilm } from "../reelCut/store";
@@ -525,8 +529,9 @@ test("TeamRunner stops between voice and filming for gated films, refuses flow b
           await desk.runner.give(activeLead.id, "pictures", "Draw the storyboard for the wide film.");
           return { ok: true, output: "Asked pictures to draw the storyboard.", cancelled: false, stop: "end_turn", exitCode: 0 };
         }
-        // After owner approval, Lead's prompt carries the binding approved storyboard and can give flow
-        assert.match(prompt, /APPROVED STORYBOARD \(BINDING\)/);
+        // After owner approval, Lead's prompt carries the binding approved storyboard ONCE and can give flow
+        const matches = prompt.match(/APPROVED STORYBOARD/g) ?? [];
+        assert.equal(matches.length, 1, "APPROVED STORYBOARD must appear exactly once in jobPrompt");
         await desk.runner.give(activeLead.id, "flow", "Animate the approved storyboard scenes.");
         return { ok: true, output: "Storyboard approved, handed off to flow.", cancelled: false, stop: "end_turn", exitCode: 0 };
       }
@@ -568,6 +573,204 @@ test("TeamRunner stops between voice and filming for gated films, refuses flow b
 
     const finalWork = runner.list(slug);
     assert.equal(finalWork.some((w) => w.job === "flow" && w.state === "done"), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+async function callStandaloneDesignBuild(filmId: string): Promise<{ isError: boolean; text: string }> {
+  const server = new McpServer({ name: "test", version: "1.0.0" });
+  registerDesignTools(server);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  const client = new Client({ name: "test-client", version: "1.0.0" });
+  await client.connect(clientTransport);
+  try {
+    const res = await client.callTool({ name: "aideos_design_build", arguments: { filmId } });
+    const content = (res.content as Array<{ type: string; text?: string }>) ?? [];
+    const text = content.map((c) => c.text ?? "").join("\n");
+    return { isError: Boolean(res.isError), text };
+  } finally {
+    await client.close();
+    await server.close();
+  }
+}
+
+test("MCP aideos_design_build respects Short-only and both-shapes storyboard approvals", async (t) => {
+  // 1) Short-only film (production.formats = ["reel"]): refused before reel approval, allowed after reel approval with NO wide storyboard.
+  const shortSlug = "sb-short-only-build";
+  const shortDir = makeFilmDir(shortSlug, { gated: true, withVoice: true });
+  const storedShort = readStoredFilm(shortSlug)!;
+  writeFilm(
+    shortSlug,
+    { ...storedShort.film, production: { ...storedShort.film.production, formats: ["reel"] } },
+    { owner: false, baseRev: storedShort.rev },
+  );
+  fs.mkdirSync(path.join(shortDir, "reel"), { recursive: true });
+  fs.writeFileSync(path.join(shortDir, "reel", "script.md"), "Vertical hook.\n\nQuick payoff.", "utf8");
+  writeReelFilm(shortSlug, {
+    ...buildNewProjectFilm({
+      id: shortSlug,
+      title: "Short Only",
+      theme: newProjectFilmTheme(undefined, undefined),
+      storyScript: "Vertical hook.\n\nQuick payoff.",
+      autoCompile: false,
+    }),
+    voiceover: { src: "voiceover.wav", voice: "af_heart", volume: 1 },
+  });
+
+  // 2) Both-shapes film (production.formats = ["long", "reel"]): Short team allowed once reel is approved even if wide is unapproved; Wide team still blocked.
+  const bothSlug = "sb-both-shapes-build";
+  const bothDir = makeFilmDir(bothSlug, { gated: true, withVoice: true });
+  const storedBoth = readStoredFilm(bothSlug)!;
+  writeFilm(
+    bothSlug,
+    { ...storedBoth.film, production: { ...storedBoth.film.production, formats: ["long", "reel"] } },
+    { owner: false, baseRev: storedBoth.rev },
+  );
+  fs.mkdirSync(path.join(bothDir, "reel"), { recursive: true });
+  fs.writeFileSync(path.join(bothDir, "reel", "script.md"), "Short opener.\n\nShort closer.", "utf8");
+  writeReelFilm(bothSlug, {
+    ...buildNewProjectFilm({
+      id: bothSlug,
+      title: "Both Shapes Short",
+      theme: newProjectFilmTheme(undefined, undefined),
+      storyScript: "Short opener.\n\nShort closer.",
+      autoCompile: false,
+    }),
+    voiceover: { src: "voiceover.wav", voice: "af_heart", volume: 1 },
+  });
+
+  try {
+    // Short-only: refused BEFORE reel storyboard approval (standalone caller)
+    const beforeShort = await callStandaloneDesignBuild(shortSlug);
+    assert.equal(beforeShort.isError, true);
+    assert.match(beforeShort.text, /has not approved the storyboard/i);
+
+    // Draw & approve ONLY the reel storyboard (wide storyboard never exists)
+    await writeStoryboardFrame(shortSlug, "reel", {
+      id: "r1",
+      order: 1,
+      source: "drawn",
+      svg: tallSvg("Short Hook"),
+      scriptLine: "Vertical hook.",
+      fromSec: 0,
+      toSec: 3,
+    });
+    finishStoryboardDraw(shortSlug, "reel");
+    approveStoryboard(shortSlug, "reel");
+
+    // Standalone caller on Short-only film: must NOT be refused by storyboard gate now!
+    const afterShort = await callStandaloneDesignBuild(shortSlug);
+    assert.doesNotMatch(afterShort.text, /has not approved the storyboard/i);
+
+    // Real team job MCP call on Short-only film (even with generic job prompt that does not say "short"): allowed!
+    const shortDesk = await teamDesk(t, shortSlug);
+    await shortDesk.runner.start(shortSlug, "pictures", "Build the visuals.", undefined, { scriptAccepted: true });
+    await shortDesk.until((w) => w.some((x) => x.state === "working"));
+    const shortJobBuild = await shortDesk.turns[0].call("aideos_design_build", { filmId: shortSlug });
+    const shortJobText = JSON.stringify(shortJobBuild);
+    assert.doesNotMatch(shortJobText, /has not approved the storyboard/i);
+    shortDesk.turns[0].end("done");
+    await shortDesk.runner.whenIdle();
+
+    // Both-shapes film: standalone refused when neither shape approved
+    const bothNeither = await callStandaloneDesignBuild(bothSlug);
+    assert.equal(bothNeither.isError, true);
+    assert.match(bothNeither.text, /has not approved the storyboard/i);
+
+    // Approve ONLY reel storyboard on both-shapes film (long stays unapproved)
+    await writeStoryboardFrame(bothSlug, "reel", {
+      id: "r1",
+      order: 1,
+      source: "drawn",
+      svg: tallSvg("Both Reel"),
+      scriptLine: "Short opener.",
+      fromSec: 0,
+      toSec: 3,
+    });
+    finishStoryboardDraw(bothSlug, "reel");
+    approveStoryboard(bothSlug, "reel");
+
+    // Short team job (makes: "reel") calling real MCP aideos_design_build: allowed even though wide storyboard is unapproved!
+    const bothDesk = await teamDesk(t, bothSlug);
+    await bothDesk.runner.start(bothSlug, "pictures", "Build visuals.", undefined, { scriptAccepted: true, makes: "reel" });
+    await bothDesk.until((w) => w.some((x) => x.state === "working"));
+    const reelBuildRes = await bothDesk.turns[0].call("aideos_design_build", { filmId: bothSlug });
+    assert.doesNotMatch(JSON.stringify(reelBuildRes), /has not approved the storyboard/i);
+    bothDesk.turns[0].end("done");
+    await bothDesk.runner.whenIdle();
+
+    // Wide team job (makes: "long") calling real MCP aideos_design_build: STILL refused because wide storyboard is not approved!
+    await bothDesk.runner.start(bothSlug, "pictures", "Build visuals.", undefined, { scriptAccepted: true, makes: "long" });
+    await bothDesk.until((w) => w.filter((x) => x.state === "working").length === 1);
+    const wideBuildRes = await bothDesk.turns[1].call("aideos_design_build", { filmId: bothSlug });
+    assert.match(JSON.stringify(wideBuildRes), /has not approved the storyboard/i);
+    bothDesk.turns[1].end("done");
+    await bothDesk.runner.whenIdle();
+
+    // Verify jobPrompt includes APPROVED STORYBOARD once for the reel job and NOT for the unapproved wide job
+    const reelWork = bothDesk.runner.list(bothSlug).find((w) => w.makes === "reel")!;
+    const wideWork = bothDesk.runner.list(bothSlug).find((w) => w.makes === "long")!;
+    const reelPrompt = jobPrompt(bothSlug, reelWork);
+    const widePrompt = jobPrompt(bothSlug, wideWork);
+    assert.equal((reelPrompt.match(/APPROVED STORYBOARD/g) ?? []).length, 1);
+    assert.match(reelPrompt, /tall Short \(9:16\)/);
+    assert.equal((widePrompt.match(/APPROVED STORYBOARD/g) ?? []).length, 0);
+  } finally {
+    fs.rmSync(shortDir, { recursive: true, force: true });
+    fs.rmSync(bothDir, { recursive: true, force: true });
+  }
+});
+
+test("Unicode scripts (Hindi and Korean) keep real word counts for timing and stale detection", async () => {
+  const slug = "sb-unicode-words";
+  const hindiLine = "सुबह की ठंडी हवा पहाड़ी के ऊपर से धीरे धीरे बहती है।"; // 12 words
+  const koreanLine = "밝은 아침 바람이 푸른 언덕 위로 부드럽게 불어옵니다."; // 7 words
+  const dir = makeFilmDir(slug, {
+    gated: true,
+    voiceOff: true,
+    withVoice: false,
+    script: `${hindiLine}\n\n${koreanLine}`,
+  });
+  try {
+    const timing = storyboardTimingState(slug, "long");
+    assert.equal(timing.moments.length, 2);
+    // 12 words at 2.5 wps = 4.8s (must NOT collapse to the 2s 1-word floor!)
+    const hindiDur = timing.moments[0].toSec - timing.moments[0].fromSec;
+    const koreanDur = timing.moments[1].toSec - timing.moments[1].fromSec;
+    assert.ok(hindiDur >= 4.0, `Expected Hindi 12-word line duration >= 4.0s, got ${hindiDur}s`);
+    assert.ok(koreanDur >= 2.5, `Expected Korean 7-word line duration >= 2.5s, got ${koreanDur}s`);
+
+    // Draw storyboard and then edit ONLY the Korean line -> must flag ONLY Picture 2 as stale!
+    await writeStoryboardFrame(slug, "long", {
+      id: "u1",
+      order: 1,
+      source: "drawn",
+      svg: wideSvg("Hindi Scene"),
+      scriptLine: hindiLine,
+      fromSec: timing.moments[0].fromSec,
+      toSec: timing.moments[0].toSec,
+    });
+    await writeStoryboardFrame(slug, "long", {
+      id: "u2",
+      order: 2,
+      source: "drawn",
+      svg: wideSvg("Korean Scene"),
+      scriptLine: koreanLine,
+      fromSec: timing.moments[1].fromSec,
+      toSec: timing.moments[1].toSec,
+    });
+    finishStoryboardDraw(slug, "long");
+
+    fs.writeFileSync(
+      path.join(dir, "script.md"),
+      `${hindiLine}\n\n저녁 노을이 바다 위로 천천히 내려앉습니다.`,
+      "utf8",
+    );
+    const staleStop = storyboardStop(slug, "long");
+    assert.equal(staleStop.stale?.changed, true);
+    assert.deepEqual(staleStop.stale?.frameNumbers, [2]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

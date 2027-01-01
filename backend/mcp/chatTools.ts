@@ -9,7 +9,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { DesignBuildStatus } from "../designSpec/build";
 import { copyScript, readScriptText } from "../narrationLog";
-import { askedAbout, currentMessage, mayChangeOwnerWords, noteCarriedOut, noteClashes, noteKeptWords, noteScriptRead, noteScriptWritten, offerChoices, offerScript, offerSpokenLine, scriptRead, watchFilm, wordsDir } from "../studioChat/chat";
+import { askedAbout, currentMessage, mayChangeOwnerWords, noteCarriedOut, noteClashes, noteKeptWords, noteScriptRead, noteScriptWritten, offerChoices, offerScript, offerSpokenLine, scriptRead, undoChatStep, watchFilm, wordsDir } from "../studioChat/chat";
 import { picturePath, pictureType } from "../studioChat/store";
 import { MAX_COMMENTS_SENT } from "../studioChat/types";
 import { registerDesignTools } from "./designTools";
@@ -19,6 +19,7 @@ import { type Content, guarded, reply } from "./reply";
 import { registerStoryboardTools } from "./storyboardTools";
 import { registerTakeTools } from "./takeTools";
 import { registerScriptOfferTool, registerScriptTool, registerSpokenLineTool, SCRIPT, SHORT_SCRIPT } from "./wordTools";
+import { resolveStoryboardFormat } from "../team/storyboardStop";
 import type { ScriptPart } from "../studioChat/types";
 
 /** The arguments by which a tool can name the film it works on. */
@@ -65,8 +66,16 @@ export function createChatMcpServer(film: string, options: { handoverDirs?: read
   let lastBuild: DesignBuildStatus | undefined;
   holdToFilm(server, film, () => lastBuild);
   // Replies are capped, because some agents put a long one in a file they then may not read.
-  registerDesignTools(server, { maxReadBytes: MAX_FIND_BYTES, onBuild: (status) => { lastBuild = status; noteClashes(film, (status.clashes ?? []).map(({ part }) => part)); }, askedAbout: () => askedAbout(film) });
-  registerEditTools(server);
+  registerDesignTools(server, {
+    maxReadBytes: MAX_FIND_BYTES,
+    onBuild: (status) => { lastBuild = status; noteClashes(film, (status.clashes ?? []).map(({ part }) => part)); },
+    askedAbout: () => askedAbout(film),
+    storyboardFormat: () => {
+      const msg = currentMessage(film);
+      return resolveStoryboardFormat(film, msg?.moment?.format, msg?.text ?? "");
+    },
+  });
+  registerEditTools(server, { undoStep: (slug) => undoChatStep(slug) });
   registerTakeTools(server, { handoverDirs: options.handoverDirs ?? [], picturesOnly: true });
   registerFilmFileTools(server);
   registerStoryboardTools(server);

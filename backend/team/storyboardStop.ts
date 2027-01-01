@@ -18,12 +18,64 @@ import {
   readStoryboard,
 } from "../storyboard/storyboardStore";
 
-/** Decides which shape ("long" or "reel") a wish or film targets. */
-export function activeStoryboardFormat(filmId: string, what = ""): StoryboardFormat {
+// Decides which shape ("long" or "reel") a wish or film targets when no explicit shape was passed.
+function activeStoryboardFormat(filmId: string, what = ""): StoryboardFormat {
   const film = readPackageFilm(filmId);
   const shortOnly = film?.production?.formats?.length === 1 && film.production.formats[0] === "reel";
   if (shortOnly) return "reel";
   return /\bshort\b|\breel\b|\btall\b/i.test(what) ? "reel" : "long";
+}
+
+/** Resolves the shape for a caller (job or chat moment), always keeping Short-only films on "reel". */
+export function resolveStoryboardFormat(
+  filmId: string,
+  preferred?: StoryboardFormat,
+  what = "",
+): StoryboardFormat {
+  const film = readPackageFilm(filmId);
+  const shortOnly = film?.production?.formats?.length === 1 && film.production.formats[0] === "reel";
+  if (shortOnly) return "reel";
+  if (preferred === "long" || preferred === "reel") return preferred;
+  return activeStoryboardFormat(filmId, what);
+}
+
+// Plain refusal message when a design build runs before the storyboard for that shape is approved.
+function refusalForFormat(format: StoryboardFormat): string {
+  const shape = format === "reel" ? "tall Short" : "wide film";
+  return `Nothing was built: the owner has not approved the storyboard for the ${shape} yet. Draw the storyboard with aideos_storyboard_brief (format: "${format}"), aideos_write_storyboard_frame and aideos_finish_storyboard (format: "${format}"), then stop so the owner can review and approve it.`;
+}
+
+/**
+ * Checks whether aideos_design_build must be refused because the storyboard is not yet approved.
+ * Uses the calling job/chat shape when known; for a standalone caller without a job, respects the film's own shapes.
+ */
+export function storyboardBuildRefusal(filmId: string, callerFormat?: StoryboardFormat): string | null {
+  const film = readPackageFilm(filmId);
+  const formats = film?.production?.formats;
+  const shortOnly = formats?.length === 1 && formats[0] === "reel";
+  const wideOnly = formats?.length === 1 && formats[0] === "long";
+
+  if (callerFormat) {
+    const target: StoryboardFormat = shortOnly ? "reel" : callerFormat;
+    const sb = storyboardStop(filmId, target);
+    return sb.required && sb.needs !== "ready" ? refusalForFormat(target) : null;
+  }
+
+  if (shortOnly) {
+    const sb = storyboardStop(filmId, "reel");
+    return sb.required && sb.needs !== "ready" ? refusalForFormat("reel") : null;
+  }
+  if (wideOnly) {
+    const sb = storyboardStop(filmId, "long");
+    return sb.required && sb.needs !== "ready" ? refusalForFormat("long") : null;
+  }
+
+  // Both shapes (or unset): allow once either shape's storyboard is ready (approved/skipped/exempt).
+  const longStop = storyboardStop(filmId, "long");
+  const reelStop = storyboardStop(filmId, "reel");
+  if (!longStop.required || longStop.needs === "ready") return null;
+  if (!reelStop.required || reelStop.needs === "ready") return null;
+  return refusalForFormat("long");
 }
 
 /** Evaluates how the storyboard stop stands right now for one film and shape. */

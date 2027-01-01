@@ -25,7 +25,10 @@ import { checkFilmDesignById, formatDesignReport } from "../designCheck/designCh
 import { writeLookBrief } from "../lookPlan/brief";
 import { checkLookPlanById, formatLookReport } from "../lookPlan/check";
 import { writeLookMd } from "../lookPlan/render";
-import { storyboardStop } from "../team/storyboardStop";
+import type { StoryboardFormat } from "../../src/storyboard/storyboardTypes";
+import { storyboardBuildRefusal } from "../team/storyboardStop";
+import { readVision } from "../vision/store";
+import { YOU_DECIDE } from "../../src/vision";
 import { reply } from "./reply";
 
 // The ids a drawing uses more than once. A drawing that cannot be read is left to the checks that already judge it.
@@ -38,7 +41,7 @@ function repeatedIdsOf(svg: string): string[] {
 }
 
 /** Files an agent may read inside a film package. */
-export const READABLE = /^(cinema\/BRIEF\.md|(?:reel\/)?cinema\/manifest\.json|reel\/(REEL_BRIEF\.md|cut\.json|script\.md|film\.json|voiceover_words\.json)|script\.md|voiceover_words\.json|design\/(design|look|status|visual-choices|base-film)\.json|design\/(BRIEF|LOOK_BRIEF|LOOK)\.md|visuals\/[a-z0-9-]+\.svg|film\.json)$/;
+export const READABLE = /^(cinema\/BRIEF\.md|(?:reel\/)?cinema\/manifest\.json|reel\/(REEL_BRIEF\.md|cut\.json|script\.md|film\.json|voiceover_words\.json)|script\.md|voiceover_words\.json|vision\.json|design\/(design|look|status|visual-choices|base-film)\.json|design\/(BRIEF|LOOK_BRIEF|LOOK)\.md|visuals\/[a-z0-9-]+\.svg|film\.json)$/;
 /** Files an agent may write inside a film package. */
 export const WRITABLE = /^((?:reel\/)?cinema\/manifest\.json|design\/(design|look)\.json|visuals\/[a-z0-9-]+\.svg)$/;
 /** Largest file an agent may write. */
@@ -52,6 +55,8 @@ export interface DesignToolOptions {
   onBuild?: (status: DesignBuildStatus) => void;
   /** The parts that clashed when the owner was last asked which version they want. Only with this can a build put the new version in the place of an edit. */
   askedAbout?: () => readonly string[];
+  /** Active storyboard shape for this caller (team job or chat message), when known. */
+  storyboardFormat?: () => StoryboardFormat | undefined;
 }
 
 // Resolves a package-relative path after checking the film id and the path against a rule.
@@ -167,7 +172,7 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
     "aideos_read_file",
     {
       title: "Read a design file",
-      description: "Read cinema/BRIEF.md, script.md, voiceover_words.json, either Cinema manifest, or a design file from a film package: film.json, design/design.json, design/status.json, design/visual-choices.json, design/BRIEF.md or visuals/<name>.svg.",
+      description: "Read cinema/BRIEF.md, script.md, voiceover_words.json, vision.json, either Cinema manifest, or a design file from a film package: film.json, design/design.json, design/status.json, design/visual-choices.json, design/BRIEF.md or visuals/<name>.svg.",
       inputSchema: { filmId: z.string(), path: z.string().describe("Path inside the film package, e.g. design/design.json") },
     },
     async ({ filmId, path: rel }) => {
@@ -205,13 +210,8 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
     },
     async ({ filmId, requestId, ownerChoseNew }) => {
       if (!FILM_ID.test(filmId)) return reply(`"${filmId}" is not a film id`, true);
-      const sb = storyboardStop(filmId, "long");
-      if (sb.required && sb.needs !== "ready") {
-        return reply(
-          "Nothing was built: the owner has not approved the storyboard yet. Draw the storyboard with aideos_storyboard_brief, aideos_write_storyboard_frame and aideos_finish_storyboard, then stop so the owner can review and approve it.",
-          true,
-        );
-      }
+      const storyboardRefused = storyboardBuildRefusal(filmId, options.storyboardFormat?.());
+      if (storyboardRefused) return reply(storyboardRefused, true);
       const replace = ownerChoseNew ? options.askedAbout?.() ?? [] : [];
       if (ownerChoseNew && replace.length === 0) return reply("Not built: nobody asked the owner about a clash yet. Build without ownerChoseNew.", true);
       const status = buildDesign(filmId, "agent", { ...(requestId ? { requestId } : {}), replace });
@@ -241,7 +241,16 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
     async ({ filmId }) => {
       if (!FILM_ID.test(filmId)) return reply(`"${filmId}" is not a film id`, true);
       const report = checkFilmDesignById(filmId);
-      return reply(formatDesignReport(report), !report.ok);
+      let style: string | undefined;
+      try {
+        style = readVision(filmId)?.answers.style?.trim();
+      } catch {
+        // Corrupt vision.json must not prevent running the mechanical design check.
+      }
+      const visionReminder = style && style.toLowerCase() !== YOU_DECIDE.toLowerCase()
+        ? `\nOwner's visual brief (vision.json): "${style}" - check the rendered stills with aideos_look_at_film against these words too; a mechanical PASS does not mean flat icons or easy work meet what the owner asked for.`
+        : "";
+      return reply(`${formatDesignReport(report)}${visionReminder}`, !report.ok);
     },
   );
 }

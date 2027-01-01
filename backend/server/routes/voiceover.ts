@@ -32,6 +32,7 @@ import { assembleSegments, DEFAULT_ASSEMBLE_OPTIONS, deriveShotDurations, encode
 import { voiceService } from "../../vcdService";
 import { traceBus } from "../../agentBridge/index";
 import { MIN_SCENE_DURATION_SEC, type Film } from "../../../src/dl/schema";
+import { timedWordsToVtt } from "../../../src/dl/captionsParser";
 import { isLocalStudioPage, isOwnerClick } from "../../studioApiGuard";
 import { getVideosDir } from "../../videoPackageLoader";
 import { SAFE_ID as FILM_ID } from "../../studioRequest";
@@ -42,7 +43,7 @@ import { recordStudioLines } from "./voiceoverLines";
 /** The film as it is after it was timed to the new voice, or the answer to give when it could not be: then the old voice is put back. */
 function timeFilmToVoice(input: {
   projectId: string;
-  narrated: Pick<ProduceAudioResult, 'segments' | 'shotDurations'>;
+  narrated: Pick<ProduceAudioResult, 'segments' | 'shotDurations' | 'words'>;
   measuredDuration: number;
   outFilename: string;
   voice: string;
@@ -55,10 +56,12 @@ function timeFilmToVoice(input: {
   let updatedShots: Film['shots'] | undefined = undefined;
   try {
     // The studio adopts exactly the film written here at its revision, instead of saving it again on a stale one.
+    const captions = timedWordsToVtt(narrated.words) || undefined;
     const written = giveVoice(
       projectId,
       { lines: narrated.segments.map((segment) => segment.text), startOffsets: narrated.segments.map((segment) => segment.startOffset), shotDurations: narrated.shotDurations, totalSec: measuredDuration },
       { src: `videos/${projectId}/${outFilename}`, volume: 1, speed: 1, voice, ...(resolvedVcdLanguage ? { language: resolvedVcdLanguage } : {}) },
+      { captions },
     );
     if (written) {
       updatedFilm = written.film;
@@ -121,7 +124,7 @@ interface VoiceoverRequest {
 
 /** The narration that was made and published, with what the answer needs to say about it. */
 interface MadeNarration {
-  narrated: Pick<ProduceAudioResult, 'segments' | 'shotDurations'>;
+  narrated: Pick<ProduceAudioResult, 'segments' | 'shotDurations' | 'words'>;
   narrationChecks: Pick<Awaited<ReturnType<typeof publishAssembledNarration>>, 'cleanup' | 'flowCheck' | 'pronunciationCheck'>;
   lineSummary: { total: number; recorded: number; reused: number };
   otherVoices: { voice: string; lines: number }[];
@@ -308,7 +311,7 @@ async function makeNarration(request: VoiceoverRequest): Promise<MadeNarration> 
 
   console.log(`[TTS] voiceover: ${lineSummary.recorded} line(s) recorded, ${lineSummary.reused} reused (${cleanText.length} chars)`);
   return {
-    narrated: { segments: record.segments, shotDurations: record.shotDurations },
+    narrated: { segments: record.segments, shotDurations: record.shotDurations, words: record.words },
     narrationChecks, lineSummary, otherVoices, cacheVoiceKey, resolvedVcdLanguage, putVoiceBack,
   };
 }
@@ -379,6 +382,7 @@ async function finishVoiceover(request: VoiceoverRequest, made: MadeNarration): 
         shotDurations: narrated.shotDurations,
         totalAudioDuration: measuredDuration,
         captionsVttContent,
+        words: narrated.words,
       },
       durationSec: measuredDuration,
       voice,

@@ -7,7 +7,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { Film } from "../src/dl/schema";
+import { isVoiceoverClip, type Film } from "../src/dl/schema";
+import { timedWordsToVtt } from "../src/dl/captionsParser";
+import { filmCaptionsOff } from "../src/dl/productionControls";
 import { stripSpokenMarkup } from "../src/dl/spokenMarkup";
 import { produceAudioPipeline, publishOwnNarration, writeNarrationTimings, type ProduceAudioResult } from "./audio";
 import { buildDesign, buildFaults } from "./designSpec/build";
@@ -364,7 +366,19 @@ export function respeakFromRecording(filmId: string, texts: readonly string[] = 
     version: Date.now().toString(),
   };
   try {
-    const along = moveAlong(stored.film, respoken), builds = designProblem(filmId, pkgDir) === null;
+    const moved = moveAlong(stored.film, respoken);
+    const wholeNarration = !moved.film.audioClips?.some(isVoiceoverClip) && (moved.film.voiceover?.speed ?? 1) === 1;
+    const syncedCaptions = !filmCaptionsOff(moved.film) && !moved.film.captions?.includes("-->") && wholeNarration
+      ? timedWordsToVtt(next.words) || undefined
+      : undefined;
+    const along = syncedCaptions
+      ? {
+          film: { ...moved.film, captions: syncedCaptions },
+          ...(moved.uneditedFilm ? { uneditedFilm: { ...moved.uneditedFilm, captions: syncedCaptions } } : {}),
+          ...(moved.baseFilm ? { baseFilm: { ...moved.baseFilm, captions: syncedCaptions } } : {}),
+        }
+      : moved;
+    const builds = designProblem(filmId, pkgDir) === null;
     let narration!: ProduceAudioResult;
     const written = changeVoice(pkgDir, stored.film, respoken.lines, () => {
       narration = publishOwnNarration(pkgDir, texts, beforeReplacing);

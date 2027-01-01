@@ -339,7 +339,7 @@ function describeRunningActivity(wish: Wish): {
   if (asking) {
     return {
       headline: `${asking.jobLabel} needs your answer`,
-      detail: asking.question,
+      detail: asking.choices.length > 0 ? "Choose an answer below, or write your own." : "Write your answer below.",
       activeJobLabel: asking.jobLabel,
       asking,
       stuck,
@@ -348,7 +348,7 @@ function describeRunningActivity(wish: Wish): {
   if (stuck) {
     return {
       headline: `${stuck.jobLabel} is waiting`,
-      detail: stuck.reason,
+      detail: "Pick another maker below, or manage your makers.",
       activeJobLabel: stuck.jobLabel,
       stuck,
     };

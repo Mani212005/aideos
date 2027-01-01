@@ -13,13 +13,18 @@ import path from "node:path";
 import test, { after } from "node:test";
 import "../testSupport/fixtureVideosDir";
 import { askedFormat, VISION_QUESTIONS, YOU_DECIDE } from "../../src/vision";
-import { initChannelProfile } from "../channels/store";
+import { initChannelProfile, readChannelProfile } from "../channels/store";
+import { writeDesignBrief } from "../designSpec/brief";
 import { environment } from "../env";
 import { filmContextText } from "../filmContext";
 import { runDirector } from "../pipeline/director";
 import { packageDir } from "../pipeline/filmStore";
 import { runProduction } from "../pipeline/run";
+import { jobPrompt } from "../team/jobPrompt";
+import type { Work } from "../team/types";
 import { answerFixtureVision, runFixtureProduction } from "../testSupport/fixtureProduction";
+import { loadFixtureFilm } from "../testSupport/fixtureFilms";
+import { writeFixtureFilm } from "../testSupport/writeFixtureFilm";
 import { readVision, requireVision, saveVision, voiceForVision } from "./store";
 
 const channels = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-vision-test-"));
@@ -103,4 +108,65 @@ test("a film made before the vision step still runs without one", () => {
   fs.writeFileSync(path.join(packageDir(slug), "film.json"), "{}");
   assert.equal(requireVision(slug), undefined);
   assert.equal(filmContextText(slug), "");
+});
+
+test("team prompts and design brief carry the channel end-card handle, handle precedence, missing-channel fallback, and the owner's own visual words", () => {
+  // Use a dedicated channel slug so the shared story-lab fixture is never mutated.
+  initChannelProfile("harbor-handle-lab", "multi-style-lab");
+  const { filePath, raw } = readChannelProfile("harbor-handle-lab");
+  const publishing = (raw.publishing as Record<string, unknown> | undefined) ?? {};
+  fs.writeFileSync(filePath, JSON.stringify({
+    ...raw,
+    publishing: { ...publishing, youtubeHandle: "@HarborLabFallback" },
+    brand: { handles: { youtube: "@HarborLabYT" }, endCard: { handle: "@HarborEndCard" } },
+  }, null, 2));
+
+  const slug = newFilm();
+  writeFixtureFilm(slug, { ...loadFixtureFilm("fixture-canvas-a"), id: slug });
+  const styleWords = "Rich painted architectural diagrams with warm depth, never bare flat outline icons";
+  saveVision(slug, { ...LEFT_TO_AGENT, channel: "harbor-handle-lab", voice: "own-recording", style: styleWords }, "the owner in the Studio");
+
+  const ctx = filmContextText(slug);
+  assert.match(ctx, /@HarborEndCard/, "brand.endCard.handle must take precedence over publishing.youtubeHandle");
+  assert.match(ctx, /do not ask the owner to confirm it against the channel slug/i);
+  assert.ok(ctx.includes(styleWords));
+
+  const makeWork = (job: Work["job"]): Work => ({
+    id: `w-${job}`,
+    job,
+    seat: { agent: "claude" },
+    what: "Make the film",
+    state: "working",
+    startedAt: new Date().toISOString(),
+  });
+  for (const job of ["orchestrator", "pictures", "review"] as const) {
+    const prompt = jobPrompt(slug, makeWork(job));
+    assert.match(prompt, /@HarborEndCard/, `${job} prompt must include configured end-card handle`);
+    assert.ok(prompt.includes(styleWords), `${job} prompt must carry the owner's verbatim visual words`);
+  }
+  const reviewPrompt = jobPrompt(slug, makeWork("review"));
+  assert.match(reviewPrompt, /bare flat icons on empty black.*real fault for pictures/i);
+  assert.match(reviewPrompt, /do not flag the channel's configured end-card handle/i);
+
+  const briefPath = writeDesignBrief(slug);
+  const brief = fs.readFileSync(briefPath, "utf8");
+  assert.ok(brief.includes(styleWords), "design BRIEF.md must carry the owner's visual words");
+  assert.match(brief, /rather than bare flat outline icons floating on an empty black background/i);
+
+  // If a channel profile is later removed from disk, team prompts must not crash and still carry vision + frozen brand facts.
+  const frozenSlug = newFilm();
+  const baseFilm = loadFixtureFilm("fixture-canvas-a");
+  writeFixtureFilm(frozenSlug, {
+    ...baseFilm,
+    id: frozenSlug,
+    production: {
+      ...baseFilm.production,
+      brand: { displayName: "Frozen Channel", slug: "harbor-handle-lab", endCard: { handle: "@FrozenHandle" } },
+    },
+  });
+  saveVision(frozenSlug, { ...LEFT_TO_AGENT, channel: "harbor-handle-lab", voice: "own-recording", style: styleWords }, "the owner in the Studio");
+  fs.rmSync(path.dirname(filePath), { recursive: true, force: true });
+  const missingChannelPrompt = jobPrompt(frozenSlug, makeWork("orchestrator"));
+  assert.match(missingChannelPrompt, /@FrozenHandle/, "frozen brand handle must survive channel removal");
+  assert.ok(missingChannelPrompt.includes(styleWords), "vision style must survive channel removal");
 });
