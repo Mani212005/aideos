@@ -107,6 +107,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const project = useFilmProject(PLACEHOLDER_FILM, bundledFilmIds, readOnly, onActiveFilmRemoved);
   const { film, commit, notify } = project;
   const [scriptUndo, setScriptUndo] = useState<PaperScriptUndo | null>(null);
+  const [filmsView, setFilmsView] = useState<"list" | "calendar">("list");
   const openRecord = useCallback(() => setStage("script"), [setStage]);
 
   // If the Studio loaded with zero films while pointed at a film stage, land cleanly on the empty start page.
@@ -706,6 +707,8 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                     )}
                     {stage === "films" && (
                       <FilmsHome
+                        view={filmsView}
+                        onView={setFilmsView}
                         filmIds={project.filmIds}
                         openId={film === PLACEHOLDER_FILM ? "" : film.id}
                         onOpen={(id) => void openFilm(id)}
@@ -735,6 +738,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                     )}
                     {stage === "cut" && !showWordsPage && (
                       <TestSwimOverlay
+                        onCalendar={() => { setFilmsView("calendar"); setStage("films"); }}
                         film={format === "reel" && hasOwnShort ? project.reelFilm! : film}
                         renderFilm={activeRenderFilm}
                         format={format}
