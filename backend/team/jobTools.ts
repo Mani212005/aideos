@@ -83,6 +83,7 @@ const JOB_TOOLS: Record<string, JobTool> = {
   aideos_edit_film: { jobs: ["flow"], why: "Cuts, pauses and volume are the flow of the film.", doing: "Editing the timeline", changes: true },
   aideos_undo_step: { jobs: ["pictures", "flow"], why: "Every job that changes the film can take back its own mistake without asking the owner to press Undo.", doing: "Undoing the last step" },
   aideos_list_takes: { jobs: ["pictures", "review"], why: "The takes are the pictures' work, and the review names the wrong one.", doing: "Looking at the takes" },
+  aideos_trace_picture: { jobs: ["pictures"], why: "Only the pictures job draws scenes.", doing: "Drawing in Cinematic 3D", writes: ({ scene }) => scene ? [`visuals/${scene}.metal`] : [], changes: true },
   aideos_add_picture: { jobs: ["pictures"], why: "Only the pictures job makes pictures.", doing: "Adding a picture", writes: (args) => pictureFiles(args, args.pin === true), changes: true },
   aideos_add_clip: { jobs: ["pictures"], why: "Only the pictures job makes clips.", doing: "Adding a clip", writes: ({ shot }) => [`clips/${String(shot)}`], changes: true },
   aideos_pin_take: { jobs: ["pictures"], why: "Who made the takes chooses among them.", doing: "Choosing a take", writes: (args) => (args.shot ? [`clips/${String(args.shot)}`] : pictureFiles(args, true)), changes: true },

@@ -12,6 +12,7 @@ const line = z.string().trim().min(1).max(40);
 const platform = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 
 export const brandFacts = z.object({
+  look: z.literal("cinematic-3d").optional(),
   colours: z.object({ primary: colour.optional(), accent: colour, ink: colour.optional(), paper: colour.optional() }).optional(),
   fonts: z.array(word).max(12).optional(),
   endCard: z.object({

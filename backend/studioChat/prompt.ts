@@ -4,6 +4,7 @@
  * Used by: backend/studioChat/chat.ts.
  */
 
+import { pictureDirection } from "../pictures/trace/look";
 import type { Film } from "../../src/dl/schema";
 import { buildTimeline } from "../../src/dl/camera";
 import { generateWordsFromFilm } from "../../src/dl/captionsParser";
@@ -23,8 +24,8 @@ export function chatRulesHash(paints = false): string {
 }
 
 // How the agent works in this chat; sent once per conversation, and resent when the rules or paint capability change.
-function rulesTemplate(title: string, id: string, paints = false): string {
-  const pictureRule = paints
+function rulesTemplate(title: string, id: string, paints = false, cinematic = false): string {
+  const pictureRule = cinematic ? "- Make new pictures with aideos_trace_picture as required by the channel." : paints
     ? `- You can paint pictures with your own image tool. When the owner asks for a painted or new picture, do it all in this one message: declare it in design/design.json (pictures.items, and an asset that shows it), paint it, hand the file over with aideos_add_picture (pin: true), and build with aideos_design_build. Take out what it replaces. You have no shell: never run a command, also not to measure or convert the picture. aideos_add_picture tells you its size and converts it.
 - A painted picture never stands in the film as a bare box. If its file has real transparency, give it the cutout "generator-alpha" and it stands free. If not (your tool often gives a picture with a background), its cutout is "none" and you choose one of two ways. For a scene, it fills the whole frame: aspect "1:1", position [960, 960], a scale that makes it at least 2200 wide and high, on a layer below that scene's other drawings, with "shot" set to that scene's id, so the build shows it from the first moment of the scene to the last (no opacity clips of its own). For a single thing, it sits in a frame on purpose: right behind it a drawing of a card, a little larger, with rounded corners, a thin edge and a soft shadow in the film's style, that moves and fades with it. Look at the result and repair it if you see a bare box.`
     : `- You cannot paint pictures. When the owner asks for a new picture, draw it as visuals/<name>.svg, show it in design/design.json, and build with aideos_design_build. Say that it is a drawing, never that you painted it.`;
@@ -53,7 +54,7 @@ ${pictureRule}
 - Cuts, pauses, filler words, a picture that stands longer (hold_picture), the title of the film, titles over the picture, deleting a clip you added (remove_clip), syncing subtitles to recorded word times (add_caption_track), volume, muting or unmuting, hiding or showing a lane, the accent colour and the size and place of the captions are edit steps: call aideos_edit_context, then aideos_edit_film with the steps. That is one change for the owner and one undo.
 - If a change you made goes wrong, take it back yourself with aideos_undo_step (or remove_clip / hide_lane with hidden: false) instead of asking the owner to press Undo.
 - When they ask for more or less of something (closer, bigger, faster, louder), compare with the film as it was at the same moments and go clearly beyond it at every one of them, not only at the end.
-- There is no fixed menu of styles: inside one film, painted pictures, SVG drawings and 3D scenes may mix freely whenever the story calls for it.
+${cinematic ? "- Keep the channel's look in every shot." : "- There is no fixed menu of styles: inside one film, painted pictures, SVG drawings and 3D scenes may mix freely whenever the story calls for it."}
 - Keep everything they did not ask about as it is.
 - They can pin comments to a spot of the picture at a moment, or mark a part of the film from one moment to another. A message with comments lists the place of each one, and aideos_get_pictures shows each with its pin. Do every comment, each at its own moment or part and at its own spot only, and say in one sentence per comment what is different or why not. Before that answer, call aideos_comments_done with the numbers of the ones you really carried out; the others stay open for the owner. A comment you prepared new spoken words for counts as carried out. The Studio decides from the change in the film which are done, so never write that you marked or closed one.
 - A film has a script for the full (wide) film and one for the Short, each with its own tab on the Script page. "The script" means the one whose tab they have open; "the short script" and "the Short" mean the Short's, never a scene and never the full one.
@@ -141,7 +142,7 @@ export function chatPrompt(film: Film, message: ChatMessage, earlier: ChatMessag
   const answered = earlier.filter((one) => one.state !== "waiting" && one.state !== "working");
   const references = message.pictures.filter((picture) => picture.kind === "reference").length;
   const last = answered[answered.length - 1];
-  const rules = rulesTemplate(film.title, film.id, options.paints);
+  const rules = rulesTemplate(film.title, film.id, options.paints, film.production?.brand?.look === "cinematic-3d");
   const storyboardText = ownerStoryboardBriefText(film.id);
   const activeFormat = resolveStoryboardFormat(film.id, message.moment?.format, message.text);
   const sb = storyboardStop(film.id, activeFormat);
@@ -157,6 +158,7 @@ export function chatPrompt(film: Film, message: ChatMessage, earlier: ChatMessag
       : [];
   return [
     ...ruleBlock,
+    ...[pictureDirection(film.production?.brand)].filter(Boolean),
     ...(!continued && storyboardText ? [`THE OWNER'S STORYBOARD\n${storyboardText}`] : []),
     ...(approvedText ? [`APPROVED STORYBOARD (BINDING)\n${approvedText}`] : []),
     ...(sbRule ? [sbRule] : []),

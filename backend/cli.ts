@@ -415,7 +415,7 @@ export const COMMAND_GROUPS: readonly CommandGroupEntry[] = [
   { id: "reel", commands: ["reel"], load: async () => (await import("./reelCut/cli")).registerReelCommands },
   {
     id: "pictures",
-    commands: ["pictures-exhibit", "pictures-status", "pictures-add", "pictures-takes", "pictures-pin-take"],
+    commands: ["pictures-trace", "pictures-exhibit", "pictures-status", "pictures-add", "pictures-takes", "pictures-pin-take"],
     load: async () => (await import("./pictures/commands")).registerPictureCommands,
   },
   { id: "blocking", commands: ["blocking-check", "blocking-render"], load: async () => (await import("./blocking/commands")).registerBlockingCommands },

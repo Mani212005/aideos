@@ -29,6 +29,7 @@ import type { Renderer, RenderProfileSetting, RenderRequest } from "./renderJob"
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { execFileSyncBounded, spawnSyncBounded } from "./proc";
+import { PICTURE_DIR } from "./pictures/cache";
 import { sha256Hex } from "./sha256";
 
 const execFileAsync = promisify(execFile);
@@ -271,7 +272,10 @@ export function stageRenderPackage(emitted: EmitResult, dir: string): string {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     if ("text" in file) fs.writeFileSync(target, file.text);
     else if ("bytes" in file) fs.writeFileSync(target, file.bytes);
-    else {
+    // A preview can stay open across draws. The picture maker refuses linked cache files.
+    else if (path.dirname(file.from).endsWith(path.sep + path.normalize(PICTURE_DIR))) {
+      fs.copyFileSync(file.from, target, fs.constants.COPYFILE_FICLONE);
+    } else {
       try {
         fs.linkSync(file.from, target);
       } catch {

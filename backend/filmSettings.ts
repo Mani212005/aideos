@@ -35,9 +35,9 @@ const NOT_ASKED: Partial<Record<keyof RuleSettings, string>> = {
 };
 
 // Lists what no rule asks of the film, so a general guide does not bring it back.
-export function notAskedText(rules: ChannelRules): string {
+export function notAskedText(rules: ChannelRules, hasPicturePace = false): string {
   const { settings } = ruleSettings(rules);
-  const free = Object.entries(NOT_ASKED).filter(([key]) => settings[key as keyof RuleSettings] === undefined).map(([, text]) => text);
+  const free = Object.entries(NOT_ASKED).filter(([key]) => !(hasPicturePace && key === "tempo") && settings[key as keyof RuleSettings] === undefined).map(([, text]) => text);
   return free.length ? `Not asked for on this film, whatever another text says: ${free.join("; ")}. Use them only if the film is better for it.` : "";
 }
 
@@ -124,6 +124,7 @@ export function settleFilm(
       ...(fallbackCadence ? { cadence: fallbackCadence } : {}),
       ...asked,
       ...settings,
+      ...(brand?.look === "cinematic-3d" ? { direction: "canvas", chapterRail: asked?.chapterRail ?? "off" } as const : {}),
       narrator: NARRATORS[answers.voice],
     },
     notes,

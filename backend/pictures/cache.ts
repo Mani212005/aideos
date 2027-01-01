@@ -98,7 +98,12 @@ export function pictureFiles(fingerprint: string): { png: string; record: string
 
 /** Reads a cached picture, or null when its PNG or record is missing, unreadable or no longer matches (then it is made again). */
 export function readCachedPicture(pkgDir: string, request: PictureRequest): CachedPicture | null {
-  const fingerprint = pictureFingerprint(request);
+  return readPictureByFingerprint(pkgDir, pictureFingerprint(request));
+}
+
+/** Verify the record and PNG for a raster whose filename already carries its fingerprint. */
+export function readPictureByFingerprint(pkgDir: string, fingerprint: string): CachedPicture | null {
+  if (!/^[a-f0-9]{32}$/.test(fingerprint)) return null;
   const files = pictureFiles(fingerprint);
   const record = readRecordFile(pkgDir, files.record, fingerprint);
   if (!record) return null;

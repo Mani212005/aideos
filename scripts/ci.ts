@@ -83,6 +83,7 @@ const inCi = (): boolean => environment.CI === "true" || environment.GITHUB_ACTI
 /** Tests that may skip in CI: exact test name -> the reason. Every other skip there fails its step, because CI installs every tool a test needs. */
 export const ALLOWED_CI_SKIPS: Readonly<Record<string, string>> = {
   "on a Mac the narration check starts Whisper with one OpenMP thread, so it does not crash": "checks a setting that only macOS uses; the CI runner is Linux",
+  "Metal renders a loop and a lettered atlas, preserves alpha and keeps the last good take": "draws with Metal on Apple silicon; the CI runner is Linux",
 };
 
 /** The skipped tests that must fail a step: none on a laptop, in CI every one without a reason in the list. */

@@ -8,6 +8,7 @@ Options:
 
 Commands:
   reel                                                Write, check or build a separate condensed reel narration cut
+  pictures-trace [options] <film> <scene>             Draw visuals/<scene>.metal as a PNG in the film. Use --example for source and camera JSON.
   pictures-exhibit [options] <film> <exhibit> <file>  Store an original local PNG with its source record, and print the sha256 pin for design.json exhibits
   pictures-status <film>                              List a film's declared pictures: fingerprint, and whether each is cached, pinned or still to make (with its prompt)
   pictures-add [options] <film> <picture> <file>      Store a PNG made elsewhere as one of a film's declared pictures, byte for byte, with its record

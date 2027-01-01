@@ -4,6 +4,7 @@
  * Used by: backend/renderJob.ts, backend/exportGate/facts.ts, backend/cli.ts, backend/pipeline/run.ts, backend/allCheck/render.ts, scripts/farm.ts
  */
 
+import { missingCinematicPicture } from "./pictures/trace/look";
 import type { Film } from "../src/dl/schema";
 import { filmDirection, flatGroundAllowed, plainGroundWanted } from "../src/dl/productionControls";
 import { themeWasChosen } from "../src/projectTheme";
@@ -26,6 +27,8 @@ export function declaredPlainGround(film: Film): string | null {
 export function groundGaps(film: Film, format: DeliveryFormat): DeliveryGap[] {
   const label = `"${film.id}" (${format})`;
   const gap = (message: string): DeliveryGap => ({ requirement: "ground", format, message: `${label} ${message}` });
+  const missing = missingCinematicPicture(film);
+  if (missing) return [gap(missing)];
   if (film.videoClips?.length) return [];
   // A plain ground declared on purpose with its written reason is accepted (the reason is recorded beside the render).
   if (film.production?.background === "textured" && declaredPlainGround(film)) {

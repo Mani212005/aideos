@@ -24,6 +24,7 @@ export function bookDraft(saved?: SavedBrand) {
   const card = facts.endCard;
   const youtube = facts.handles?.youtube ?? saved?.youtubeHandle ?? "";
   return {
+    look: facts.look,
     name: saved?.displayName ?? "",
     colours: { ...BRAND_COLOURS, ...facts.colours },
     heading: facts.fonts?.[0] ?? SANS,
@@ -51,6 +52,7 @@ export function bookUpdate(draft: Draft, saved?: SavedBrand) {
   const voice = draft.voice.startsWith("kokoro-") ? { provider: "kokoro", id: draft.voice.slice(7) }
     : draft.voice ? saved?.brand.voice : undefined;
   const parsed = brandFacts.safeParse({
+    look: draft.look,
     colours: draft.colours,
     fonts: [draft.heading, draft.body, ...(saved?.brand.fonts?.slice(2) ?? [])],
     endCard: {
@@ -67,5 +69,5 @@ export function bookUpdate(draft: Draft, saved?: SavedBrand) {
     throw new Error("Check your colours and the text on the end card.");
   }
   const change = { displayName, brand: parsed.data };
-  return saved ? { ...change, slug: saved.slug, revision: saved.revision, removeLogo: !draft.logo, clearVoice: !voice } : change;
+  return saved ? { ...change, slug: saved.slug, revision: saved.revision, removeLogo: !draft.logo, clearVoice: !voice, clearLook: Boolean(saved.brand.look && !draft.look) } : change;
 }

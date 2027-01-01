@@ -21,6 +21,7 @@ const editable = brandFacts.omit({ logo: true }).strict();
 const update = z.strictObject({
   slug: channelProfileSchema.shape.slug, revision: z.string().min(1),
   displayName: name.optional(), brand: editable.optional(), removeLogo: z.boolean().optional(), clearVoice: z.boolean().optional(),
+  clearLook: z.boolean().optional(),
 });
 
 function checkedPath(slug: string) {
@@ -79,14 +80,15 @@ export function createBrand(input: unknown) {
 }
 
 export function editBrand(input: unknown, logo?: Buffer) {
-  const { slug, revision, displayName, brand, removeLogo, clearVoice } = update.parse(input);
+  const { slug, revision, displayName, brand, removeLogo, clearVoice, clearLook } = update.parse(input);
   const record = current(slug);
   if (record.revision !== revision) throw new BrandConflict("This brand changed. Reload before saving.");
   const facts = { ...record.raw.brand as Record<string, unknown> };
   for (const [key, value] of Object.entries(brand ?? {})) {
-    facts[key] = Array.isArray(value) || key === "handles" ? value : { ...facts[key] as object, ...value };
+    facts[key] = Array.isArray(value) || key === "handles" || typeof value !== "object" ? value : { ...facts[key] as object, ...value };
   }
   if (removeLogo) delete facts.logo;
+  if (clearLook) delete facts.look;
   if (clearVoice) delete facts.voice;
   if (logo) {
     const file = createHash("sha256").update(logo).digest("hex") + ".png";

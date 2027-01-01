@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { getVideosDir } from "./videoPackageLoader";
 import { createRenderJob, type RenderServices, type RenderState } from "./renderJob";
-import { checkRenderPackage, createNativeRenderer, emitFilmIr } from "./nativeRenderer";
+import { checkRenderPackage, createNativeRenderer, emitFilmIr, stageRenderPackage } from "./nativeRenderer";
 import { encodeWav } from "./pcm";
 import { getRetimedAudioRelPath } from "../src/dl/audio/retime";
 import { REPO_ROOT } from "./paths";
@@ -78,6 +78,19 @@ function setup(t: test.TestContext, env: Record<string, string> = {}) {
   const read = () => JSON.parse(fs.readFileSync(log, "utf8")) as { args: string[]; listing: string[]; ir: string };
   return { binary, film, outPath, services, read, dir };
 }
+
+test("an open preview leaves generated pictures unlinked for the next draw", t => {
+  const { film, binary, dir } = setup(t);
+  const emitted = emitFilmIr(film, "long", binary);
+  const from = path.join(dir, "visuals", "generated", "sign.png");
+  fs.mkdirSync(path.dirname(from), { recursive: true });
+  fs.writeFileSync(from, "picture");
+  emitted.files.push({ from, path: "images/sign.png" });
+  const stage = path.join(dir, "preview");
+  stageRenderPackage(emitted, stage);
+  assert.equal(fs.readFileSync(path.join(stage, "images/sign.png"), "utf8"), "picture");
+  assert.equal(fs.statSync(from).nlink, 1);
+});
 
 test("a native job emits, stages and encodes the film through the RenderJob lifecycle", async (t) => {
   const s = setup(t);

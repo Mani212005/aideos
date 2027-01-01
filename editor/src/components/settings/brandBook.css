@@ -82,6 +82,7 @@
 .bb-type span { font-size: 54px; line-height: 1.15; }
 .bb-type strong { display: block; font-weight: 500; font-size: 20px; margin-top: 5px; }
 .bb-type .bb-pair { padding: 12px 16px 16px; }
+.bb-type > label { padding: 0 16px 16px; }
 .bb-cards { grid-template-columns: 1.55fr 1fr; }
 .bb figure {
   display: flex;

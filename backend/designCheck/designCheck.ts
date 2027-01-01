@@ -16,6 +16,7 @@
  * Used by: backend/cli.ts, backend/designSpec/build.ts, backend/designSpec/brief.ts, backend/designSpec/soundtrackStudio.ts, backend/designCheck/captionPlacementDraft.ts, backend/mcp/designTools.ts, backend/reelCut/build.ts, backend/reelCut/motion.ts, editor/src/components/ReelPanel.tsx.
  */
 
+import { missingCinematicPicture } from "../pictures/trace/look";
 import { REPO_ROOT } from "../paths";
 
 import { stageTimeline, STORY_HOLD_MAX_SEC } from "../stageTimeline";
@@ -496,6 +497,8 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
     return { filmId, ok: false, findings, stats: { shots: 0, assets: 0, clips: 0 } };
   }
 
+  const missing = missingCinematicPicture(film);
+  if (missing) findings.push({ rule: "provenance", severity: "error", where: "background", message: missing });
   findings.push(...checkChosenAccent(film, context.lookPlan));
   // Rights gate: a film may use any user asset nobody marked as blocked (backend/assets/rightsGate.ts).
   for (const asset of assessFilmRights(film).assets) {

@@ -55,6 +55,12 @@ export function BrandSpread({ draft, saved, change }: {
             </Select>
           </label>)}
         </div>
+        <label>Picture style for new films
+          <Select value={draft.look ?? ""} onChange={event => change({ look: event.target.value === "cinematic-3d" ? "cinematic-3d" : undefined })}>
+            <option value="">Choose per film</option>
+            <option value="cinematic-3d">Cinematic 3D (Mac with Metal)</option>
+          </Select>
+        </label>
       </section>
       <div className="bb-cards">
         {["Wide", "Tall"].map(shape => <figure key={shape} style={{ background: primary, fontFamily: font(body) }}>

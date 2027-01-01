@@ -6,6 +6,7 @@
  * Used by: the look, design, Cinema and reel briefs, backend/designSpec/designer.ts, backend/pipeline/director.ts, backend/agentBridge/contextBuilder.ts and backend/team/jobPrompt.ts.
  */
 
+import { pictureDirection } from "./pictures/trace/look";
 import fs from "node:fs";
 import type { StoryboardFormat } from "../src/storyboard/storyboardTypes";
 import { NO_CHANNEL, YOU_DECIDE, visionText } from "../src/vision";
@@ -33,10 +34,11 @@ function loadChannelProfileIfPresent(channel: string): ChannelProfile | null {
 // Reads what the owner wants from this film and what its channel fixes.
 function filmContext(slug: string): FilmContext {
   const answers = readVision(slug)?.answers;
-  if (!answers) return { vision: "", channelRules: "" };
+  if (!answers) return { vision: "", channelRules: pictureDirection(filmBrandDefaults(null, slug)) };
   const profile = loadChannelProfileIfPresent(answers.channel);
   const rules = profile ? channelRules(profile) : {};
   const brand = filmBrandDefaults(profile, slug);
+  const direction = pictureDirection(brand);
   const handle =
     brand?.endCard?.handle?.trim() ||
     brand?.handles?.youtube?.trim() ||
@@ -51,7 +53,12 @@ function filmContext(slug: string): FilmContext {
     : "";
   return {
     vision: `The owner's own answers for this film. Every creative choice serves them. Where one says "${YOU_DECIDE}", choose on purpose and say why.\n\n${visionText(answers)}`,
-    channelRules: [channelIdentity, brand ? `Optional brand facts for this film (advisory only): ${JSON.stringify(brand)}` : "", rulesText(rules) || "This channel has no rules. Everything is open.", startedBefore(slug) ? "" : notAskedText(rules)].filter(Boolean).join("\n\n"),
+    channelRules: [
+      channelIdentity, direction,
+      brand ? `Optional brand facts for this film (advisory only): ${JSON.stringify({ ...brand, look: undefined })}` : "",
+      rulesText(rules) || (direction ? "" : "This channel has no rules. Everything is open."),
+      startedBefore(slug) ? "" : notAskedText(rules, Boolean(direction)),
+    ].filter(Boolean).join("\n\n"),
   };
 }
 

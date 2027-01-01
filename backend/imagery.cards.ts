@@ -14,7 +14,7 @@ export const IMAGERY_CARDS: readonly ToolCard[] = [
     goodFor: "painted worlds, illustrated scenes, textured surfaces, and cut-out objects of any colour", notFor: "logos, named brands or artists, unrequested text in the image, or fake realistic pictures of real people",
     use: "pictures and assets in design.json; make each PNG with your own image tool, then aideos_add_picture or aideos pictures add",
     reach: "film", direction: "canvas",
-    limits: "Aideos makes no pictures itself. Any colour is allowed; SVG labels over a picture must meet WCAG contrast. The design check verifies provenance, refuses prompts with logos, brands, named artists or unrequested text (unless listed in words), and checks the pixels with OCR for unrequested text.",
+    limits: "For Cinematic 3D use aideos_trace_picture with example:true to get a Metal scene, then provide source, scene and camera. Any colour is allowed; SVG labels over a picture must meet WCAG contrast. The design check verifies provenance, refuses prompts with logos, brands, named artists or unrequested text (unless listed in words), and checks the pixels with OCR for unrequested text.",
   },
   {
     id: "ground/picture", name: "Picture ground",
