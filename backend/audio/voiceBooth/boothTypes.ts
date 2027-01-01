@@ -6,6 +6,7 @@
 
 import type { LineToRecord, SaidLine } from "../../ownVoice";
 import type { TranscribedWord } from "../../transcribe";
+import type { EarCheckReport } from "./earCheck";
 import type { TrimReport } from "./trimPlan";
 import type { CleanlinessMetrics } from "./voiceContinuity";
 
@@ -38,6 +39,8 @@ export interface VoiceBoothCleanup {
   roomToneFilledSec: number;
   /** True when no cut was made, so the master keeps the source timing exactly. */
   keptTiming: boolean;
+  /** Result of the optional audio ear-check on cut seams (off by default). */
+  earCheck?: EarCheckReport;
   /** Plain sentences, one per step, saying what ran and what did not. */
   steps: string[];
 }

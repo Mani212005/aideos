@@ -4,11 +4,17 @@
  * Used by: editor/src/components/paper/PaperPage.tsx.
  */
 
+import { useEffect, useState } from "react";
 import { Loader2, Sparkles, Upload, Volume2, X } from "lucide-react";
 import type { AudioInputDevice } from "../useBoothMicrophone";
 import type { TrackingMode } from "../useBoothVoiceFollowing";
 import type { FollowStatus } from "../../utils/followVoice";
+import { getEarCheck, setEarCheck } from "../../state/panelRequests";
 import { Button } from "../ui";
+
+interface EarCheckReply {
+  earCheck: { allowed: boolean; notice: string };
+}
 
 interface VoiceGroupOption {
   label: string;
@@ -88,6 +94,35 @@ export function PaperSettingsPopover({
   onSpeakScript,
   onClose,
 }: PaperSettingsPopoverProps) {
+  const [earCheck, setEarCheckState] = useState<{ allowed: boolean; notice: string } | null>(null);
+  const [savingEarCheck, setSavingEarCheck] = useState(false);
+  const [earCheckError, setEarCheckError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (readOnly) return;
+    let active = true;
+    void getEarCheck<EarCheckReply>()
+      .then((body) => {
+        if (active) {
+          setEarCheckState(body.earCheck);
+          setEarCheckError(null);
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) setEarCheckError(error instanceof Error ? error.message : String(error));
+      });
+    return () => { active = false; };
+  }, [readOnly]);
+
+  const toggleEarCheck = (allowed: boolean) => {
+    setSavingEarCheck(true);
+    setEarCheckError(null);
+    void setEarCheck<EarCheckReply>(allowed)
+      .then((body) => setEarCheckState(body.earCheck))
+      .catch((error: unknown) => setEarCheckError(error instanceof Error ? error.message : String(error)))
+      .finally(() => setSavingEarCheck(false));
+  };
+
   return (
     <aside
       className="pp-pop"
@@ -200,6 +235,31 @@ export function PaperSettingsPopover({
           onChange={(e) => onRoomNoiseMode(e.target.checked ? "busy" : "quiet")}
         />
       </label>
+
+      {!readOnly && (
+        <>
+          <label className="pp-setting">
+            <span>Ear-check on cuts</span>
+            <input
+              type="checkbox"
+              role="switch"
+              className="pp-switch"
+              data-testid="pp-ear-check-switch"
+              disabled={!earCheck || savingEarCheck}
+              checked={earCheck?.allowed ?? false}
+              onChange={(e) => toggleEarCheck(e.target.checked)}
+            />
+          </label>
+          <p className="pp-tip mb-2" data-testid="pp-ear-check-notice">
+            {earCheck?.notice ?? "Off by default. When on, about 3 seconds around each cut goes to Google Gemini, which listens for clipped words and repeats."}
+          </p>
+          {earCheckError ? (
+            <p role="alert" data-testid="pp-ear-check-error" className="pp-tip mb-2 text-danger">
+              {earCheckError}
+            </p>
+          ) : null}
+        </>
+      )}
 
       {!readOnly && (
         <div className="mt-1.5 flex flex-wrap gap-2">

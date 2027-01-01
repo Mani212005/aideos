@@ -14,9 +14,11 @@ import { type BoothChild } from "../audio/voiceBooth/childRun";
 import { followVoiceStatus, getReadyToFollow, hearVoice, stopFollowing } from "../audio/voiceBooth/followVoice";
 import { recogniseInBackground, setRecognitionAside } from "../audio/voiceBooth/takeWords";
 import { allLinesToRecord, shortLines } from "../audio/voiceBooth/filmLines";
-import { VoiceBoothNarrationNotFoundError, cleanFilmNarration, cleaningNow, processVoiceBoothTake, restoreRestart, takeFolder } from "../audio/voiceBooth/cleanTake";
+import { VoiceBoothNarrationNotFoundError, cleanFilmNarration, cleaningNow, processVoiceBoothTake, readTakeEarCheck, restoreRestart, takeFolder } from "../audio/voiceBooth/cleanTake";
 import { VoiceBoothTakeNotFoundError, attachVoiceBoothTake, hearTake, whatWasSaid } from "../audio/voiceBooth/attachTake";
+import { earCheckNotice, readEarCheckSetting, writeEarCheckSetting } from "../audio/voiceBooth/earCheckSetting";
 import { TAKE_ID } from "../audio/voiceBooth/boothTypes";
+import { isLocalStudioPage, isOwnerClick } from "../studioApiGuard";
 import { isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent } from "../studioRequest";
 import { shapeTakeOf } from "../team/recordedAnswer";
 import { teamRunner } from "../team/studioTeam";
@@ -103,6 +105,66 @@ export function handleVoiceBoothRoute(
       shortVoiced: fs.existsSync(path.join(pkgDir, "reel", "voiceover.wav")),
       shortLines: shortLines(pkgDir),
     });
+    return true;
+  }
+
+  // The dedicated switch for sending short 3-second voice pieces around cuts to Google Gemini (off by default).
+  // GET requires the local Studio page; POST requires an owner click in the Studio so no agent or hosted visitor can turn it on.
+  if (pathname === "/api/voice-booth/ear-check") {
+    if (req.method === "GET") {
+      if (!isLocalStudioPage(req)) {
+        deps.sendJson(res, 403, { error: "Ear-check settings are only available in the Studio on your own machine." });
+        return true;
+      }
+      const setting = readEarCheckSetting();
+      deps.sendJson(res, 200, { ok: true, earCheck: { ...setting, notice: earCheckNotice(setting.allowed) } });
+      return true;
+    }
+    if (req.method === "POST") {
+      if (!isOwnerClick(req)) {
+        deps.sendJson(res, 403, { error: "Only the owner can change the ear-check switch from the Studio page." });
+        return true;
+      }
+      void readJsonBody(req, 4 * 1024)
+        .then((body: unknown) => {
+          const allowed = (body as { allowed?: unknown } | null)?.allowed;
+          if (typeof allowed !== "boolean") {
+            deps.sendJson(res, 400, { error: "allowed must be true or false." });
+            return;
+          }
+          const saved = writeEarCheckSetting(allowed, "studio");
+          deps.sendJson(res, 200, { ok: true, earCheck: { ...saved, notice: earCheckNotice(saved.allowed) } });
+        })
+        .catch((err: unknown) => {
+          deps.sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        });
+      return true;
+    }
+  }
+
+  // Reads the latest background ear-check report for a take once it arrives.
+  if (pathname === "/api/voice-booth/ear-check/take" && req.method === "GET") {
+    if (!isLocalStudioPage(req)) {
+      deps.sendJson(res, 403, { error: "Ear-check results are only available in the Studio on your own machine." });
+      return true;
+    }
+    const asked = new URL(req.url ?? url, "http://localhost").searchParams;
+    const filmId = asked.get("filmId") ?? "";
+    const takeId = asked.get("takeId") ?? "";
+    if (!isSafeId(filmId) || !TAKE_ID.test(takeId)) {
+      deps.sendJson(res, 400, { error: "Expected a valid filmId and takeId." });
+      return true;
+    }
+    const takeFile = path.join(voiceBoothTakesDir(resolvePackageDir(filmId), takeId), "take.json");
+    if (!fs.existsSync(takeFile)) {
+      deps.sendJson(res, 404, { error: "Voice booth take not found." });
+      return true;
+    }
+    try {
+      deps.sendJson(res, 200, { ok: true, ...readTakeEarCheck(path.dirname(takeFile)) });
+    } catch (err: unknown) {
+      deps.sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
     return true;
   }
 
