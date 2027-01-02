@@ -5,6 +5,10 @@
  */
 
 import {
+  buildStoryboardSlots,
+  missingStoryboardOrders,
+} from "../../src/storyboard/storyboardSlots";
+import {
   STORYBOARD_SKIP_AFTER_FAILURES,
   type StoryboardFormat,
   type StoryboardStop,
@@ -15,6 +19,7 @@ import { isDesigned } from "../scriptToFilm";
 import {
   detectStaleFrames,
   hasStoryboardGate,
+  plannedStoryboardScenes,
   readStoryboard,
 } from "../storyboard/storyboardStore";
 
@@ -79,10 +84,15 @@ export function storyboardBuildRefusal(filmId: string, callerFormat?: Storyboard
 }
 
 /** Evaluates how the storyboard stop stands right now for one film and shape. */
-export function storyboardStop(filmId: string, format: StoryboardFormat = "long"): StoryboardStop {
+export function storyboardStop(
+  filmId: string,
+  format: StoryboardFormat = "long",
+  options: { working?: boolean } = {},
+): StoryboardStop {
   const doc = readStoryboard(filmId, format);
   const stale = doc ? detectStaleFrames(filmId, format, doc) : undefined;
   const baseFrames = doc?.frames ?? [];
+  const plannedScenes = plannedStoryboardScenes(filmId, format);
   const failures = doc?.failures ?? 0;
   const canSkip = failures >= STORYBOARD_SKIP_AFTER_FAILURES;
 
@@ -90,14 +100,27 @@ export function storyboardStop(filmId: string, format: StoryboardFormat = "long"
   const alreadyDesigned = Boolean(targetFilm && isDesigned(targetFilm));
   const gated = hasStoryboardGate(filmId) && !alreadyDesigned;
 
+  const state = doc?.state ?? "idle";
+  const slots = buildStoryboardSlots({
+    state,
+    frames: baseFrames,
+    plannedCount: doc?.plannedCount,
+    plannedScenes,
+    working: options.working,
+  });
+  const missingOrders = missingStoryboardOrders(slots);
+
   if (!gated) {
     return {
       format,
       required: false,
       needs: "ready",
-      state: doc?.state ?? "idle",
+      state,
       round: doc?.round ?? 1,
       ...(doc?.plannedCount ? { plannedCount: doc.plannedCount } : {}),
+      ...(plannedScenes.length > 0 ? { plannedScenes } : {}),
+      ...(missingOrders.length > 0 ? { missingOrders } : {}),
+      ...(options.working !== undefined ? { working: options.working } : {}),
       drawnCount: baseFrames.length,
       ...(doc?.pendingRevisionIds ? { pendingRevisionIds: doc.pendingRevisionIds } : {}),
       failures,
@@ -108,7 +131,6 @@ export function storyboardStop(filmId: string, format: StoryboardFormat = "long"
     };
   }
 
-  const state = doc?.state ?? "idle";
   const needs: StoryboardStop["needs"] =
     state === "approved" || state === "skipped"
       ? "ready"
@@ -123,6 +145,9 @@ export function storyboardStop(filmId: string, format: StoryboardFormat = "long"
     state,
     round: doc?.round ?? 1,
     ...(doc?.plannedCount ? { plannedCount: doc.plannedCount } : {}),
+    ...(plannedScenes.length > 0 ? { plannedScenes } : {}),
+    ...(missingOrders.length > 0 ? { missingOrders } : {}),
+    ...(options.working !== undefined ? { working: options.working } : {}),
     drawnCount: baseFrames.length,
     ...(doc?.pendingRevisionIds ? { pendingRevisionIds: doc.pendingRevisionIds } : {}),
     failures,
@@ -136,7 +161,7 @@ export function storyboardStop(filmId: string, format: StoryboardFormat = "long"
 /** The plain question shown when a team pauses for storyboard review. */
 export function storyboardQuestion(stop: StoryboardStop): string {
   if (stop.round > 1) {
-    return "The requested storyboard pictures are redrawn. Press a picture to say what should change, or press No changes, make the film.";
+    return "The changed pictures are ready. Is this storyboard correct now?";
   }
-  return "The storyboard is ready. Press a picture to say what should change, or press No changes, make the film.";
+  return "Is this storyboard correct?";
 }

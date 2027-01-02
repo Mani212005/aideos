@@ -170,7 +170,7 @@ export function chatPrompt(film: Film, message: ChatMessage, earlier: ChatMessag
     ...(message.comments ? [`THEIR COMMENTS ON THE FILM\n${message.comments.map((comment) => describeComment(film, comment)).join("\n\n")}`] : []),
     ...(message.pictures.length ? [`Pictures with this message, to see with aideos_get_pictures: ${[
       ...(message.comments ? ["the film as they saw it at each comment, with its pin"] : message.pictures.length > references ? [`the film as they see it${message.moment?.point ? ", with a ring around the spot" : ""}`] : []),
-      ...(references ? [`${references} they added as a reference`] : []),
+      ...(references ? [`${references} the owner added for the film (they are pictures for the film; never start or replace a storyboard from them unless the owner asks)`] : []),
     ].join(", and ")}.`] : []),
     ...titlesOver(film),
     `THE OWNER WRITES\n${message.text}`,

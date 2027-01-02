@@ -57,11 +57,23 @@ async function paperText(page: StudioPage): Promise<string> {
   return page.eval<string>(`document.querySelector('[data-testid="paper-frame"]')?.innerText ?? ""`);
 }
 
-// Waits until the inline Take bar shows a processed take and returns its take id (read from the audio source URL).
+// Waits until the inline Take bar shows a raw take preview and returns its take id (read from the audio source URL).
+async function waitForRawTakeBar(page: StudioPage, previousId: string | null): Promise<string> {
+  await page.waitFor(
+    `(() => { const a = document.querySelector('[data-testid="pp-take-bar"] audio'); const btn = document.querySelector('[data-testid="pp-use-this-take"]'); return Boolean(btn) && a && /voice-booth\\/audio\\/.*\\/raw\\.wav$/.test(a.getAttribute('src') || '') && ${previousId ? `!(a.getAttribute('src') || '').includes(${JSON.stringify(previousId)})` : "true"}; })()`,
+    "the inline raw take bar preview",
+  );
+  const src = await page.eval<string>(`document.querySelector('[data-testid="pp-take-bar"] audio').getAttribute('src')`);
+  const match = /voice-booth\/audio\/[^/]+\/([^/]+)\//.exec(src);
+  assert.ok(match, `the raw take bar audio source names no take: ${src}`);
+  return match[1];
+}
+
+// Waits until the inline Take bar shows a processed take preview (with Use for <film>) and returns its take id.
 async function waitForTakeBar(page: StudioPage, previousId: string | null): Promise<string> {
   await page.waitFor(
-    `(() => { const a = document.querySelector('[data-testid="pp-take-bar"] audio'); return a && /voice-booth\\/audio\\//.test(a.getAttribute('src') || '') && ${previousId ? `!(a.getAttribute('src') || '').includes(${JSON.stringify(previousId)})` : "true"}; })()`,
-    "the inline take bar preview",
+    `(() => { const a = document.querySelector('[data-testid="pp-take-bar"] audio'); const btn = document.querySelector('[data-testid="pp-use-take"]'); return Boolean(btn) && a && /voice-booth\\/audio\\/.*\\/master\\.wav$/.test(a.getAttribute('src') || '') && ${previousId ? `!(a.getAttribute('src') || '').includes(${JSON.stringify(previousId)})` : "true"}; })()`,
+    "the inline processed take bar preview",
   );
   const src = await page.eval<string>(`document.querySelector('[data-testid="pp-take-bar"] audio').getAttribute('src')`);
   const match = /voice-booth\/audio\/[^/]+\/([^/]+)\//.exec(src);
@@ -109,10 +121,15 @@ journey("Paper Page microphone records the active script and releases the stream
         return output.stream;
       };
     })()`);
-    const sent: string[] = [];
+    const sentSave: string[] = [];
+    const sentProcess: string[] = [];
+    await page.intercept("POST", "/api/voice-booth/save", ({ body }) => {
+      sentSave.push(body ?? "");
+      return { status: 422, json: { error: "Raw recording reached the Studio." } };
+    });
     await page.intercept("POST", "/api/voice-booth/process", ({ body }) => {
-      sent.push(body ?? "");
-      return { status: 422, json: { error: "Recording reached the Studio." } };
+      sentProcess.push(body ?? "");
+      return { status: 500, json: { error: "Process must not run before approval." } };
     });
     await page.key("r");
     await page.waitFor(`document.querySelector('[data-testid="pp-rec-timer"]')?.innerText.match(/0:0[1-9]/)`, "the live recording timer");
@@ -124,14 +141,15 @@ journey("Paper Page microphone records the active script and releases the stream
     assert.match(blockedDelete.body.error ?? "", /being recorded/i);
     assert.ok(fs.existsSync(path.join(film, "film.json")), "the film folder must stay intact while recording");
     await page.clickButton("Stop", { exact: true });
-    await page.waitFor(`document.body.innerText.includes("Recording reached the Studio.") || document.body.innerText.includes("before any sound was captured")`, "the Studio's reply after stop");
+    await page.waitFor(`document.body.innerText.includes("Raw recording reached the Studio.") || document.body.innerText.includes("before any sound was captured")`, "the Studio's reply after stop");
     assert.deepEqual(await page.eval("window.micSettings"), {
       sampleRate: { ideal: 48000 }, channelCount: { ideal: 1 },
       echoCancellation: false, noiseSuppression: false, autoGainControl: false,
     });
     assert.equal(await page.eval("window.micTrack.readyState"), "ended");
-    if (sent.length > 0) {
-      const take = JSON.parse(sent[0]);
+    assert.equal(sentProcess.length, 0, "stopping a recording must never call /api/voice-booth/process before user approval");
+    if (sentSave.length > 0) {
+      const take = JSON.parse(sentSave[0]);
       assert.equal(take.filmId, FILM);
       assert.equal(take.takeKind, "long");
       assert.ok(take.audioBase64.length > 0);
@@ -170,25 +188,50 @@ journey("Paper Page keeps every take and never changes the open film's narration
     page = await StudioPage.open(chrome);
     await openScriptPage(page, server.url);
 
-    // Take 1: uploaded, cleaned, previewed inline. Recording alone must not touch the film.
+    // Take 1: saved raw first (nothing cleaned, cut, transcribed or used yet).
     await uploadTake(page, syntheticTake(330), "take-one.wav");
-    const first = await waitForTakeBar(page, null);
-    assert.equal(sha(path.join(film, "voiceover.wav")), narrationBefore, "recording take 1 replaced the open film's narration (voiceover.wav)");
-    assert.equal(sha(path.join(film, "reel", "voiceover.wav")), reelBefore, "recording take 1 replaced the open film's reel narration");
-
+    const first = await waitForRawTakeBar(page, null);
     const takes = path.join(film, "voice-booth", "takes");
+    assert.ok(fs.existsSync(path.join(takes, first, "raw.wav")), "take 1 raw.wav must be safe on disk immediately");
+    assert.equal(fs.existsSync(path.join(takes, first, "master.wav")), false, "take 1 must not be cleaned before Use this take");
+    assert.equal(fs.existsSync(path.join(takes, first, "words.json")), false, "take 1 must not be transcribed before Use this take");
+    assert.equal(sha(path.join(film, "voiceover.wav")), narrationBefore, "saving take 1 replaced the open film's narration (voiceover.wav)");
+    assert.equal(sha(path.join(film, "reel", "voiceover.wav")), reelBefore, "saving take 1 replaced the open film's reel narration");
+
+    // Approve take 1 via "Use this take" -> processes take 1 while leaving the film untouched.
+    await page.eval(`document.querySelector('[data-testid="pp-use-this-take"]').click()`);
+    const firstProcessed = await waitForTakeBar(page, null);
+    assert.equal(firstProcessed, first, "processing must keep take 1 under its own takeId");
+    assert.equal(sha(path.join(film, "voiceover.wav")), narrationBefore, "processing take 1 replaced the open film's narration (voiceover.wav)");
+    assert.equal(sha(path.join(film, "reel", "voiceover.wav")), reelBefore, "processing take 1 replaced the open film's reel narration");
+
     const firstRaw = sha(path.join(takes, first, "raw.wav"));
     const firstMaster = sha(path.join(takes, first, "master.wav"));
 
-    // Retake: a second take must land under its own name and leave take 1 byte for byte.
+    // Retake: take 2 lands raw under its own name, then "Record again" keeps take 2 raw untouched while take 3 is approved.
     await page.eval(`document.querySelector('button[aria-label="Retake"]').click()`);
     await page.waitFor(`document.querySelector('[data-testid="pp-record-btn"]')`, "idle Record state after Retake");
     await uploadTake(page, syntheticTake(440), "take-two.wav");
+    const secondRawId = await waitForRawTakeBar(page, first);
+    assert.notEqual(secondRawId, first, "the retake reused the first take's name");
+    assert.equal(fs.existsSync(path.join(takes, secondRawId, "master.wav")), false, "take 2 must stay raw before Use this take");
+    const secondRawSha = sha(path.join(takes, secondRawId, "raw.wav"));
+
+    // Choose "Record again" on raw take 2 -> take 2 raw stays safe and untouched on disk.
+    await page.eval(`document.querySelector('[data-testid="pp-record-again"]').click()`);
+    await page.waitFor(`document.querySelector('[data-testid="pp-record-btn"]')`, "idle Record state after Record again");
+    await uploadTake(page, syntheticTake(480), "take-three.wav");
+    const thirdRawId = await waitForRawTakeBar(page, secondRawId);
+    assert.equal(sha(path.join(takes, secondRawId, "raw.wav")), secondRawSha, "Record again overwrote take 2's raw file");
+    assert.equal(fs.existsSync(path.join(takes, secondRawId, "master.wav")), false, "skipped raw take 2 must never be cleaned");
+
+    // Approve take 3 via "Use this take" -> processes take 3 and leaves take 1 byte for byte.
+    await page.eval(`document.querySelector('[data-testid="pp-use-this-take"]').click()`);
     const second = await waitForTakeBar(page, first);
-    assert.notEqual(second, first, "the retake reused the first take's name");
+    assert.equal(second, thirdRawId);
     assert.equal(sha(path.join(takes, first, "raw.wav")), firstRaw, "the retake overwrote take 1's raw file");
     assert.equal(sha(path.join(takes, first, "master.wav")), firstMaster, "the retake overwrote take 1's cleaned file");
-    assert.ok(fs.existsSync(path.join(takes, second, "raw.wav")) && fs.existsSync(path.join(takes, second, "master.wav")), "take 2 files are missing");
+    assert.ok(fs.existsSync(path.join(takes, second, "raw.wav")) && fs.existsSync(path.join(takes, second, "master.wav")), "take 3 files are missing");
     assert.equal(sha(path.join(film, "voiceover.wav")), narrationBefore, "the retake replaced the open film's narration");
     assert.match(await paperText(page), new RegExp(`Use for ${title}`), "no clear Use for <film> action in the take bar");
 
@@ -274,8 +317,10 @@ journey("Short with its own words, recorded alone, builds scenes for its words, 
     assert.ok(fs.readFileSync(reelScriptPath, "utf8").includes(shortLine), "Short words were not saved to reel/script.md");
     assert.equal(fs.readFileSync(path.join(film, "script.md"), "utf8"), fullScript, "editing Short modified Full film script.md");
 
-    // Upload a recording for the Short alone and apply with Use for <film>; Studio goes straight to the Film page.
+    // Upload a recording for the Short alone -> hear raw take -> click Use this take -> apply with Use for <film>.
     await uploadTake(page, syntheticTake(330), "short-only.wav");
+    await waitForRawTakeBar(page, null);
+    await page.eval(`document.querySelector('[data-testid="pp-use-this-take"]').click()`);
     await waitForTakeBar(page, null);
     await page.clickButton(`Use for ${fixture.title}`);
     await page.waitFor(`location.hash === "#cut" && document.querySelector('[data-testid="film-processing-screen"]')`, "Film processing screen after Short attach");

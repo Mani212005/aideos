@@ -15,7 +15,7 @@ import { recordedTakes } from "./recordedTakes";
 import { CLEANUP_STEPS, type CleanupStep, type TrimReport } from "./trimPlan";
 import type { CleanlinessMetrics } from "./voiceContinuity";
 import { filmLines } from "./filmLines";
-import { VOICE_CLEANUP_TIMEOUT_MS, type VoiceBoothCleanup, type VoiceBoothProcessMetrics, type VoiceBoothProcessResult } from "./boothTypes";
+import { TAKE_ID, VOICE_CLEANUP_TIMEOUT_MS, VoiceBoothTakeNotFoundError, type VoiceBoothCleanup, type VoiceBoothProcessMetrics, type VoiceBoothProcessResult, type VoiceBoothSavedTake } from "./boothTypes";
 import { isSafeId } from "../../studioRequest";
 import { teamRunner } from "../../team/studioTeam";
 import { resolvePackageDir } from "../../videoPackageLoader";
@@ -115,6 +115,18 @@ interface BoothChildResult {
 /** What the clean-up that runs for a film does now. */
 export const cleaningNow = new Map<string, CleanupStep>();
 
+// Writes a take metadata file atomically so an interrupted write never corrupts take.json.
+async function writeTakeJsonAtomic(filePath: string, data: unknown): Promise<void> {
+  const staging = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  try {
+    await fs.promises.writeFile(staging, JSON.stringify(data, null, 2));
+    await fs.promises.rename(staging, filePath);
+  } catch (err) {
+    await fs.promises.rm(staging, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
 // Runs the shared Booth cleanup for one take in a child process (voice-clean --booth-room), so the Studio never blocks on whisper-cli, the neural enhancer or the sample scans; raw.wav is only read. Writes take.json.
 async function cleanTake(opts: {
   filmId: string;
@@ -171,12 +183,12 @@ async function cleanTake(opts: {
     cleanup: cleanupRecord(report),
     measured: result.measured,
   };
-  await fs.promises.writeFile(
+  await writeTakeJsonAtomic(
     path.join(opts.takeDir, "take.json"),
-    JSON.stringify({
-      takeId: opts.takeId, takeKind: opts.takeKind, filmId: opts.filmId, source: opts.source,
+    {
+      takeId: opts.takeId, takeKind: opts.takeKind, filmId: opts.filmId, source: opts.source, state: "processed",
       createdAt: new Date().toISOString(), ...opts.extra, metrics,
-    }, null, 2),
+    },
   );
 
   const base = `/api/voice-booth/audio/${encodeURIComponent(opts.filmId)}/${opts.takeId}`;
@@ -224,7 +236,7 @@ export function takeWithoutFalseStarts(filmId: string, takeId: string, words: Re
     const { expectedLines, restoredStarts } = JSON.parse(await fs.promises.readFile(file, "utf8")) as { expectedLines: string[]; restoredStarts: number[] };
     const take: VoiceBoothProcessResult & { createdAt: string } = JSON.parse(await fs.promises.readFile(path.join(source, "take.json"), "utf8"));
     if (take.source !== "recording" || restoredStarts.length > 0 || oneLine(expectedLines.join(" ")) === oneLine(lines.join(" ")) || falseStarts(words, lines).length === 0) return takeId;
-    const done = recordedTakes(resolvePackageDir(filmId)).find(({ cleanedFrom }) => cleanedFrom === takeId);
+    const done = recordedTakes(resolvePackageDir(filmId)).find(({ cleanedFrom, raw }) => !raw && cleanedFrom === takeId);
     if (done) return done.id;
     const next = createTakeDir(root, "long");
     try {
@@ -246,17 +258,14 @@ export function takeWithoutFalseStarts(filmId: string, takeId: string, words: Re
   return mine;
 }
 
-// Converts an uploaded audio buffer to 48 kHz mono WAV and runs the shared voice cleanup in a child process, keeping the upload and raw.wav as they were, writing the master under its own name and never touching the film's narration.
-export async function processVoiceBoothTake(opts: {
+// Saves a recorded or uploaded take onto disk right away (upload.<ext>, edits.json, decoded 48 kHz mono raw.wav, and state:"raw" take.json) without cleaning, cutting, transcribing or touching the film's narration.
+export async function saveVoiceBoothTake(opts: {
   filmId: string;
   takeKind: "long" | "short";
   audioBuffer: Buffer;
   expectedLines?: string[];
   mimeType?: string;
-  roomNoiseMode?: "quiet" | "busy";
-  useWhisper?: boolean;
-  child?: BoothChild;
-}): Promise<VoiceBoothProcessResult> {
+}): Promise<VoiceBoothSavedTake> {
   if (!isSafeId(opts.filmId)) {
     throw new Error("Invalid filmId");
   }
@@ -280,7 +289,7 @@ export async function processVoiceBoothTake(opts: {
   await fs.promises.writeFile(uploadPath, opts.audioBuffer);
   await fs.promises.writeFile(path.join(takeDir, "edits.json"), JSON.stringify({ expectedLines: opts.expectedLines ?? [], restoredStarts: [] }));
 
-  // Decode uploaded browser blob (WebM/Opus/M4A/WAV) to standard 48 kHz mono WAV.
+  // Decode uploaded browser blob (WebM/Opus/M4A/WAV) to standard 48 kHz mono WAV so the owner can hear the raw take directly.
   try {
     await runAsync("ffmpeg", ["-y", "-loglevel", "error", "-i", uploadPath, "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", rawWavPath],
       { timeoutMs: 120_000 }, "Decoding the recording");
@@ -288,15 +297,133 @@ export async function processVoiceBoothTake(opts: {
     throw new Error(`Could not decode recorded audio: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
   }
 
-  return cleanTake({
+  const rawDurationSec = await probeAudioDurationSecAsync(rawWavPath);
+  const createdAt = new Date().toISOString();
+  await writeTakeJsonAtomic(path.join(takeDir, "take.json"), {
+    takeId,
+    takeKind: opts.takeKind,
+    filmId: opts.filmId,
+    source: "recording",
+    state: "raw",
+    createdAt,
+    rawDurationSec,
+  });
+
+  const base = `/api/voice-booth/audio/${encodeURIComponent(opts.filmId)}/${takeId}`;
+  return {
     filmId: opts.filmId,
     takeId,
     takeKind: opts.takeKind,
-    takeDir,
     source: "recording",
-    roomNoiseMode: opts.roomNoiseMode === "busy" ? "busy" : "quiet",
-    useWhisper: opts.useWhisper !== false,
-    keepTiming: false,
+    state: "raw",
+    createdAt,
+    rawUrl: `${base}/raw.wav`,
+    rawDurationSec,
+  };
+}
+
+/** In-flight processing runs for saved raw takes so two clicks never race on master.wav. */
+const processingSaved = new Map<string, Promise<VoiceBoothProcessResult>>();
+
+// Processes an already-saved raw take after the owner allows it. Raw files stay untouched; a take that was already processed is returned as it is without rewriting master.wav.
+export async function processSavedVoiceBoothTake(opts: {
+  filmId: string;
+  takeKind: "long" | "short";
+  takeId: string;
+  roomNoiseMode?: "quiet" | "busy";
+  useWhisper?: boolean;
+  child?: BoothChild;
+}): Promise<VoiceBoothProcessResult> {
+  if (!isSafeId(opts.filmId)) throw new Error("Invalid filmId");
+  if (!TAKE_ID.test(opts.takeId) || !opts.takeId.startsWith(`${opts.takeKind}-`)) {
+    throw new Error("Invalid takeId");
+  }
+  const pkgDir = resolvePackageDir(opts.filmId);
+  const takeDir = voiceBoothTakesDir(pkgDir, opts.takeId);
+  const rawWavPath = path.join(takeDir, "raw.wav");
+  const masterWavPath = path.join(takeDir, "master.wav");
+  const takeJsonPath = path.join(takeDir, "take.json");
+  if (!fs.existsSync(rawWavPath)) {
+    throw new VoiceBoothTakeNotFoundError(`Take ${opts.takeId} was not found for ${opts.filmId}.`);
+  }
+
+  // Takes that were already processed stay as they are.
+  if (fs.existsSync(masterWavPath) && fs.existsSync(takeJsonPath)) {
+    try {
+      const existing = JSON.parse(await fs.promises.readFile(takeJsonPath, "utf8")) as {
+        source?: "recording" | "film-narration";
+        metrics?: VoiceBoothProcessMetrics;
+      };
+      if (existing.metrics) {
+        const base = `/api/voice-booth/audio/${encodeURIComponent(opts.filmId)}/${opts.takeId}`;
+        return {
+          filmId: opts.filmId,
+          takeId: opts.takeId,
+          takeKind: opts.takeKind,
+          source: existing.source === "film-narration" ? "film-narration" : "recording",
+          rawUrl: `${base}/raw.wav`,
+          masterUrl: `${base}/master.wav`,
+          metrics: existing.metrics,
+        };
+      }
+    } catch {
+      // Unreadable metadata falls through to clean from raw.wav.
+    }
+  }
+
+  const running = processingSaved.get(takeDir);
+  if (running) return running;
+
+  const job = (async (): Promise<VoiceBoothProcessResult> => {
+    let createdAt: string | undefined;
+    try {
+      const saved = JSON.parse(await fs.promises.readFile(takeJsonPath, "utf8")) as { createdAt?: unknown };
+      if (typeof saved.createdAt === "string" && saved.createdAt) createdAt = saved.createdAt;
+    } catch {
+      // No saved metadata; cleanTake writes a fresh timestamp.
+    }
+    return cleanTake({
+      filmId: opts.filmId,
+      takeId: opts.takeId,
+      takeKind: opts.takeKind,
+      takeDir,
+      source: "recording",
+      roomNoiseMode: opts.roomNoiseMode === "busy" ? "busy" : "quiet",
+      useWhisper: opts.useWhisper !== false,
+      keepTiming: false,
+      child: opts.child,
+      extra: createdAt ? { createdAt } : undefined,
+    });
+  })().finally(() => processingSaved.delete(takeDir));
+
+  processingSaved.set(takeDir, job);
+  return job;
+}
+
+// Converts an uploaded audio buffer to 48 kHz mono WAV and runs the shared voice cleanup in a child process, keeping the upload and raw.wav as they were, writing the master under its own name and never touching the film's narration.
+export async function processVoiceBoothTake(opts: {
+  filmId: string;
+  takeKind: "long" | "short";
+  audioBuffer: Buffer;
+  expectedLines?: string[];
+  mimeType?: string;
+  roomNoiseMode?: "quiet" | "busy";
+  useWhisper?: boolean;
+  child?: BoothChild;
+}): Promise<VoiceBoothProcessResult> {
+  const saved = await saveVoiceBoothTake({
+    filmId: opts.filmId,
+    takeKind: opts.takeKind,
+    audioBuffer: opts.audioBuffer,
+    expectedLines: opts.expectedLines,
+    mimeType: opts.mimeType,
+  });
+  return processSavedVoiceBoothTake({
+    filmId: opts.filmId,
+    takeKind: opts.takeKind,
+    takeId: saved.takeId,
+    roomNoiseMode: opts.roomNoiseMode,
+    useWhisper: opts.useWhisper,
     child: opts.child,
   });
 }

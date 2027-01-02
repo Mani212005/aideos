@@ -984,10 +984,10 @@ export const filmBaseSchema = z.object({
   accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   /** Comprehensive studio appearance and customization config */
   theme: themeSchema.optional(),
-  chapters: z.array(z.string().min(1).max(30)).min(1).max(12),
+  chapters: z.array(z.string().min(1).max(30)).min(1),
   canvas: z.object({
-    nodes: z.array(nodeSchema).min(2).max(24),
-    edges: z.array(edgeSchema).min(1).max(48),
+    nodes: z.array(nodeSchema).min(2),
+    edges: z.array(edgeSchema).min(1),
   }),
   /**
    * A vector stage that replaces the node graph as this film's canvas. Present means the film is

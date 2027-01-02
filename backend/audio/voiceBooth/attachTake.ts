@@ -32,7 +32,7 @@ import { probeAudioDurationSecAsync, type BoothChild } from "./childRun";
 import { recogniseInBackground, wordsOfTake } from "./takeWords";
 import { spokenLines, filmLines, shortLines, shortLinesToRecord, spineOf, refusedRecording } from "./filmLines";
 import { takeFolder, takeWithoutFalseStarts } from "./cleanTake";
-import { TAKE_ID, type VoiceBoothAligner, type VoiceBoothAttachResult, type VoiceBoothCaptionStatus, type VoiceBoothProcessResult } from "./boothTypes";
+import { TAKE_ID, VoiceBoothTakeNotFoundError, type VoiceBoothAligner, type VoiceBoothAttachResult, type VoiceBoothCaptionStatus, type VoiceBoothProcessResult } from "./boothTypes";
 import { isSafeId } from "../../studioRequest";
 import type { TranscribedWord } from "../../transcribe";
 import { RespeakError } from "../../filmRespeak";
@@ -44,8 +44,8 @@ import { autoCheckpointFilm } from "../../filmVersions/store";
 import { holdVoice } from "../../voiceVersions";
 import { sha256File } from "../../sha256";
 
-/** Thrown when the take to attach does not exist, so the route answers 404 instead of 400. */
-export class VoiceBoothTakeNotFoundError extends Error {}
+/** Re-exported from boothTypes so existing callers keep one error type for missing takes. */
+export { VoiceBoothTakeNotFoundError };
 
 /** Thrown when rebuilding Short scenes would remove drawings/design from an already-designed Short without confirmation. */
 export class ShortDesignedError extends Error {

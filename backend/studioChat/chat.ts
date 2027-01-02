@@ -18,6 +18,7 @@ import { WAITING_FOR_PLACE } from "../agentRun/programSlots";
 import { RespeakError } from "../filmRespeak";
 import { formatDurationSec } from "../formatDurationSec";
 import { teamRunner } from "../team/studioTeam";
+import { interruptStoryboardDraw } from "../storyboard/storyboardStore";
 import { AgentWrites, type AgentUndoResult } from "../filmWatch/agentWrites";
 import { drawingsIn, filmFolder, putFilmBack } from "../filmWatch/filmCopy";
 import { changedParts, readFilm, readStoredFilm } from "../pipeline/filmStore";
@@ -30,6 +31,7 @@ import { copyScript, putScriptBack, readScriptText, writeScriptWithLog, type Scr
 import { openWords } from "../newWords";
 import { describeChange } from "./changes";
 import { commentsToSend, markSent, settleComments, showComments } from "./comments";
+import { readFilmOrder } from "./order";
 import { chatPrompt, chatRulesHash } from "./prompt";
 import { speaking } from "./speaking";
 import { ChatRefusal } from "./refusal";
@@ -279,6 +281,7 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
         error: "The agent ended without an answer or a change. Send it again to try once more.",
       } satisfies Partial<ChatMessage>);
       writeConversation(filmId, conversation);
+      settleInterruptedStoryboard(filmId, "The agent ended without finishing the storyboard.", true);
       return;
     }
     emptyRetries.delete(messageId);
@@ -291,8 +294,26 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
       ...(result.alternatives?.length ? { alternatives: result.alternatives.slice(0, 4) } : {}),
     } satisfies Partial<ChatMessage>);
     writeConversation(filmId, conversation);
+    const stopReason = result.cancelled
+      ? "Drawing was stopped before all pictures were finished."
+      : !result.ok
+        ? (result.hint ?? result.summary ?? "Drawing stopped with an error before all pictures were finished.")
+        : "Drawing stopped before all pictures were finished.";
+    settleInterruptedStoryboard(filmId, stopReason, !result.cancelled && !result.ok);
   } catch (error) {
     console.error(`[Studio chat] Could not store the answer to ${messageId}`, error);
+  }
+}
+
+// Closes any storyboard left in "drawing" or "revising" when a chat turn ends and no team is working on the film.
+function settleInterruptedStoryboard(filmId: string, reason: string, countFailure: boolean): void {
+  if (teamRunner().workingOn(filmId)) return;
+  for (const fmt of ["long", "reel"] as const) {
+    try {
+      interruptStoryboardDraw(filmId, fmt, reason, { countFailure });
+    } catch (error) {
+      console.error(`[Studio chat] Could not settle storyboard ${filmId}/${fmt}`, error);
+    }
   }
 }
 
@@ -532,7 +553,8 @@ export function viewChat(filmId: string, agent: AgentRunner = agentRunner()): Ch
       }
       return open ? { ...message, state: "failed" as const, error: "The Studio was closed while this was being done. Send it again." } : message;
   });
-  return { filmId, answers: agent.seated(session?.agent), messages: shown, ...showComments(filmId, shown) };
+  const order = readFilmOrder(filmId);
+  return { filmId, answers: agent.seated(session?.agent), ...(order ? { order } : {}), messages: shown, ...showComments(filmId, shown) };
 }
 
 /** Takes a message and hands it to the agent. A message that came before is not taken twice. */
