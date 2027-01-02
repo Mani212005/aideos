@@ -139,10 +139,36 @@ try {
     }
     lines.push(`file '${frameTimes[frameTimes.length - 1].file}'`);
     fs.writeFileSync(listPath, lines.join("\n") + "\n");
+
+    const badgeDataUrl = await page!.eval<string>(`(() => {
+      const label = "Stand-in: microphone input is a synthetic tone";
+      const c = document.createElement("canvas");
+      const ctx = c.getContext("2d");
+      const font = "600 15px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+      ctx.font = font;
+      const padX = 12, padY = 6;
+      const tw = Math.ceil(ctx.measureText(label).width);
+      c.width = tw + padX * 2;
+      c.height = 18 + padY * 2;
+      ctx.fillStyle = "rgba(15, 17, 21, 0.86)";
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(0.5, 0.5, c.width - 1, c.height - 1);
+      ctx.font = font;
+      ctx.fillStyle = "#ffffff";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, padX, c.height / 2 + 0.5);
+      return c.toDataURL("image/png");
+    })()`);
+    const badgePng = path.join(work, "badge-standin.png");
+    fs.writeFileSync(badgePng, Buffer.from(badgeDataUrl.replace(/^data:image\/png;base64,/, ""), "base64"));
+
     fs.mkdirSync(path.dirname(path.resolve(outMp4)), { recursive: true });
     execFileSync("ffmpeg", [
-      "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", listPath,
-      "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
+      "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", listPath, "-i", badgePng,
+      "-filter_complex", "[0:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2[base];[base][1:v]overlay=14:58,format=yuv420p[out]",
+      "-map", "[out]",
       "-r", "15", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
       "-movflags", "+faststart", "-metadata", `comment=${sha}`,
       path.resolve(outMp4),
@@ -157,5 +183,7 @@ try {
 }
 TS
 
-HOME="$TMPHOME" AIDEOS_RENDER_BIN="${AIDEOS_RENDER_BIN:-/Users/manijoshi/.t3/worktrees/aideos/fm-touchscreen-film-b14b0583bbf737a2/native/target/release/aideos-render}" \
-  bun "$WORK/run.ts" "$PWD" "$WORK" "$VIDEOS" "$OUT_MP4" "$SHA"
+if [ -z "${AIDEOS_RENDER_BIN:-}" ] && [ -x "$PWD/native/target/release/aideos-render" ]; then
+  export AIDEOS_RENDER_BIN="$PWD/native/target/release/aideos-render"
+fi
+HOME="$TMPHOME" bun "$WORK/run.ts" "$PWD" "$WORK" "$VIDEOS" "$OUT_MP4" "$SHA"
