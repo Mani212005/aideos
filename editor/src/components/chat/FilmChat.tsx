@@ -150,7 +150,7 @@ function Message({ takesOver: newcomer, message, activity, comments, filmId, nam
   const liveStep = working ? activeCommandLabel(activity, message.id) : null;
   const { change, moment } = message;
   const references = message.pictures.filter((picture) => picture.kind === "reference");
-  const quiet = message.state === "answered" && !message.toTeam && !change && !message.choices?.length && !message.spoken && !message.offered;
+  const quiet = message.state === "answered" && !message.toTeam && !change && !message.undid && !message.choices?.length && !message.spoken && !message.offered;
   return (
     <li className="flex flex-col gap-3" data-chat-state={message.state}>
       {newcomer ? <p data-testid="chat-takes-over" className="text-center font-sans text-xs text-ink-soft">{newcomer} answers from here</p> : null}
