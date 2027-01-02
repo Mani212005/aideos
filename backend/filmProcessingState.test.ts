@@ -287,8 +287,20 @@ test("makeFilmWishPrompt returns a short plain owner sentence with no internal t
   const widePrompt = makeFilmWishPrompt("long", false);
   assert.equal(widePrompt, "Make the film from my script and my voice.");
 
-  for (const text of [shortOnlyPrompt, shortOfBothPrompt, widePrompt]) {
+  const voiceOffShortOnly = makeFilmWishPrompt("reel", true, true);
+  assert.equal(voiceOffShortOnly, "Make my Short from my script.");
+
+  const voiceOffShortOfBoth = makeFilmWishPrompt("reel", false, true);
+  assert.equal(voiceOffShortOfBoth, "Make the Short from my script.");
+
+  const voiceOffWide = makeFilmWishPrompt("long", false, true);
+  assert.equal(voiceOffWide, "Make the film from my script.");
+
+  for (const text of [shortOnlyPrompt, shortOfBothPrompt, widePrompt, voiceOffShortOnly, voiceOffShortOfBoth, voiceOffWide]) {
     assert.doesNotMatch(text, /Do not run|script\.md|script job/i);
+  }
+  for (const text of [voiceOffShortOnly, voiceOffShortOfBoth, voiceOffWide]) {
+    assert.doesNotMatch(text, /voice/i);
   }
 });
 

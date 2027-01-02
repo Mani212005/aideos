@@ -716,12 +716,20 @@ export class TeamRunner {
     const open = this.openLeads(film);
     if (open.some(({ work }) => shapeOf(film, work) === shape)) return undefined;
     const before = open.at(-1);
-    const formats = readPackageFilm(film)?.production?.formats;
-    const what = formats?.length === 1 && formats[0] === "reel"
-      ? "Make my Short from my script and my voice."
-      : shape === "reel"
-        ? "Make the Short from my script and my voice."
-        : "Make the film from my script and my voice.";
+    const filmDoc = readPackageFilm(film);
+    const formats = filmDoc?.production?.formats;
+    const voiceOff = filmDoc?.production?.voice === "off";
+    const what = voiceOff
+      ? (formats?.length === 1 && formats[0] === "reel"
+          ? "Make my Short from my script."
+          : shape === "reel"
+            ? "Make the Short from my script."
+            : "Make the film from my script.")
+      : (formats?.length === 1 && formats[0] === "reel"
+          ? "Make my Short from my script and my voice."
+          : shape === "reel"
+            ? "Make the Short from my script and my voice."
+            : "Make the film from my script and my voice.");
     // A team that only waits for the owner's look at its finished shape is through: the next one must not wait for that click.
     if (before?.work.state === "needs_you" && before.work.readyToExport) this.end(before, "done", before.work.result);
     return this.start(film, "orchestrator", what, undefined, {
