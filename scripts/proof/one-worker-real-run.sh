@@ -27,8 +27,14 @@ SERVER_PID=""
 CHROME_PID=""
 
 cleanup() {
-  [[ -n "$CHROME_PID" ]] && kill "$CHROME_PID" 2>/dev/null || true
-  [[ -n "$SERVER_PID" ]] && kill "$SERVER_PID" 2>/dev/null || true
+  if [[ -n "$CHROME_PID" ]]; then
+    kill "$CHROME_PID" 2>/dev/null || true
+    pkill -P "$CHROME_PID" 2>/dev/null || true
+  fi
+  if [[ -n "$SERVER_PID" ]]; then
+    pkill -P "$SERVER_PID" 2>/dev/null || true
+    kill "$SERVER_PID" 2>/dev/null || true
+  fi
   rm -rf "$CHROME_PROFILE" 2>/dev/null || true
   if [[ "$RUNNER_TEMP_OWNED" == "1" && -n "$RUNNER_TEMP" ]]; then
     rm -rf "$RUNNER_TEMP" 2>/dev/null || true
@@ -52,15 +58,22 @@ if [[ -z "${AIDEOS_RENDER_BIN:-}" ]]; then
   done
 fi
 
-# Transparent ACP wire tap: forwards stdin/stdout byte-for-byte to the real CLI while logging ONLY non-secret session/tool metadata.
+# Transparent ACP wire tap: wraps whatever agy/opencode is first on PATH (preserving record-mac --keep-home wrappers!)
+# while logging ONLY non-secret session/tool metadata.
 node -e '
 const fs = require("node:fs");
 const path = require("node:path");
 const wrapBin = process.argv[1];
 const traceFile = process.argv[2];
+const pathDirs = (process.env.PATH || "").split(":").filter(Boolean);
 for (const name of ["agy", "opencode"]) {
-  const candidates = [path.join(process.env.HOME || "", ".local/bin", name), "/opt/homebrew/bin/" + name, "/usr/local/bin/" + name];
-  const realBin = candidates.find((c) => fs.existsSync(c));
+  const candidates = [
+    ...pathDirs.map((d) => path.join(d, name)),
+    path.join(process.env.HOME || "", ".local/bin", name),
+    "/opt/homebrew/bin/" + name,
+    "/usr/local/bin/" + name,
+  ].filter((c) => path.dirname(c) !== wrapBin);
+  const realBin = candidates.find((c) => { try { return fs.existsSync(c) && fs.statSync(c).isFile(); } catch { return false; } });
   if (!realBin) continue;
   const code = `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -102,13 +115,16 @@ child.on("exit", (c, s) => process.exit(c ?? (s ? 1 : 0)));
 }
 ' "$WRAP_BIN" "$TRACE_FILE"
 
-export PATH="$WRAP_BIN:/opt/homebrew/bin:$HOME/.bun/bin:$HOME/.local/bin:$PATH"
+export PATH="$WRAP_BIN:$PATH:/opt/homebrew/bin:$HOME/.bun/bin:$HOME/.local/bin"
 
-# Populate the isolated videos/.audio-library cache using the real `aideos audio fetch` CLI
-# (1 hook music track + 11 small foley items, ~7.5 MB total) so full film check and real export pass.
-for audio_id in mk-615 whoosh-soft paper-slide page-turn paper-move paper-pages safe-lock shut-lock switch-click typewriter-click stapler arrow-whoosh; do
-  bunx tsx backend/cli.ts audio fetch --item "$audio_id" >/dev/null
-done
+# Populate the isolated videos/.audio-library cache using the real fetchAudioItem verifier
+# (1 hook music track + 11 small foley items, ~7.5 MB total) in one fast pass so full film check and real export pass.
+bunx tsx -e '
+import { fetchAudioItem, loadAudioLibrary } from "./backend/audioLibrary/library";
+const want = new Set(["mk-615","whoosh-soft","paper-slide","page-turn","paper-move","paper-pages","safe-lock","shut-lock","switch-click","typewriter-click","stapler","arrow-whoosh"]);
+const items = loadAudioLibrary().items.filter((i) => want.has(i.id));
+await Promise.all(items.map((item) => fetchAudioItem(item)));
+'
 
 (
   cd editor
