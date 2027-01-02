@@ -132,12 +132,12 @@ child.on("exit", (c, s) => process.exit(c ?? (s ? 1 : 0)));
 
 export PATH="$WRAP_BIN:$PATH:/opt/homebrew/bin:$REAL_USER_HOME/.bun/bin:$REAL_USER_HOME/.local/bin"
 
-# Pre-fetch 1 hook music track + 11 small foley items (~7.5 MB total) into the isolated videos/.audio-library
+# Pre-fetch 3 music tracks (hook, explain, payoff) + 11 small foley items (~17.5 MB total) into the isolated videos/.audio-library
 # using the real fetchAudioItem verifier (named honestly in PR text; removed once the on-demand sounds PR lands).
 bunx tsx -e '
 import { fetchAudioItem, loadAudioLibrary } from "./backend/audioLibrary/library";
 (async () => {
-  const want = new Set(["mk-615","whoosh-soft","paper-slide","page-turn","paper-move","paper-pages","safe-lock","shut-lock","switch-click","typewriter-click","stapler","arrow-whoosh"]);
+  const want = new Set(["mk-615","mk-107","mk-1167","whoosh-soft","paper-slide","page-turn","paper-move","paper-pages","safe-lock","shut-lock","switch-click","typewriter-click","stapler","arrow-whoosh"]);
   const items = loadAudioLibrary().items.filter((i) => want.has(i.id));
   await Promise.all(items.map((item) => fetchAudioItem(item)));
 })();
