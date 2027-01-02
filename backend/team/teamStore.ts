@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import { environment } from "../env";
 import { RUN_AGENTS } from "../agentRun/agents";
 import { AGENT_JOBS, CONNECTION_LABEL } from "../agentRun/connectionTypes";
 import { writeJsonAtomic } from "../fsAtomic";
@@ -59,7 +60,8 @@ export class TeamStore {
   // Plain fields rather than parameter properties: the editor build allows only erasable syntax.
   constructor(deps: TeamStoreDeps) {
     this.deps = deps;
-    this.usualFile = deps.usualFile ?? path.join(os.homedir(), ".aideos", "team.json");
+    const stateDir = environment.AIDEOS_STATE_DIR || path.join(os.homedir(), ".aideos");
+    this.usualFile = deps.usualFile ?? path.join(stateDir, "team.json");
   }
 
   /** The folder of a film the owner has. */

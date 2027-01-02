@@ -30,9 +30,11 @@ import type { AgentDriver, DriverRunOptions, RunEvent, RunOutcome } from "./driv
 import { writeLaunchConfig } from "./launchConfig";
 import { acpLaunchFor, isOlderThan, type AcpLaunch } from "./launchTable";
 import { signalGroup, signalTree, tail, trackAgentStop } from "./processGroup";
+import { isToolResultError } from "./toolResultError";
 
 const STDERR_KEEP = 4096;
 const OUTPUT_KEEP = 4000;
+const TOOL_OUTPUT_KEEP = 2000;
 const VERSION_TIMEOUT_MS = 10 * 1000;
 /** The JSON-RPC code of a request the agent cannot take as asked; OpenCode answers a session it does not have with it. */
 const INVALID_PARAMS_CODE = -32602;
@@ -129,6 +131,35 @@ function toolsCalledBy(title: string, rawInput: unknown): string | null {
   const code = title === "execute" ? (rawInput as { code?: unknown } | null | undefined)?.code : null;
   const names = typeof code === "string" ? code.match(/aideos_[a-z_]+/g) : null;
   return names ? [...new Set(names)].join(", ") : null;
+}
+
+// Extracts a short plain-text excerpt from an ACP tool call's rawOutput or content blocks.
+function extractAcpToolOutput(rawOutput: unknown, content: unknown): string | undefined {
+  if (typeof rawOutput === "string" && rawOutput.trim()) return rawOutput.trim().slice(0, TOOL_OUTPUT_KEEP);
+  if (Array.isArray(content)) {
+    const parts: string[] = [];
+    for (const item of content) {
+      if (!item || typeof item !== "object") continue;
+      const block = (item as { content?: unknown }).content;
+      if (block && typeof block === "object" && (block as { type?: unknown }).type === "text" && typeof (block as { text?: unknown }).text === "string") {
+        parts.push((block as { text: string }).text);
+      }
+    }
+    if (parts.length > 0) return parts.join("\n").trim().slice(0, TOOL_OUTPUT_KEEP) || undefined;
+  }
+  if (rawOutput && typeof rawOutput === "object") {
+    try {
+      return JSON.stringify(rawOutput).slice(0, TOOL_OUTPUT_KEEP) || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+// Returns rawInput when it is a plain object, else undefined.
+function objectInput(rawInput: unknown): Record<string, unknown> | undefined {
+  return rawInput && typeof rawInput === "object" && !Array.isArray(rawInput) ? (rawInput as Record<string, unknown>) : undefined;
 }
 
 /** What an agent is told after a refused shell command, and how often in one run. */
@@ -257,6 +288,12 @@ export const acpDriver: AgentDriver = {
     const handleUpdate = ({ update }: SessionNotification): void => {
       touch();
       switch (update.sessionUpdate) {
+        case "agent_thought_chunk": {
+          if (update.content.type !== "text" || !update.content.text) return;
+          if (update.content.text.trim()) stoppedAtRefusal = false;
+          onEvent({ type: "thought", text: update.content.text, kind: options.agent === "agy" ? "summary" : "full" });
+          return;
+        }
         case "agent_message_chunk": {
           if (update.content.type !== "text") return;
           const id = update.messageId ?? message.id;
@@ -273,7 +310,18 @@ export const acpDriver: AgentDriver = {
           const title = toolsCalledBy(said, update.rawInput) ?? (said === "execute" && known ? known : said);
           if (!toolTitles.has(update.toolCallId)) stoppedAtRefusal = false;
           toolTitles.set(update.toolCallId, title);
-          onEvent({ type: "tool", id: update.toolCallId, title, status: update.status ?? "pending" });
+          const rawStatus = update.status ?? "pending";
+          const input = objectInput(update.rawInput);
+          const output = rawStatus === "completed" || rawStatus === "failed" ? extractAcpToolOutput(update.rawOutput, update.content) : undefined;
+          const status = rawStatus === "completed" && isToolResultError(output, update.rawOutput) ? "failed" : rawStatus;
+          onEvent({
+            type: "tool",
+            id: update.toolCallId,
+            title,
+            status,
+            ...(input ? { input } : {}),
+            ...(output ? { output } : {}),
+          });
           return;
         }
         default:

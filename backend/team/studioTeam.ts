@@ -7,8 +7,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { deliveryTimeline } from "../../src/dl/delivery";
+import { liveActivity } from "../agentBridge/liveActivity";
 import { connectionManager } from "../agentRun/connections";
-import { CONNECTION_LABEL, type AgentId } from "../agentRun/connectionTypes";
+import { CONNECTION_LABEL, type AgentId, type Job } from "../agentRun/connectionTypes";
 import { agentRunner, RUN_LIMITS } from "../agentRun/runner";
 import { runSeat } from "../agentRun/seatRun";
 import { environment } from "../env";
@@ -37,6 +38,46 @@ let autoVoiceSynthesizer: TeamRunnerDeps["synthesizeVoice"];
 export function setAutoVoiceSynthesizer(fn: TeamRunnerDeps["synthesizeVoice"]): void {
   autoVoiceSynthesizer = fn;
 }
+
+const workMeta = new Map<string, { filmId: string; wishId: string; job: Job; solo: boolean }>();
+
+// Wraps runSeat to feed every team or solo worker's live thinking and command events into liveActivity without changing teamRunner.ts.
+const observedRunSeat: typeof runSeat = async (options, onEvent, onNote, signal) => {
+  let workId: string | null;
+  try {
+    workId = new URL(options.mcpUrl).searchParams.get("work");
+  } catch {
+    workId = null;
+  }
+  const meta = workId ? workMeta.get(workId) : undefined;
+  if (meta && workId) {
+    liveActivity.startRun({
+      filmId: meta.filmId,
+      runId: workId,
+      wishId: meta.wishId,
+      agent: options.agent,
+      model: options.model,
+      effort: options.effort,
+      ...(meta.solo ? {} : { job: meta.job }),
+    });
+  }
+  let ok = false;
+  try {
+    const outcome = await runSeat(
+      options,
+      (event) => {
+        if (meta && workId) liveActivity.recordEvent(meta.filmId, workId, event);
+        onEvent(event);
+      },
+      onNote,
+      signal,
+    );
+    ok = outcome.ok && !outcome.cancelled;
+    return outcome;
+  } finally {
+    if (meta && workId) liveActivity.endRun(meta.filmId, workId, ok);
+  }
+};
 
 /** The Studio server's team store: until the owner chooses a team, the model they picked does every job of a film. */
 export function teamStore(): TeamStore {
@@ -81,23 +122,30 @@ function filmSeconds(film: string, format: "long" | "reel"): number | undefined 
 
 /** The Studio server's teams at work. */
 export function teamRunner(): TeamRunner {
-  runner ??= new TeamRunner({
-    teams: teamStore(),
-    runSeat,
-    turn: { env: { ...environment }, ...RUN_LIMITS, agyMarkerFile: path.resolve(__dirname, "../../.aideos/agy-global-mcp-cleaned") },
-    toolsUrl: (id) => {
-      const url = agentRunner().mcpUrl();
-      return url && `${url}?work=${encodeURIComponent(id)}`;
-    },
-    refuseSeat,
-    busyWith,
-    prompt: jobPrompt,
-    checkFilm,
-    synthesizeVoice: async (film, shape, voice) => {
-      if (autoVoiceSynthesizer) await autoVoiceSynthesizer(film, shape, voice);
-    },
-    roomShort: (film, format) => lastCheckWaitsSentence(filmSeconds(film, format)),
-  });
+  if (!runner) {
+    runner = new TeamRunner({
+      teams: teamStore(),
+      runSeat: observedRunSeat,
+      turn: { env: { ...environment }, ...RUN_LIMITS, agyMarkerFile: path.resolve(__dirname, "../../.aideos/agy-global-mcp-cleaned") },
+      toolsUrl: (id) => {
+        const url = agentRunner().mcpUrl();
+        return url && `${url}?work=${encodeURIComponent(id)}`;
+      },
+      refuseSeat,
+      busyWith,
+      prompt: jobPrompt,
+      checkFilm,
+      synthesizeVoice: async (film, shape, voice) => {
+        if (autoVoiceSynthesizer) await autoVoiceSynthesizer(film, shape, voice);
+      },
+      roomShort: (film, format) => lastCheckWaitsSentence(filmSeconds(film, format)),
+    });
+    runner.listenAll((filmId, works) => {
+      for (const work of works) {
+        workMeta.set(work.id, { filmId, wishId: work.by ?? work.id, job: work.job, solo: work.solo === true });
+      }
+    });
+  }
   return runner;
 }
 
