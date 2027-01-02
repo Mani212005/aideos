@@ -4,6 +4,7 @@
  * Used by: backend/storyboard/storyboardStore.ts, backend/team/storyboardStop.ts, backend/server/routes/storyboard.ts, editor/src/components/storyboard/StoryboardView.tsx, backend/storyboard/storyboard.test.ts.
  */
 
+import { explainError } from "../dl/plainError";
 import type {
   StoryboardFrame,
   StoryboardPlannedScene,
@@ -127,34 +128,9 @@ export function formatOrderRanges(orders: readonly number[]): string {
   return parts.join(", ");
 }
 
-const TECHNICAL_OR_MODEL_NOISE =
-  /\b(aideos_[a-z_]+|zod|schema|stack|exception|typeerror|syntaxerror|enoent|eacces|http\s+\d{3}|clobbering|wave\s+\d+|i'll|i will|let me|json|viewbox|svg)\b|[{}[\]<>`]|\/[a-z0-9_.-]+\/[a-z0-9_.-]+/i;
-
-/** Turns any raw model note, timeout, or schema error into one short plain sentence. */
+/** Turns any raw model note, timeout, or check failure into the same plain sentence used across chat and team cards. */
 export function plainStoryboardError(raw?: string): string {
-  const cleaned = (raw ?? "").trim();
-  if (!cleaned) return "Drawing stopped before all pictures were finished.";
-
-  const lower = cleaned.toLowerCase();
-  if (lower.includes("studio was closed") || lower.includes("studio was restarted") || lower.includes("studio closed")) {
-    return "The Studio closed before drawing finished.";
-  }
-  if (lower.includes("enospc") || lower.includes("disk") && (lower.includes("full") || lower.includes("space") || lower.includes("room"))) {
-    return "The disk ran out of space before drawing finished.";
-  }
-  if (lower.includes("time limit") || lower.includes("timed out") || lower.includes("timeout") || lower.includes("went silent") || lower.includes("stopped responding")) {
-    return "The maker stopped responding before drawing finished.";
-  }
-  if (lower.includes("allowance") || lower.includes("quota") || lower.includes("rate limit") || lower.includes("credit") || lower.includes("signed out") || lower.includes("no maker") || lower.includes("not connected") || lower.includes("not ticked")) {
-    return "The maker could not keep going right now.";
-  }
-  if (lower.includes("stopped") || lower.includes("cancelled") || lower.includes("canceled") || lower.includes("aborted")) {
-    return "Drawing was stopped before all pictures were finished.";
-  }
-  if (cleaned.includes("\n") || cleaned.length > 140 || TECHNICAL_OR_MODEL_NOISE.test(cleaned)) {
-    return "Drawing stopped before all pictures were finished.";
-  }
-  return cleaned.endsWith(".") || cleaned.endsWith("!") || cleaned.endsWith("?") ? cleaned : `${cleaned}.`;
+  return explainError(raw, { kind: "storyboard" }).whatHappened;
 }
 
 /** How long a drawing/revising pass can go without saving a picture before warning the owner plainly. */

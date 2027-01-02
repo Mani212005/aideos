@@ -18,6 +18,7 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { taskQueue } from "../agentBridge/taskQueue";
+import { openRunLogSession } from "../agentBridge/runLog";
 import { assertAiAllowed } from "../noAiGuard";
 import { traceBus, type TraceStatus } from "../agentBridge/traceBus";
 import { connectionManager } from "./connections";
@@ -402,12 +403,29 @@ export class AgentRunner {
       };
       // With the team at work the task may have to wait here for one of its agents to end; what the owner writes themselves goes first.
       const freeSlot = await takeProgramSlot(current.abort.signal, { first: Boolean(chat), onWait: () => hear({ type: "note", text: WAITING_FOR_PLACE }) });
+      const runLog = openRunLogSession({
+        film: task.filmId,
+        runId: task.id,
+        wishId: task.id,
+        source: chat ? "chat" : "task",
+        agent: choice.agent,
+        model: choice.model,
+        effort: choice.effort,
+        timeoutMs: this.timeoutMs,
+        idleTimeoutMs: this.idleTimeoutMs,
+      });
+      const hearWithLog = (event: RunEvent): void => {
+        runLog.onEvent(event);
+        hear(event);
+      };
       const ran = await runSeat(
         { agent: choice.agent, prompt: begun?.prompt ?? task.prompt, mcpUrl, scratch: begun?.folder ?? scratch!, onWorkDir: (dir) => { if (this.current === current) current.workDir = dir; }, model: choice.model, effort: choice.effort, ...(begun ? { conversation: { session: begun.session } } : {}), env: this.env, timeoutMs: this.timeoutMs, killGraceMs: this.killGraceMs, cancelWaitMs: this.cancelWaitMs, idleTimeoutMs: this.idleTimeoutMs, agyMarkerFile: path.join(path.dirname(this.file), "agy-global-mcp-cleaned") },
-        hear,
+        hearWithLog,
         (note) => this.record(note),
         current.abort.signal,
       ).finally(freeSlot);
+      if (ran.sessionLost) runLog.recordRetry("The maker lost this session and will start a fresh one.");
+      runLog.finish(ran);
       trace.finish(ran.stop);
       const { ok, cancelled } = ran;
       answer = ran.output.trim();

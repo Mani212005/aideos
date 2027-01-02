@@ -11,12 +11,32 @@
 import type { ClaudeAuthMode, ConnectionAllowance, ConnectionModel, RunStop, TokenUsage } from "./connectionTypes";
 import type { RunAgent } from "./agents";
 
+/** Token counts reported by a maker for a turn, when available. */
+export interface RunTokens {
+  inputTokens?: number;
+  outputTokens?: number;
+  thinkingTokens?: number;
+  cachedTokens?: number;
+  totalTokens?: number;
+}
+
 /** Something the agent did while it ran, in the terms the studio shows. */
 export type RunEvent =
   | { type: "text"; text: string }
-  | { type: "tool"; id: string; title: string; status: "pending" | "in_progress" | "completed" | "failed"; input?: Record<string, unknown> }
+  /** Internal thinking or reasoning summary streamed by the maker's official interface. */
+  | { type: "thought"; text: string; kind?: "summary" | "full" }
+  | {
+      type: "tool";
+      id: string;
+      title: string;
+      status: "pending" | "in_progress" | "completed" | "failed";
+      input?: Record<string, unknown>;
+      /** Bounded excerpt of the tool's real answer or error when the call finishes. */
+      output?: string;
+    }
   | { type: "blocked"; title: string }
   | { type: "note"; text: string }
+  | { type: "tokens"; tokens: RunTokens }
   /** The id the agent gives this conversation, so a later message can continue it. */
   | { type: "session"; id: string }
   /** Official cumulative token usage reported so far for this turn (replaces any earlier snapshot from the same turn). */
@@ -46,6 +66,8 @@ export interface RunOutcome {
   sessionModels?: ConnectionModel[];
   /** Official token usage reported by the maker for this turn, when available. */
   usage?: TokenUsage;
+  /** Token usage reported by the maker for this run, when available. */
+  tokens?: RunTokens;
 }
 
 /** What one run needs. */

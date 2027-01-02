@@ -6,6 +6,7 @@
 
 import { Fragment, useState, type ReactNode } from "react";
 import { Check, Play, RotateCcw, Square, Undo2, X } from "lucide-react";
+import { activeCommandLabel, type FilmLiveActivity } from "../../../../backend/agentBridge/liveActivityTypes";
 import type { AgentId, Connection, Job, TokenUsage } from "../../../../backend/agentRun/connectionTypes";
 import { JOB_LABEL, JOBS, type Work } from "../../../../backend/team/types";
 import { useElapsed } from "../../state/useElapsed";
@@ -13,8 +14,11 @@ import { isOpen, type Wish } from "../../state/useFilmTeam";
 import { AnswerText } from "../chat/AnswerText";
 import { CopyButton } from "../chat/CopyButton";
 import { answerCopyText } from "../chat/copyText";
+import { PlainErrorBox } from "../chat/PlainErrorBox";
+import { plainErrorSummary } from "../chat/plainError";
 import { Goldfish, GoldfishMini } from "../Goldfish";
-import { Button, Note, cn } from "../ui";
+import { Button, cn } from "../ui";
+import { LiveActivityFeed } from "./LiveActivityFeed";
 import { TakeRecording } from "./TakeRecording";
 import { SeatTag } from "./TeamButton";
 import { formatTokenUsage, sumTokenUsage } from "./teamModels";
@@ -23,6 +27,8 @@ import { formatTimecode } from "../../utils/time";
 export interface TeamCardProps {
   filmId: string;
   wish: Wish;
+  /** Live thinking and command stream for this film, shown directly inside the open/latest work card. */
+  activity?: FilmLiveActivity | null;
   /** False for an older wish, which shows only what came of it. */
   whole: boolean;
   /** True while something of the film is being changed, so nothing can be taken back. */
@@ -67,13 +73,13 @@ function wordsOf(work: Work): string {
     case "waiting": return work.now ?? "Starts soon";
     case "needs_you": return "Waits for you";
     case "stopped": return "Stopped";
-    case "failed": return `Did not work. ${work.result?.split("\n")[0] ?? ""}`;
+    case "failed": return plainErrorSummary(work.result);
     default: return (work.state === "done" ? work.change?.title : undefined) ?? work.result?.split("\n")[0] ?? "Done";
   }
 }
 
 /** The team on one wish. */
-export function TeamCard({ filmId, wish, whole, busy, shownElsewhereWorkIds, filmUsage, connections = [], onAnswer, onAgree, onStop, onUndo, onWatch, onInstead, onAgain, onWords, onRecord, onExport }: TeamCardProps) {
+export function TeamCard({ filmId, wish, activity = null, whole, busy, shownElsewhereWorkIds, filmUsage, connections = [], onAnswer, onAgree, onStop, onUndo, onWatch, onInstead, onAgain, onWords, onRecord, onExport }: TeamCardProps) {
   const { lead, jobs } = wish, all = [lead, ...jobs], open = isOpen(lead);
   const wishUsage = sumTokenUsage(all.map((work) => work.usage));
   const totalFilmUsage = filmUsage ?? wishUsage;
@@ -85,15 +91,18 @@ export function TeamCard({ filmId, wish, whole, busy, shownElsewhereWorkIds, fil
   const asks = allAsks.filter(({ id }) => !shownElsewhere?.has(id));
   const stuck = all.filter(({ id, state, alternatives }) => state === "waiting" && alternatives && !shownElsewhere?.has(id));
   const atWork = [...jobs, lead].find(({ state }) => state === "working");
+  const liveStepTitle = open ? activeCommandLabel(activity, lead.id) : null;
   // Only counts once nobody is at work any more: until then the Lead may still give the job again.
   const missing = notDone(wish), short = missing !== "" && (lead.state === "done" || allAsks[0]?.readyToExport === true) && !taken;
   const title = short ? "Not finished" : allAsks.length ? (allAsks[0].readyToExport ? "Your film is ready" : "Your turn")
-    : atWork ? atWork.now ?? "Thinking"
+    : liveStepTitle ?? (atWork ? atWork.now ?? "Thinking"
       : open ? lead.now ?? "Starts soon"
-        : taken ? "Taken back" : lead.state === "done" ? "Done" : lead.state === "stopped" ? "Stopped" : "This did not work";
+        : taken ? "Taken back" : lead.state === "done" ? "Done" : lead.state === "stopped" ? "Stopped" : "This did not work");
   // The Lead alone has answered a question; there is no team to show. A solo worker that changed or checked the film keeps its card.
   const solo = lead.solo === true && jobs.length === 0;
   const talked = !open && jobs.length === 0 && lead.state === "done" && !(solo && (lead.change || lead.readyToExport || lead.check));
+  // When the plain error box renders below the card, it owns the single Go on button so the action is never duplicated.
+  const hasErrorBox = !open && lead.state === "failed" && Boolean(lead.result);
   return (
     <>
       {talked ? null : (
@@ -121,7 +130,7 @@ export function TeamCard({ filmId, wish, whole, busy, shownElsewhereWorkIds, fil
               ) : null}
             </div>
             {open && !allAsks[0]?.readyToExport ? <Button size="sm" onClick={() => onStop(lead)}><Square className="h-3 w-3" aria-hidden /> {solo ? "Stop" : "Stop all"}</Button> : null}
-            {whole && (short || (!open && lead.state !== "done")) ? <Button size="sm" onClick={() => onAgain(short ? missing : "")} disabled={busy}><RotateCcw className="h-3 w-3" aria-hidden /> Go on</Button> : null}
+            {whole && !hasErrorBox && (short || (!open && lead.state !== "done")) ? <Button size="sm" onClick={() => onAgain(short ? missing : "")} disabled={busy}><RotateCcw className="h-3 w-3" aria-hidden /> Go on</Button> : null}
             {!open ? <Result work={lead} busy={busy} onWatch={onWatch} onUndo={onUndo} /> : null}
           </div>
           {whole ? (
@@ -135,6 +144,14 @@ export function TeamCard({ filmId, wish, whole, busy, shownElsewhereWorkIds, fil
                 })
               )}
             </ul>
+          ) : null}
+          {whole ? (
+            <LiveActivityFeed
+              activity={activity}
+              wishId={lead.id}
+              active={open && allAsks.length === 0}
+              showJob={!solo && jobs.length > 0}
+            />
           ) : null}
         </section>
       )}
@@ -185,10 +202,21 @@ export function TeamCard({ filmId, wish, whole, busy, shownElsewhereWorkIds, fil
         );
       })}
       {!open && lead.result ? lead.state === "failed" ? (
-        <Note tone="danger" className="group/copy relative pr-9">
-          {lead.result}
-          <CopyButton text={lead.result} label="Copy the error" always className="right-1.5 top-1.5" />
-        </Note>
+        <PlainErrorBox
+          raw={lead.result}
+          context={{
+            kind: "team",
+            hasChanges: Boolean(lead.change) || jobs.some((job) => Boolean(job.change)),
+            retryLabel: whole ? "Go on" : null,
+          }}
+          actions={
+            whole ? (
+              <Button size="xs" tone="primary" onClick={() => onAgain(short ? missing : "")} disabled={busy}>
+                <RotateCcw className="h-3 w-3" aria-hidden /> Go on
+              </Button>
+            ) : undefined
+          }
+        />
       ) : (
         <div className="group/copy relative pr-7">
           <AnswerText answer={lead.result} className="text-ink" />

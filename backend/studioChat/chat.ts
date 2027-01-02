@@ -8,6 +8,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { liveActivity } from "../agentBridge/liveActivity";
 import { agentRunner, type AgentRunner, type RunConversation } from "../agentRun/runner";
 import { addTokenUsage, AGENT_PAINTS, CONNECTION_LABEL, type RunResult, type TokenUsage } from "../agentRun/connectionTypes";
 import { voiceErrorInWords } from "../narrationCleanup";
@@ -207,6 +208,15 @@ function enqueue(filmId: string, messageId: string, runner: AgentRunner, retryPr
       const replacedRules = session !== undefined && conversation.session?.rulesHash !== rulesHash;
       const hasWords = { full: Boolean(readScriptText(wordsDir(filmId, "full")).trim()), short: Boolean(shortScriptNow(filmFolder(filmId), filmId).script.trim()) };
       live = { filmId, messageId, doing: "Thinking", said: "", agent, rulesHash, scripts: {}, writes: new AgentWrites(filmId, unbuiltOfChat(filmId)), ...(message.usage ? { usageBeforeTurn: message.usage, usage: message.usage } : {}) };
+      const seated = runner.chatAgent(agent);
+      liveActivity.startRun({
+        filmId,
+        runId: messageId,
+        wishId: messageId,
+        agent,
+        model: seated?.model,
+        effort: seated?.effort,
+      });
       update(filmId, messageId, { state: "working", startedAt: new Date().toISOString(), agentLabel: CONNECTION_LABEL[agent] });
       return {
         prompt: retryPrompt
@@ -227,6 +237,7 @@ function enqueue(filmId: string, messageId: string, runner: AgentRunner, retryPr
 // Keeps what the agent says and does for the panel.
 function hear(event: RunEvent): void {
   if (!live) return;
+  liveActivity.recordEvent(live.filmId, live.messageId, event);
   if (event.type === "note") {
     if (event.text.startsWith(WAITING_FOR_PLACE)) live.doing = event.text;
     return;
@@ -249,6 +260,7 @@ function hear(event: RunEvent): void {
 function finish(filmId: string, messageId: string, runner: AgentRunner, result: RunResult, answer: string): void {
   const run = live?.messageId === messageId ? live : null;
   live = null;
+  liveActivity.endRun(filmId, messageId, result.ok && !result.cancelled);
   try {
     run?.writes.end();
     const conversation = readConversation(filmId);
@@ -692,5 +704,6 @@ export function clearChat(filmId: string): void {
   for (const { spoken } of readConversation(filmId).messages) if (spoken?.state === "recording") stopWaiting(filmId, spoken);
   // The comments stay when the conversation goes.
   settleComments(filmId, viewChat(filmId).messages);
+  liveActivity.clear(filmId);
   forgetChat(filmId);
 }

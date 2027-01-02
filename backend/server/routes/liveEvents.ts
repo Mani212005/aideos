@@ -5,6 +5,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { liveActivity } from "../../agentBridge/liveActivity";
 import { traceBus } from "../../agentBridge/traceBus";
 import { testSwimRunner, type TestSwimRunner } from "../../filmCheck/testSwimRunner";
 import { teamRunner } from "../../team/studioTeam";
@@ -79,6 +80,7 @@ export function handleLiveEventsRoute(
   // Team work and saved versions belong strictly to the owner's local Studio (matches their 403 boundary on hosted Studio).
   if (local) {
     unsubs.push((deps.team ?? teamRunner)().listenAll((filmId, work) => writeEvent("team_work", { filmId, work })));
+    unsubs.push(liveActivity.subscribeAll((activity) => writeEvent("live_activity", activity)));
     unsubs.push(traceBus.onVersionsChange((change) => writeEvent("versions_changed", change)));
     unsubs.push(traceBus.onStoryboardChange((change) => writeEvent("storyboard_updated", change)));
   }

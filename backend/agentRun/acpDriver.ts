@@ -36,13 +36,15 @@ import {
   type RunStop,
   type TokenUsage,
 } from "./connectionTypes";
-import type { AgentDriver, DriverRunOptions, RunEvent, RunOutcome } from "./driver";
+import type { AgentDriver, DriverRunOptions, RunEvent, RunOutcome, RunTokens } from "./driver";
 import { writeLaunchConfig } from "./launchConfig";
 import { acpLaunchFor, isOlderThan, type AcpLaunch } from "./launchTable";
 import { signalGroup, signalTree, tail, trackAgentStop } from "./processGroup";
+import { isToolResultError } from "./toolResultError";
 
 const STDERR_KEEP = 4096;
 const OUTPUT_KEEP = 4000;
+const TOOL_OUTPUT_KEEP = 2000;
 const VERSION_TIMEOUT_MS = 10 * 1000;
 /** The JSON-RPC code of a request the agent cannot take as asked; OpenCode answers a session it does not have with it. */
 const INVALID_PARAMS_CODE = -32602;
@@ -187,6 +189,35 @@ function parseAcpUsageUpdate(update: unknown): TokenUsage | undefined {
   return used !== undefined && used > 0 ? { total: used } : undefined;
 }
 
+// Extracts a short plain-text excerpt from an ACP tool call's rawOutput or content blocks.
+function extractAcpToolOutput(rawOutput: unknown, content: unknown): string | undefined {
+  if (typeof rawOutput === "string" && rawOutput.trim()) return rawOutput.trim().slice(0, TOOL_OUTPUT_KEEP);
+  if (Array.isArray(content)) {
+    const parts: string[] = [];
+    for (const item of content) {
+      if (!item || typeof item !== "object") continue;
+      const block = (item as { content?: unknown }).content;
+      if (block && typeof block === "object" && (block as { type?: unknown }).type === "text" && typeof (block as { text?: unknown }).text === "string") {
+        parts.push((block as { text: string }).text);
+      }
+    }
+    if (parts.length > 0) return parts.join("\n").trim().slice(0, TOOL_OUTPUT_KEEP) || undefined;
+  }
+  if (rawOutput && typeof rawOutput === "object") {
+    try {
+      return JSON.stringify(rawOutput).slice(0, TOOL_OUTPUT_KEEP) || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+// Returns rawInput when it is a plain object, else undefined.
+function objectInput(rawInput: unknown): Record<string, unknown> | undefined {
+  return rawInput && typeof rawInput === "object" && !Array.isArray(rawInput) ? (rawInput as Record<string, unknown>) : undefined;
+}
+
 /** What an agent is told after a refused shell command, and how often in one run. */
 const SHELL_REFUSED = "Your shell is not available, so that command did not run. Use only the aideos tools. Go on with the task until it is done, and answer in words.";
 const MAX_REFUSALS_EXPLAINED = 3;
@@ -247,6 +278,7 @@ export const acpDriver: AgentDriver = {
     let priorPromptsUsage: TokenUsage | undefined;
     let currentPromptUsage: TokenUsage | undefined;
     const totalUsage = (): TokenUsage | undefined => addTokenUsage(priorPromptsUsage, currentPromptUsage);
+    let tokens: RunTokens | undefined;
     const timers: { overall?: ReturnType<typeof setTimeout>; idle?: ReturnType<typeof setTimeout>; cancelWait?: ReturnType<typeof setTimeout>; escalation?: ReturnType<typeof setTimeout> } = {};
     const toolTitles = new Map<string, string>();
     let ctxRef: acp.ClientContext | null = null;
@@ -316,6 +348,12 @@ export const acpDriver: AgentDriver = {
     const handleUpdate = ({ update }: SessionNotification): void => {
       touch();
       switch (update.sessionUpdate) {
+        case "agent_thought_chunk": {
+          if (update.content.type !== "text" || !update.content.text) return;
+          if (update.content.text.trim()) stoppedAtRefusal = false;
+          onEvent({ type: "thought", text: update.content.text, kind: options.agent === "agy" ? "summary" : "full" });
+          return;
+        }
         case "agent_message_chunk": {
           if (update.content.type !== "text") return;
           const id = update.messageId ?? message.id;
@@ -332,10 +370,25 @@ export const acpDriver: AgentDriver = {
           const title = toolsCalledBy(said, update.rawInput) ?? (said === "execute" && known ? known : said);
           if (!toolTitles.has(update.toolCallId)) stoppedAtRefusal = false;
           toolTitles.set(update.toolCallId, title);
-          onEvent({ type: "tool", id: update.toolCallId, title, status: update.status ?? "pending" });
+          const rawStatus = update.status ?? "pending";
+          const input = objectInput(update.rawInput);
+          const output = rawStatus === "completed" || rawStatus === "failed" ? extractAcpToolOutput(update.rawOutput, update.content) : undefined;
+          const status = rawStatus === "completed" && isToolResultError(output, update.rawOutput) ? "failed" : rawStatus;
+          onEvent({
+            type: "tool",
+            id: update.toolCallId,
+            title,
+            status,
+            ...(input ? { input } : {}),
+            ...(output ? { output } : {}),
+          });
           return;
         }
         case "usage_update": {
+          if (typeof update.used === "number" && Number.isFinite(update.used)) {
+            tokens = { ...tokens, totalTokens: update.used };
+            onEvent({ type: "tokens", tokens: { totalTokens: update.used } });
+          }
           const parsed = parseAcpUsageUpdate(update);
           if (parsed) {
             currentPromptUsage = parsed;
@@ -480,8 +533,8 @@ export const acpDriver: AgentDriver = {
         }
         // An agent that ran out of allowance may end the turn as if it had answered, with its notice as the last message.
         const notice = stop === "end_turn" ? quotaNoticeIn(launch, message.text) : null;
-        if (notice) return { ok: false, stop: "error", exitCode: null, output: message.text, errorText: notice, ...(actualModel ? { actualModel } : {}), ...(sessionModels ? { sessionModels } : {}), ...(usage ? { usage } : {}) };
-        return { ok: stop === "end_turn", stop, exitCode: null, output: message.text, ...(actualModel ? { actualModel } : {}), ...(sessionModels ? { sessionModels } : {}), ...(usage ? { usage } : {}) };
+        if (notice) return { ok: false, stop: "error", exitCode: null, output: message.text, errorText: notice, ...(actualModel ? { actualModel } : {}), ...(sessionModels ? { sessionModels } : {}), ...(usage ? { usage } : {}), ...(tokens ? { tokens } : {}) };
+        return { ok: stop === "end_turn", stop, exitCode: null, output: message.text, ...(actualModel ? { actualModel } : {}), ...(sessionModels ? { sessionModels } : {}), ...(usage ? { usage } : {}), ...(tokens ? { tokens } : {}) };
       });
     } catch (error) {
       const failure = error instanceof Error ? error.message : String(error);

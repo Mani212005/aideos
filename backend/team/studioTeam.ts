@@ -7,8 +7,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { deliveryTimeline } from "../../src/dl/delivery";
+import { liveActivity } from "../agentBridge/liveActivity";
+import { openRunLogSession } from "../agentBridge/runLog";
 import { connectionManager } from "../agentRun/connections";
-import { CONNECTION_LABEL, type AgentId } from "../agentRun/connectionTypes";
+import { CONNECTION_LABEL, type AgentId, type Job } from "../agentRun/connectionTypes";
 import { agentRunner, RUN_LIMITS } from "../agentRun/runner";
 import { runSeat } from "../agentRun/seatRun";
 import { environment } from "../env";
@@ -31,6 +33,72 @@ const CHECKERS: AgentId[] = ["agy", "claude", "codex"];
 
 let store: TeamStore | null = null;
 let runner: TeamRunner | null = null;
+const workMeta = new Map<string, { filmId: string; wishId: string; job: Job; solo: boolean }>();
+
+// One wrapper around runSeat that feeds every team or solo worker's live view and lasting JSONL run log without changing teamRunner.ts.
+const observedRunSeat: typeof runSeat = async (options, onEvent, onNote, signal) => {
+  let workId: string | null;
+  try {
+    workId = new URL(options.mcpUrl).searchParams.get("work");
+  } catch {
+    workId = null;
+  }
+  const meta = workId ? workMeta.get(workId) : undefined;
+  const session =
+    meta && workId
+      ? openRunLogSession({
+          film: meta.filmId,
+          runId: workId,
+          wishId: meta.wishId,
+          job: meta.job,
+          source: "team",
+          agent: options.agent,
+          model: options.model,
+          effort: options.effort,
+          timeoutMs: options.timeoutMs,
+          idleTimeoutMs: options.idleTimeoutMs,
+        })
+      : null;
+  if (meta && workId) {
+    liveActivity.startRun({
+      filmId: meta.filmId,
+      runId: workId,
+      wishId: meta.wishId,
+      agent: options.agent,
+      model: options.model,
+      effort: options.effort,
+      ...(meta.solo ? {} : { job: meta.job }),
+    });
+  }
+  let ok = false;
+  try {
+    const outcome = await runSeat(
+      options,
+      (event) => {
+        if (meta && workId) liveActivity.recordEvent(meta.filmId, workId, event);
+        session?.onEvent(event);
+        onEvent(event);
+      },
+      onNote,
+      signal,
+    );
+    ok = outcome.ok && !outcome.cancelled;
+    if (outcome.sessionLost) session?.recordRetry("The maker lost this session and will restart it.");
+    session?.finish(outcome);
+    return outcome;
+  } catch (error) {
+    session?.finish({
+      ok: false,
+      stop: "error",
+      exitCode: null,
+      output: "",
+      errorText: error instanceof Error ? error.message : String(error),
+    });
+    throw error;
+  } finally {
+    if (meta && workId) liveActivity.endRun(meta.filmId, workId, ok);
+  }
+};
 
 /** The Studio server's team store: until the owner chooses a team, the model they picked does every job of a film. */
 export function teamStore(): TeamStore {
@@ -75,20 +143,27 @@ function filmSeconds(film: string, format: "long" | "reel"): number | undefined 
 
 /** The Studio server's teams at work. */
 export function teamRunner(): TeamRunner {
-  runner ??= new TeamRunner({
-    teams: teamStore(),
-    runSeat,
-    turn: { env: { ...environment }, ...RUN_LIMITS, agyMarkerFile: path.resolve(__dirname, "../../.aideos/agy-global-mcp-cleaned") },
-    toolsUrl: (id) => {
-      const url = agentRunner().mcpUrl();
-      return url && `${url}?work=${encodeURIComponent(id)}`;
-    },
-    refuseSeat,
-    busyWith,
-    prompt: jobPrompt,
-    checkFilm,
-    roomShort: (film, format) => lastCheckWaitsSentence(filmSeconds(film, format)),
-  });
+  if (!runner) {
+    runner = new TeamRunner({
+      teams: teamStore(),
+      runSeat: observedRunSeat,
+      turn: { env: { ...environment }, ...RUN_LIMITS, agyMarkerFile: path.resolve(__dirname, "../../.aideos/agy-global-mcp-cleaned") },
+      toolsUrl: (id) => {
+        const url = agentRunner().mcpUrl();
+        return url && `${url}?work=${encodeURIComponent(id)}`;
+      },
+      refuseSeat,
+      busyWith,
+      prompt: jobPrompt,
+      checkFilm,
+      roomShort: (film, format) => lastCheckWaitsSentence(filmSeconds(film, format)),
+    });
+    runner.listenAll((filmId, works) => {
+      for (const work of works) {
+        workMeta.set(work.id, { filmId, wishId: work.by ?? work.id, job: work.job, solo: work.solo === true });
+      }
+    });
+  }
   return runner;
 }
 

@@ -449,6 +449,7 @@ export const COMMAND_GROUPS: readonly CommandGroupEntry[] = [
   { id: "trash", commands: ["delete", "restore", "deleted"], load: async () => (await import("./pipeline/filmTrashCli")).registerFilmTrashCommands },
   { id: "toolbox", commands: ["toolbox"], load: async () => (await import("./toolbox/cli")).registerToolboxCommand },
   { id: "vision", commands: ["vision"], load: async () => (await import("./vision/cli")).registerVisionCommand },
+  { id: "runs", commands: ["runs"], load: async () => (await import("./agentBridge/runLogCli")).registerRunLogCommand },
 ];
 
 const COMMAND_TO_GROUP = new Map<string, CommandGroupEntry>();

@@ -8,8 +8,9 @@ import { createInterface } from "node:readline";
 import { agentEnvironment } from "./agents";
 import { parseCodexRateLimits } from "./connectionProbes";
 import { hasTokenUsage, type RunStop, type TokenUsage } from "./connectionTypes";
-import type { AgentDriver, RunOutcome } from "./driver";
+import type { AgentDriver, RunOutcome, RunTokens } from "./driver";
 import { signalTree, tail, trackAgentStop } from "./processGroup";
+import { isToolResultError } from "./toolResultError";
 
 interface Item {
   id: string;
@@ -17,6 +18,10 @@ interface Item {
   server?: string;
   tool?: string;
   arguments?: Record<string, unknown>;
+  result?: { content?: unknown; structuredContent?: unknown; isError?: boolean };
+  error?: { message?: string };
+  summary?: Array<string | { text?: string }>;
+  content?: Array<string | { text?: string }>;
   status?: string;
   text?: string;
 }
@@ -38,6 +43,7 @@ interface Packet {
     turnId?: string;
     delta?: string;
     itemId?: string;
+    summaryIndex?: number;
     item?: Item;
     turn?: { status: string; error?: { message: string } };
     rateLimits?: { primary?: RateWindow; secondary?: RateWindow };
@@ -51,6 +57,8 @@ interface Packet {
   };
   error?: { message: string };
 }
+
+const TOOL_OUTPUT_KEEP = 2000;
 
 interface RateWindow { usedPercent: number; windowDurationMins?: number | null; resetsAt?: number | null }
 
@@ -102,6 +110,42 @@ function subtractCodexBreakdown(total: CodexTokenBreakdown, base: CodexTokenBrea
   };
 }
 
+// Extracts a short plain-text excerpt from a Codex mcpToolCall result or error.
+function extractCodexToolOutput(item: Item): string | undefined {
+  if (item.error?.message) return item.error.message.trim().slice(0, TOOL_OUTPUT_KEEP) || undefined;
+  const content = item.result?.content;
+  if (Array.isArray(content)) {
+    const parts = content
+      .map((entry) => {
+        if (typeof entry === "string") return entry;
+        if (entry && typeof entry === "object" && typeof (entry as { text?: unknown }).text === "string") {
+          return (entry as { text: string }).text;
+        }
+        return "";
+      })
+      .filter(Boolean);
+    if (parts.length > 0) return parts.join("\n").trim().slice(0, TOOL_OUTPUT_KEEP) || undefined;
+  }
+  if (item.result?.structuredContent !== undefined) {
+    try {
+      return JSON.stringify(item.result.structuredContent).slice(0, TOOL_OUTPUT_KEEP) || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+// Extracts joined text from a Codex reasoning item's summary or content array.
+function extractReasoningEntries(entries: Array<string | { text?: string }> | undefined): string {
+  if (!Array.isArray(entries)) return "";
+  return entries
+    .map((entry) => (typeof entry === "string" ? entry : entry?.text ?? ""))
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join("\n");
+}
+
 // No command, file edit, external form or permission grant is needed by the film tools.
 function refusal(method: string): object {
   switch (method) {
@@ -134,11 +178,13 @@ export const codexChatDriver: AgentDriver = {
       let refill = "";
       let turnUsage: TokenUsage | undefined;
       let resumedBaseline: CodexTokenBreakdown | null | undefined;
+      let tokens: RunTokens | undefined;
       let stopping: RunStop | undefined;
       let outcome: RunOutcome | undefined;
       let interruptTimer: NodeJS.Timeout | undefined;
       let killTimer: NodeJS.Timeout | undefined;
       const streamed = new Set<string>();
+      const streamedReasoning = new Set<string>();
       // The text of each agent message by id, in the order they began: the last one is the answer, the ones before are progress notes.
       const messages = new Map<string, string>();
       let lastMessage = "";
@@ -161,7 +207,8 @@ export const codexChatDriver: AgentDriver = {
         outcome = { ok: stop === "end_turn", stop, exitCode: null, output: message || answer(),
           ...(sessionLost ? { sessionLost: true } : {}),
           ...(maker && message ? { errorText: message } : {}),
-          ...(turnUsage ? { usage: turnUsage } : {}) };
+          ...(turnUsage ? { usage: turnUsage } : {}),
+          ...(tokens ? { tokens } : {}) };
         child.stdin.end();
         signalTree(child, "SIGTERM");
         killTimer = setTimeout(() => signalTree(child, "SIGKILL"), Math.min(options.killGraceMs, 400));
@@ -240,6 +287,21 @@ export const codexChatDriver: AgentDriver = {
           const reset = Math.max(...windows.map((w) => w && w.usedPercent >= 100 ? w.resetsAt ?? 0 : 0));
           refill = reset > 0 ? new Date(reset * 1000).toISOString() : "";
         }
+        if (method === "thread/tokenUsage/updated" && params?.tokenUsage) {
+          const u = params.tokenUsage.last ?? params.tokenUsage.total;
+          if (u) {
+            const parsed: RunTokens = {};
+            if (typeof u.inputTokens === "number") parsed.inputTokens = u.inputTokens;
+            if (typeof u.outputTokens === "number") parsed.outputTokens = u.outputTokens;
+            if (typeof u.reasoningOutputTokens === "number") parsed.thinkingTokens = u.reasoningOutputTokens;
+            if (typeof u.cachedInputTokens === "number") parsed.cachedTokens = u.cachedInputTokens;
+            if (typeof u.totalTokens === "number") parsed.totalTokens = u.totalTokens;
+            if (Object.keys(parsed).length > 0) {
+              tokens = parsed;
+              emit({ type: "tokens", tokens: parsed });
+            }
+          }
+        }
         if (!params || params.threadId !== threadId || (turnId && params.turnId && params.turnId !== turnId)) return;
         if (method === "thread/tokenUsage/updated" && params.tokenUsage) {
           const { total, last } = params.tokenUsage;
@@ -261,7 +323,16 @@ export const codexChatDriver: AgentDriver = {
           return;
         }
         const item = params.item;
-        if (method === "item/agentMessage/delta" && params.delta) {
+        if (method === "item/reasoning/summaryTextDelta" && params.delta) {
+          streamedReasoning.add(params.itemId ?? "");
+          emit({ type: "thought", text: params.delta, kind: "summary" });
+        } else if (method === "item/reasoning/summaryPartAdded" && (params.summaryIndex ?? 0) > 0) {
+          streamedReasoning.add(params.itemId ?? "");
+          emit({ type: "thought", text: "\n", kind: "summary" });
+        } else if (method === "item/reasoning/textDelta" && params.delta) {
+          streamedReasoning.add(params.itemId ?? "");
+          emit({ type: "thought", text: params.delta, kind: "full" });
+        } else if (method === "item/agentMessage/delta" && params.delta) {
           streamed.add(params.itemId ?? "");
           messages.set(params.itemId ?? "", (messages.get(params.itemId ?? "") ?? "") + params.delta);
           const text = lastMessage && lastMessage !== params.itemId ? "\n" + params.delta : params.delta;
@@ -269,7 +340,12 @@ export const codexChatDriver: AgentDriver = {
           output += text;
           emit({ type: "text", text });
         } else if (item && (method === "item/started" || method === "item/completed")) {
-          if (item.type === "agentMessage" && method === "item/completed" && item.text) {
+          if (item.type === "reasoning" && method === "item/completed" && !streamedReasoning.has(item.id)) {
+            const summaryText = extractReasoningEntries(item.summary);
+            const fullText = extractReasoningEntries(item.content);
+            if (summaryText) emit({ type: "thought", text: summaryText, kind: "summary" });
+            else if (fullText) emit({ type: "thought", text: fullText, kind: "full" });
+          } else if (item.type === "agentMessage" && method === "item/completed" && item.text) {
             // The completed message is the whole text, so it replaces what was gathered from its deltas.
             messages.set(item.id ?? "", item.text);
             if (!streamed.has(item.id)) {
@@ -277,8 +353,18 @@ export const codexChatDriver: AgentDriver = {
               emit({ type: "text", text: item.text });
             }
           } else if (item.type === "mcpToolCall" && item.server === "aideos" && item.tool) {
-            emit({ type: "tool", id: item.id, title: item.tool, input: item.arguments,
-              status: method === "item/started" ? "in_progress" : item.status === "completed" ? "completed" : "failed" });
+            const toolOutput = method === "item/completed" ? extractCodexToolOutput(item) : undefined;
+            const failed =
+              method === "item/completed" &&
+              (item.status !== "completed" || Boolean(item.error) || isToolResultError(toolOutput, item.result));
+            emit({
+              type: "tool",
+              id: item.id,
+              title: item.tool,
+              input: item.arguments,
+              status: method === "item/started" ? "in_progress" : failed ? "failed" : "completed",
+              ...(toolOutput ? { output: toolOutput } : {}),
+            });
           }
         } else if (method === "turn/completed") {
           if (params.turn?.status === "completed") return finish("end_turn");

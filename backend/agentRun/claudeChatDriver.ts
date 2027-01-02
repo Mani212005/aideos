@@ -7,8 +7,9 @@
 import { StringDecoder } from "node:string_decoder";
 import { agentCommand } from "./agents";
 import { addTokenUsage, hasTokenUsage, type ConnectionAllowance, type TokenUsage } from "./connectionTypes";
-import type { AgentDriver, RunEvent, RunOutcome } from "./driver";
+import type { AgentDriver, RunEvent, RunOutcome, RunTokens } from "./driver";
 import { execOnce } from "./oneShotDriver";
+import { isToolResultError } from "./toolResultError";
 
 /** The most of a tool's answer Claude reads at once (tokens): a film's design file is far larger than its default. */
 const TOOL_ANSWER_TOKENS = "60000";
@@ -39,16 +40,27 @@ interface StreamLine {
   rate_limit_info?: ClaudeRateLimitInfo;
   event?: {
     type?: string;
-    delta?: { type?: string; text?: string };
+    delta?: { type?: string; text?: string; thinking?: string };
     message?: { id?: string; usage?: ClaudeUsageRaw };
     usage?: ClaudeUsageRaw;
   };
   message?: {
     id?: string;
     usage?: ClaudeUsageRaw;
-    content?: Array<{ type?: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; is_error?: boolean }>;
+    content?: Array<{
+      type?: string;
+      id?: string;
+      name?: string;
+      thinking?: string;
+      input?: Record<string, unknown>;
+      tool_use_id?: string;
+      content?: unknown;
+      is_error?: boolean;
+    }>;
   };
 }
+
+const TOOL_OUTPUT_KEEP = 2000;
 
 // Finite non-negative integer from an unknown JSON field, or undefined.
 function validCount(value: unknown): number | undefined {
@@ -82,8 +94,7 @@ export function parseClaudeRateLimit(info: unknown): ConnectionAllowance | undef
   const pct = rl.utilization <= 1 ? rl.utilization * 100 : rl.utilization;
   const usedPercent = Math.max(0, Math.min(100, Math.round(pct)));
   const leftPercent = 100 - usedPercent;
-  const typeText = typeof rl.rateLimitType === "string" ? rl.rateLimitType : "";
-  const window: "hours" | "week" = /week|7d|seven_day/i.test(typeText) ? "week" : "hours";
+  const window: "hours" | "week" = /week|7d|seven_day/i.test(typeof rl.rateLimitType === "string" ? rl.rateLimitType : "") ? "week" : "hours";
   let resetsAt: string | undefined;
   if (typeof rl.resetsAt === "number" && Number.isFinite(rl.resetsAt) && rl.resetsAt > 0) {
     const ms = rl.resetsAt > 1e12 ? rl.resetsAt : rl.resetsAt * 1000;
@@ -98,6 +109,37 @@ export function parseClaudeRateLimit(info: unknown): ConnectionAllowance | undef
     ...(resetsAt ? { resetsAt } : {}),
     windows: [{ usedPercent, leftPercent, window, ...(resetsAt ? { resetsAt } : {}) }],
   };
+}
+
+// Extracts a short plain-text excerpt from a Claude tool_result content field (string or content-block list).
+function extractToolOutput(content: unknown): string | undefined {
+  if (typeof content === "string") return content.trim().slice(0, TOOL_OUTPUT_KEEP) || undefined;
+  if (Array.isArray(content)) {
+    const parts = content
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item && typeof item === "object" && typeof (item as { text?: unknown }).text === "string") {
+          return (item as { text: string }).text;
+        }
+        return "";
+      })
+      .filter(Boolean);
+    return parts.join("\n").trim().slice(0, TOOL_OUTPUT_KEEP) || undefined;
+  }
+  return undefined;
+}
+
+// Extracts reported token counts from Claude's result line when present.
+function extractClaudeTokens(usage: ClaudeUsageRaw | undefined): RunTokens | undefined {
+  if (!usage) return undefined;
+  const tokens: RunTokens = {};
+  const input = validCount(usage.input_tokens);
+  const output = validCount(usage.output_tokens);
+  const cached = validCount(usage.cache_read_input_tokens);
+  if (input !== undefined) tokens.inputTokens = input;
+  if (output !== undefined) tokens.outputTokens = output;
+  if (cached !== undefined) tokens.cachedTokens = cached;
+  return Object.keys(tokens).length > 0 ? tokens : undefined;
 }
 
 /** Drives Claude Code for the film chat. */
@@ -118,6 +160,7 @@ export const claudeChatDriver: AgentDriver = {
     const usageByMessage = new Map<string, TokenUsage>();
     let currentMessageId = "";
     let finalUsage: TokenUsage | undefined;
+    let streamedThinking = false;
     const emitLiveUsage = (): void => {
       let sum: TokenUsage | undefined;
       for (const one of usageByMessage.values()) sum = addTokenUsage(sum, one);
@@ -151,11 +194,15 @@ export const claudeChatDriver: AgentDriver = {
         const allowance = parseClaudeRateLimit(said.rate_limit_info);
         if (allowance) onEvent({ type: "allowance", allowance });
       } else if (said.type === "stream_event" && said.event?.type === "message_start") {
+        streamedThinking = false;
         onEvent({ type: "text", text: "\n\n" });
         currentMessageId = said.event.message?.id ?? `msg-${usageByMessage.size + 1}`;
         noteMessageUsage(currentMessageId, said.event.message?.usage);
       } else if (said.type === "stream_event" && said.event?.type === "message_delta") {
         if (currentMessageId) noteMessageUsage(currentMessageId, said.event.usage);
+      } else if (said.type === "stream_event" && said.event?.delta?.type === "thinking_delta" && said.event.delta.thinking) {
+        streamedThinking = true;
+        onEvent({ type: "thought", text: said.event.delta.thinking, kind: "summary" });
       } else if (said.type === "stream_event" && said.event?.delta?.type === "text_delta") {
         onEvent({ type: "text", text: said.event.delta.text ?? "" });
       } else if (said.type === "result") {
@@ -166,9 +213,16 @@ export const claudeChatDriver: AgentDriver = {
           onEvent({ type: "usage", usage: authoritative });
         }
       } else {
-        if (said.type === "assistant" && said.message?.usage) {
-          const id = said.message.id ?? currentMessageId ?? `msg-${usageByMessage.size + 1}`;
-          noteMessageUsage(id, said.message.usage);
+        if (said.type === "assistant") {
+          if (said.message?.usage) {
+            const id = said.message.id ?? currentMessageId ?? `msg-${usageByMessage.size + 1}`;
+            noteMessageUsage(id, said.message.usage);
+          }
+          if (!streamedThinking) {
+            for (const block of said.message?.content ?? []) {
+              if (block.type === "thinking" && block.thinking) onEvent({ type: "thought", text: block.thinking, kind: "summary" });
+            }
+          }
         }
         for (const event of toolEvents(said, titles)) onEvent(event);
       }
@@ -188,6 +242,7 @@ export const claudeChatDriver: AgentDriver = {
     const instead = [...plain, ran.timedOut ? ran.output.split("\n").pop() : ran.stderr.trim()].filter(Boolean).join("\n");
     const errorText = ok || cancelled ? undefined : final?.is_error ? (final.result ?? ran.stderr) : ran.stderr;
     const lost = session && errorText && /no conversation found/i.test(errorText);
+    const tokens = extractClaudeTokens(final?.usage);
     return {
       ...(lost ? { sessionLost: true } : {}),
       ok,
@@ -196,6 +251,7 @@ export const claudeChatDriver: AgentDriver = {
       output: final?.result ?? (ok ? "" : instead),
       ...(errorText ? { errorText } : {}),
       ...(finalUsage ? { usage: finalUsage } : {}),
+      ...(tokens ? { tokens } : {}),
     };
   },
 };
@@ -209,6 +265,10 @@ function toolEvents(line: StreamLine, titles: Map<string, string>): RunEvent[] {
       return [{ type: "tool", id: block.id, title, status: "in_progress", input: block.input }];
     }
     const title = line.type === "user" && block.type === "tool_result" && block.tool_use_id ? titles.get(block.tool_use_id) : undefined;
-    return title ? [{ type: "tool", id: block.tool_use_id!, title, status: block.is_error ? "failed" : "completed" }] : [];
+    const output = title ? extractToolOutput(block.content) : undefined;
+    const failed = Boolean(block.is_error) || isToolResultError(output, block.content);
+    return title
+      ? [{ type: "tool", id: block.tool_use_id!, title, status: failed ? "failed" : "completed", ...(output ? { output } : {}) }]
+      : [];
   });
 }

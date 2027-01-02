@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # File Description: Try an invisible claim against the real effects change and the Cinema inspector split.
+# Stand-in: none
 # Inputs and outputs: Two historical commit ranges -> the actual gate verdicts in the demo terminal.
 # Used by: The recording workflow's smoke run.
 set -eu
