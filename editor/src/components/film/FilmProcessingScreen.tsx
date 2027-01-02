@@ -43,6 +43,7 @@ export interface FilmProcessingScreenProps {
   onStopTeam: (lead: Work) => void;
   onAnswer: (work: Work, text: string) => void;
   onInstead: (job: Job, agent: AgentId, model?: string) => void;
+  onCheckAgain?: (work: Work) => void;
   onConnectMaker: () => void;
   startingTeam: boolean;
   /** Who will do the jobs, shown wherever a button starts them; null until the makers are known. */
@@ -129,6 +130,7 @@ export function FilmProcessingScreen({
   onStopTeam,
   onAnswer,
   onInstead,
+  onCheckAgain,
   onConnectMaker,
   startingTeam,
   crew,
@@ -211,6 +213,30 @@ export function FilmProcessingScreen({
             <Note tone="danger" role="alert" data-testid="processing-error">
               {view.errorDetail}
             </Note>
+          ) : null}
+
+          {view.needsRoom ? (
+            <div
+              role="status"
+              data-testid="processing-needs-room"
+              className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-warn bg-sunken p-3.5 font-sans text-sm"
+            >
+              <p className="font-semibold text-ink">Not enough disk space</p>
+              <p className="whitespace-pre-line break-words text-ink-soft">{view.needsRoom.reason}</p>
+              {onCheckAgain ? (
+                <div className="flex min-w-0 flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    tone="primary"
+                    disabled={readOnly}
+                    data-testid="processing-check-again"
+                    onClick={() => onCheckAgain(view.needsRoom!.work)}
+                  >
+                    Check again
+                  </Button>
+                </div>
+              ) : null}
+            </div>
           ) : null}
 
           {view.stuck ? (

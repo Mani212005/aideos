@@ -105,6 +105,8 @@ export interface Work {
   now?: string;
   /** Who could do it instead, while its own maker cannot work. */
   alternatives?: AgentAlternative[];
+  /** True when the final check could not run because this Mac needs more disk space. */
+  needsRoom?: true;
   /** What it asks the owner, while it needs them. */
   question?: string;
   /** Ready answers to that question, shown as buttons; the owner can also write something else. */

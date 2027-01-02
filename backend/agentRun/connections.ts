@@ -21,6 +21,7 @@ import {
   effortsFor,
   INSTALL_URLS,
   isOpencodeFreeModel,
+  isRetiredOpencodeModel,
   orderOpencodeModels,
   preferredOpencodeFreeModel,
   SIGN_IN_COMMANDS,
@@ -46,7 +47,7 @@ const ALLOWANCE_ERROR_PATTERN = /free\s+usage\s+limit|usage limit|rate ?limit|to
 const NO_TOOLS_ERROR_PATTERN = /does not support tool|tools? (?:are |is )?not supported|function calling (?:is )?not supported|tool[_ ]?(?:use|calling) (?:is )?not supported/i;
 const NO_VISION_ERROR_PATTERN = /does not support (?:image|vision|multimodal)|image inputs? (?:are |is )?not supported|cannot (?:see|read|process|accept) images?|vision (?:is )?not supported|multimodal (?:is )?not supported/i;
 const REGION_ERROR_PATTERN = /not available in (?:your|this) (?:region|country|location)|unsupported (?:region|country|location)|country not supported|geo[- ]?block|restricted in (?:your|this) (?:region|country)/i;
-const MODEL_GONE_ERROR_PATTERN = /model not found|no such model|unknown model|does not exist|deprecated|retired|not offered by this agent|providermodelnotfound/i;
+const MODEL_GONE_ERROR_PATTERN = /model not found|no such model|unknown model|does not exist|no longer available|deprecated|retired|not offered by this agent|providermodelnotfound/i;
 const BUSY_ERROR_PATTERN = /overloaded|at capacity|too busy|temporarily unavailable|service unavailable|server is busy|\b503\b|\b529\b/i;
 const RESETS_IN_PATTERN = /resets? in\s+((?:\d+\s*[dhms]\s*)+)/i;
 const ISO_TIMESTAMP_PATTERN = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/;
@@ -81,6 +82,8 @@ interface ConnectionsConfig {
   claudeAuthMode?: ClaudeAuthMode;
   /** Owner's saved ticks. Omitted until the owner saves a tick for the first time (`first: true`). */
   enabled?: Partial<Record<AgentId, boolean>>;
+  /** Models observed to be gone/retired by the maker, stored as "<agent>:<model>" so stale local caches never re-offer them. */
+  goneModels?: string[];
 }
 
 /** Injectable dependencies for ConnectionManager tests. */
@@ -142,6 +145,7 @@ export class ConnectionManager {
   private claudeModelsCache: { version: string; models: ConnectionModel[] } | undefined;
   private noToolsModels = new Set<string>();
   private noVisionModels = new Set<string>();
+  private goneModels = new Set<string>();
   private signIns = new Map<AgentId, ActiveSignIn>();
   private startingSignIns = new Set<AgentId>();
   private recheckingAfterSignIn = new Set<AgentId>();
@@ -157,6 +161,7 @@ export class ConnectionManager {
     this.nowMs = deps.nowMs ?? (() => Date.parse(this.now()));
     this.defaultTickHint = deps.defaultTickHint;
     this.config = this.loadConfig();
+    for (const key of this.config.goneModels ?? []) this.goneModels.add(key);
   }
 
   /** Wires the saved .aideos/agent.json reader without introducing an import cycle. */
@@ -170,6 +175,7 @@ export class ConnectionManager {
       const raw = JSON.parse(fs.readFileSync(this.configFile, "utf8")) as {
         claudeAuthMode?: unknown;
         enabled?: Record<string, unknown>;
+        goneModels?: unknown;
       };
       const out: ConnectionsConfig = {};
       if (isClaudeAuthMode(raw?.claudeAuthMode)) {
@@ -182,18 +188,24 @@ export class ConnectionManager {
         }
         out.enabled = enabled;
       }
+      if (Array.isArray(raw?.goneModels)) {
+        const gone = raw.goneModels.filter((item): item is string => typeof item === "string" && item.includes(":"));
+        if (gone.length > 0) out.goneModels = [...new Set(gone)];
+      }
       return out;
     } catch {
       return {};
     }
   }
 
-  // Saves only the open authMode choice and saved ticks (never any key, token, or email).
+  // Saves only the open authMode choice, saved ticks, and gone-model exclusions (never any key, token, or email).
   private saveConfig(): void {
     fs.mkdirSync(path.dirname(this.configFile), { recursive: true });
+    const goneModels = [...this.goneModels].sort();
     const payload: ConnectionsConfig = {
       claudeAuthMode: this.claudeAuthMode(),
       ...(this.config.enabled !== undefined ? { enabled: this.config.enabled } : {}),
+      ...(goneModels.length > 0 ? { goneModels } : {}),
     };
     fs.writeFileSync(this.configFile, JSON.stringify(payload, null, 2) + "\n", { mode: 0o600 });
   }
@@ -297,6 +309,9 @@ export class ConnectionManager {
     if (!model && !effort) return null;
     // Any other name may exist though the maker's list does not carry it, so its program decides.
     if (model && !/^[^\s-]\S*$/.test(model)) return "The name of a model has no spaces and does not begin with a dash.";
+    if (model && (this.goneModels.has(`${agent}:${model}`) || (agent === "opencode" && isRetiredOpencodeModel(model)))) {
+      return `${model} is no longer available on ${CONNECTION_LABEL[agent]}.`;
+    }
     const entry = this.cache.get(agent) ?? (await this.check(agent));
     if (entry.models.length === 0) return null;
     if (model) {
@@ -327,11 +342,13 @@ export class ConnectionManager {
   private buildConnection(id: AgentId, result: ProbeResult): Connection {
     const signingIn = this.signIns.has(id);
     const enabled = this.config.enabled !== undefined ? Boolean(this.config.enabled[id]) : this.firstTickId() === id;
-    const rawModels = result.models.map((m) => ({
-      ...m,
-      ...(this.noToolsModels.has(`${id}:${m.id}`) ? { noTools: true as const } : {}),
-      ...(this.noVisionModels.has(`${id}:${m.id}`) ? { noVision: true as const } : {}),
-    }));
+    const rawModels = result.models
+      .filter((m) => !this.goneModels.has(`${id}:${m.id}`))
+      .map((m) => ({
+        ...m,
+        ...(this.noToolsModels.has(`${id}:${m.id}`) ? { noTools: true as const } : {}),
+        ...(this.noVisionModels.has(`${id}:${m.id}`) ? { noVision: true as const } : {}),
+      }));
     const models = id === "opencode" ? orderOpencodeModels(rawModels) : rawModels;
     return {
       id,
@@ -624,11 +641,13 @@ export class ConnectionManager {
     const current = this.cache.get(id) ?? this.placeholder(id);
     const mergedRaw = context?.models && context.models.length > 0 ? context.models : current.models;
     const withFlags = (list: readonly ConnectionModel[]) =>
-      list.map((m) => ({
-        ...m,
-        ...(this.noToolsModels.has(`${id}:${m.id}`) ? { noTools: true as const } : {}),
-        ...(this.noVisionModels.has(`${id}:${m.id}`) ? { noVision: true as const } : {}),
-      }));
+      list
+        .filter((m) => !this.goneModels.has(`${id}:${m.id}`))
+        .map((m) => ({
+          ...m,
+          ...(this.noToolsModels.has(`${id}:${m.id}`) ? { noTools: true as const } : {}),
+          ...(this.noVisionModels.has(`${id}:${m.id}`) ? { noVision: true as const } : {}),
+        }));
     const knownModels: ConnectionModel[] =
       id === "opencode" ? orderOpencodeModels(withFlags(mergedRaw)) : withFlags(mergedRaw);
     if (id === "opencode" && current.models.length === 0 && knownModels.length > 0) {
@@ -709,9 +728,18 @@ export class ConnectionManager {
         };
       }
       if (MODEL_GONE_ERROR_PATTERN.test(output)) {
+        this.goneModels.add(`${id}:${failedModel}`);
+        this.saveConfig();
+        const remaining = orderOpencodeModels(knownModels.filter((m) => m.id !== failedModel));
+        this.cache.set(id, { ...current, models: remaining });
+        const nextFree = preferredOpencodeFreeModel(remaining, failedModel);
+        const nextFreeAlt: AgentAlternative[] = nextFree
+          ? [{ id: "opencode", name: CONNECTION_LABEL.opencode, model: nextFree.id, label: tryFreeButtonLabel(nextFree) }]
+          : [];
+        const nextFallbackText = nextFree ? "Try another free model, or choose another maker." : "Choose another model or maker.";
         return {
-          message: `${label} is no longer available on OpenCode. ${fallbackText}`,
-          alternatives: [...freeAlt, ...otherMakers],
+          message: `${label} is no longer available on OpenCode. ${nextFallbackText}`,
+          alternatives: [...nextFreeAlt, ...otherMakers],
         };
       }
       if (BUSY_ERROR_PATTERN.test(output)) {

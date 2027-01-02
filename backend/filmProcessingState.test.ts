@@ -299,3 +299,21 @@ test("buildProcessingSteps handles stuck maker alternatives and questions honest
   assert.equal(askingScreen.view.asking?.question, longQuestion);
   assert.notEqual(askingScreen.view.detail, longQuestion, "B3: long question is shown once in the question card, not duplicated in the header detail");
 });
+
+test("a work item waiting for disk space surfaces needsRoom instead of maker-stuck", () => {
+  const wish: Wish = {
+    lead: work({
+      state: "waiting",
+      solo: true,
+      needsRoom: true,
+      now: "Free about 0.8 GB on this Mac to run the final check; your film is safe.",
+    }),
+    jobs: [],
+  };
+  const screen = deriveFilmScreen(baseInput({ openWish: wish, latestWish: wish }));
+  assert.equal(screen.mode, "processing");
+  assert.equal(screen.view.kind, "working");
+  assert.equal(screen.view.stuck, undefined, "disk wait must not show Manage makers");
+  assert.equal(screen.view.needsRoom?.work.id, "w-lead");
+  assert.match(screen.view.needsRoom?.reason ?? "", /0\.8 GB.*film is safe/i);
+});

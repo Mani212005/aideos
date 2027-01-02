@@ -1391,4 +1391,57 @@ process.stdin.on("data", (d) => {
       assert.equal(after.state, "connected");
     });
   });
+
+  it("never offers retired OpenCode models like crux-alpha-free and drops models reported as no longer available", async () => {
+    await withTempDir(async (dir) => {
+      const configFile = path.join(dir, "connections.json");
+      const staleModels = [
+        { id: "opencode/crux-alpha-free", name: "OpenCode / Crux Alpha Free", efforts: [], free: true as const },
+        { id: "opencode/vanished-free", name: "OpenCode / Vanished Free", efforts: [], free: true as const },
+        { id: "opencode/deepseek-v4.1-flash-free", name: "OpenCode / DeepSeek V4.1 Flash Free", efforts: [], free: true as const },
+      ];
+      const makeManager = () =>
+        new ConnectionManager({
+          configFile,
+          env: { PATH: dir },
+          probe: (id) =>
+            Promise.resolve(
+              id === "opencode"
+                ? { state: "connected", message: "Connected (free models).", models: staleModels }
+                : { state: "not_installed", models: [] },
+            ),
+        });
+
+      const manager = makeManager();
+      const before = (await manager.list()).find((c) => c.id === "opencode")!;
+      assert.ok(
+        !before.models.some((m) => m.id === "opencode/crux-alpha-free"),
+        "retired crux-alpha-free must never be offered even if OpenCode returns it from a stale cache",
+      );
+      assert.ok(before.models.some((m) => m.id === "opencode/vanished-free"));
+
+      const advice = manager.recordRunFailure(
+        "opencode",
+        undefined,
+        "vanished-free is no longer available on OpenCode.",
+        { model: "opencode/vanished-free" },
+      );
+      assert.match(advice?.message ?? "", /no longer available on OpenCode/i);
+      assert.equal(advice?.alternatives?.[0]?.model, "opencode/deepseek-v4.1-flash-free");
+
+      const after = manager.snapshot().find((c) => c.id === "opencode")!;
+      assert.ok(
+        !after.models.some((m) => m.id === "opencode/vanished-free"),
+        "model reported as no longer available is removed immediately",
+      );
+
+      // Even after a fresh probe or a Studio restart, the stale cache must not re-offer the dead model.
+      const reprobed = await manager.check("opencode");
+      assert.ok(!reprobed.models.some((m) => m.id === "opencode/vanished-free"));
+
+      const restarted = makeManager();
+      const afterRestart = (await restarted.list()).find((c) => c.id === "opencode")!;
+      assert.ok(!afterRestart.models.some((m) => m.id === "opencode/vanished-free"));
+    });
+  });
 });

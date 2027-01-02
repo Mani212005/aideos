@@ -39,7 +39,7 @@ interface CheckDetails {
 }
 
 /** How a check ended: judged, or not carried out. */
-export type CheckOutcome = { faults: string[]; sheet: Sheet; details?: CheckDetails } | { refused: string; shortOfRoom?: true };
+export type CheckOutcome = { faults: string[]; sheet: Sheet; details?: CheckDetails } | { refused: string; shortOfRoom?: true; missingGb?: string };
 
 /** One check to carry out. */
 export interface CheckOrder {
@@ -154,7 +154,11 @@ async function draw({ film, format, round, signal, onPercent, onProgress }: Chec
       };
     }
     const error = last && "error" in last ? last.error : "the checking program ended without a word";
-    return { refused: whyNot(error), ...(error.includes("RENDER_DISK_LOW") ? { shortOfRoom: true as const } : {}) };
+    const missingGb = missingGbOf(error);
+    return {
+      refused: whyNot(error),
+      ...(error.includes("RENDER_DISK_LOW") ? { shortOfRoom: true as const, ...(missingGb ? { missingGb } : {}) } : {}),
+    };
   } finally {
     untrack();
     // A drawn film takes hundreds of megabytes; once judged, only its stills sheet and failed evidence frames stay.
@@ -167,6 +171,13 @@ async function draw({ film, format, round, signal, onPercent, onProgress }: Chec
 // The seconds the sheet shows.
 function momentsOf(durationSec: number): number[] {
   return Array.from({ length: MOMENTS }, (_, i) => Number((((i + 0.5) / MOMENTS) * durationSec).toFixed(1)));
+}
+
+// Parses how many GB are missing from a RENDER_DISK_LOW message when both need and free MiB are reported.
+function missingGbOf(error: string): string | undefined {
+  const [, need, free] = /RENDER_DISK_LOW:.*about (\d+) MiB.*; (\d+) MiB is free/.exec(error) ?? [];
+  if (!need || !free) return undefined;
+  return Math.max(0.1, Math.ceil(((Number(need) - Number(free)) / 1024) * 10) / 10).toFixed(1);
 }
 
 // Says in the owner's words why a film could not be checked.

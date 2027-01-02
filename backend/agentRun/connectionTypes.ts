@@ -39,13 +39,22 @@ export const OPENCODE_PRIVACY_LINE = "Some free models may keep or use what you 
 /** Preferred free OpenCode default while OpenCode offers it. */
 const OPENCODE_PREFERRED_FREE_MODEL = "opencode/deepseek-v4.1-flash-free";
 
+/** OpenCode free models verified retired at OpenCode so stale local CLI caches never keep offering them. */
+const RETIRED_OPENCODE_MODELS = new Set<string>([
+  "opencode/crux-alpha-free", // Verified removed from OpenCode live catalog (2027-01-02).
+]);
+
+/** True when OpenCode has retired this model and it must not be offered even if a stale local cache lists it. */
+export function isRetiredOpencodeModel(id: string): boolean {
+  return RETIRED_OPENCODE_MODELS.has(id.toLowerCase());
+}
+
 /**
  * Documented privacy cautions for specific OpenCode free models from https://opencode.ai/docs/zen/#privacy (read 2026-12-30).
  * Never hardcodes a "never trains" promise that could go stale; links users to OpenCode's live privacy page.
  */
 const OPENCODE_MODEL_PRIVACY_CAUTIONS: Record<string, string> = {
   "opencode/big-pickle": "OpenCode docs (read 2026-12-30): collected data may be used to improve the model during its free period.",
-  "opencode/crux-alpha-free": "OpenCode docs (read 2026-12-30): trial use only; data may be retained and used to improve the model. Not available in the US.",
   "opencode/tidepool-alpha-free": "OpenCode docs (read 2026-12-30): collected data is retained and used to improve the model during its free period.",
   "opencode/iceman-free": "OpenCode docs (read 2026-12-30): collected data is retained and used to improve the model during its free period.",
   "opencode/flint-v1.1-free": "OpenCode docs (read 2026-12-30): data may be retained 30 days and used to improve the model during its free period.",
@@ -121,7 +130,7 @@ export function preferredOpencodeFreeModel(models: readonly ConnectionModel[], e
  */
 export function orderOpencodeModels(models: readonly ConnectionModel[]): ConnectionModel[] {
   const annotated = models
-    .filter((m) => !isNonChatModel(m.id, m.name))
+    .filter((m) => !isNonChatModel(m.id, m.name) && !isRetiredOpencodeModel(m.id))
     .map((m): ConnectionModel => {
       const free = m.free || isOpencodeFreeModel(m.id, m.name);
       const privacyNote = m.privacyNote ?? (free ? opencodeModelPrivacyNote(m.id) : undefined);

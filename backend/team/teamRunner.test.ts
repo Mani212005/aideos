@@ -356,3 +356,77 @@ test("Team at work: a check with no room on the disk waits, starts no agent mean
   assert.equal(state(lead).state, "working");
   assert.match(turns[1].options.prompt, /There is room on the disk again\. Check the film now\./);
 });
+
+test("Team at work: disk-low check refusal ends the running turn immediately, stops retry loops, and Check again spends no model time until room returns", async (t) => {
+  const GB = 1024 ** 3;
+  let freeBytes = Math.round(5.0 * GB);
+  let checkCalls = 0;
+  const fakeStatfs = () => ({ bsize: 4096, bavail: Math.floor(freeBytes / 4096) });
+  const { lastCheckWaitsSentence } = await import("../diskRoom");
+  const { runner, turns, start, state } = team(t, "work-room-stop", {
+    roomShort: () => lastCheckWaitsSentence(60, fakeStatfs),
+    checkFilm: async () => {
+      checkCalls += 1;
+      // Simulate disk dropping below the 3 GiB reserve during the check.
+      freeBytes = Math.round(2.6 * GB);
+      return {
+        refused: "The film was not drawn: this Mac has 2.6 GB of free space, and the drawing with a safe rest needs 3.2 GB. Free some space and try again.",
+        shortOfRoom: true as const,
+      };
+    },
+  });
+  writeFixtureFilm("work-room-stop", loadFixtureFilm("fixture-canvas-a"));
+  const lead = await start("orchestrator", "make it");
+  assert.equal(turns.length, 1);
+
+  // Mid-render refusal must abort the running turn immediately without waiting for the model to end its own turn.
+  await runner.check(lead, "long");
+  const idle = await Promise.race([
+    runner.whenIdle().then(() => true),
+    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 200)),
+  ]);
+  assert.equal(idle, true, "disk-low refusal must end the running turn immediately");
+  assert.equal(checkCalls, 1);
+
+  // A second check call must never run checkFilm again.
+  await runner.check(lead, "long");
+  assert.equal(checkCalls, 1);
+
+  const waiting = state(lead);
+  assert.equal(waiting.state, "waiting");
+  assert.equal(waiting.needsRoom, true);
+  assert.ok(waiting.now, "shows a plain sentence");
+  assert.match(waiting.now!, /\d+\.\d GB/, "names how much space is missing");
+  assert.match(waiting.now!, /film is safe/i, "reassures the owner that the film is safe");
+  assert.doesNotMatch(waiting.now!, /\.\s+[A-Z]/, "one plain sentence only");
+
+  // Clicking Check again while disk is still too full updates the missing space and spends zero model time.
+  freeBytes = Math.round(2.9 * GB);
+  const stillShort = runner.checkAgain("work-room-stop", lead);
+  await settled();
+  assert.equal(turns.length, 1, "model is not asked again while disk is still short");
+  assert.equal(stillShort.state, "waiting");
+  assert.equal(stillShort.needsRoom, true);
+  assert.notEqual(stillShort.now, waiting.now, "missing-space figure reflects current free space");
+
+  // Once space is freed, Check again resumes the check.
+  freeBytes = Math.round(5.0 * GB);
+  const resumed = runner.checkAgain("work-room-stop", lead);
+  await settled();
+  assert.equal(resumed.needsRoom, undefined);
+  assert.equal(state(lead).state, "working");
+  assert.equal(turns.length, 2);
+  assert.match(turns[1].options.prompt, /There is room on the disk again\. Check the film now\./);
+
+  // If disk is already short before the next check even starts, judge refuses immediately without calling checkFilm.
+  freeBytes = Math.round(2.6 * GB);
+  await runner.check(lead, "long");
+  const idle2 = await Promise.race([
+    runner.whenIdle().then(() => true),
+    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 200)),
+  ]);
+  assert.equal(idle2, true, "pre-check disk shortage must also end the turn immediately");
+  assert.equal(checkCalls, 1, "renderer is not started when disk is already too full");
+  assert.equal(state(lead).state, "waiting");
+  assert.equal(state(lead).needsRoom, true);
+});

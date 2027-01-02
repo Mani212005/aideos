@@ -43,6 +43,8 @@ export interface TeamCardProps {
   /** Plays the film from where it changed. */
   onWatch: (atSec: number) => void;
   onInstead: (job: Job, agent: AgentId, model?: string) => void;
+  /** Re-checks disk room for work paused by low disk space. */
+  onCheckAgain?: (work: Work) => void;
   /** Goes on with the wish: with the named jobs that did not work, or with all of it when none is named. */
   onAgain: (missing: string) => void;
   /** Shows the words that wait for a yes. */
@@ -76,7 +78,7 @@ function wordsOf(work: Work): string {
 }
 
 /** The team on one wish. */
-export function TeamCard({ filmId, wish, activity = null, whole, busy, shownElsewhereWorkIds, connections = [], onAnswer, onAgree, onStop, onUndo, onWatch, onInstead, onAgain, onWords, onRecord, onExport }: TeamCardProps) {
+export function TeamCard({ filmId, wish, activity = null, whole, busy, shownElsewhereWorkIds, connections = [], onAnswer, onAgree, onStop, onUndo, onWatch, onInstead, onCheckAgain, onAgain, onWords, onRecord, onExport }: TeamCardProps) {
   const { lead, jobs } = wish, all = [lead, ...jobs], open = isOpen(lead);
   const elapsed = useElapsed(lead.startedAt, open);
   const took = open || !lead.startedAt || !lead.endedAt ? elapsed : (Date.parse(lead.endedAt) - Date.parse(lead.startedAt)) / 1000;
@@ -84,7 +86,8 @@ export function TeamCard({ filmId, wish, activity = null, whole, busy, shownElse
   const shownElsewhere = shownElsewhereWorkIds?.length ? new Set(shownElsewhereWorkIds) : null;
   const allAsks = all.filter(({ state }) => state === "needs_you");
   const asks = allAsks.filter(({ id }) => !shownElsewhere?.has(id));
-  const stuck = all.filter(({ id, state, alternatives }) => state === "waiting" && alternatives && !shownElsewhere?.has(id));
+  const roomWaits = all.filter(({ id, state, needsRoom }) => state === "waiting" && needsRoom && !shownElsewhere?.has(id));
+  const stuck = all.filter(({ id, state, alternatives, needsRoom }) => state === "waiting" && alternatives && !needsRoom && !shownElsewhere?.has(id));
   const atWork = [...jobs, lead].find(({ state }) => state === "working");
   const liveStepTitle = open ? activeCommandLabel(activity, lead.id) : null;
   // Only counts once nobody is at work any more: until then the Lead may still give the job again.
@@ -145,6 +148,15 @@ export function TeamCard({ filmId, wish, activity = null, whole, busy, shownElse
           ) : null}
         </section>
       )}
+      {roomWaits.map((work) => (
+        <Ask key={work.id} job={work.job} warn title="Not enough disk space" text={work.now}>
+          {onCheckAgain ? (
+            <Button size="sm" tone="primary" data-testid="room-check-again" onClick={() => onCheckAgain(work)}>
+              Check again
+            </Button>
+          ) : null}
+        </Ask>
+      ))}
       {stuck.map((work) => (
         <Ask key={work.id} job={work.job} warn title={work.solo ? "Waiting to continue" : `${JOB_LABEL[work.job]} has to wait`} text={work.now} copy="Copy the error">
           {work.alternatives!.map((other) => (
