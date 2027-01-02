@@ -55,6 +55,7 @@ const workSchema = z.object({
   makes: z.enum(["long", "reel"]).optional(),
   after: z.string().optional(),
   solo: z.literal(true).optional(),
+  checked: z.literal(true).optional(),
 });
 
 /** The folder with the copies that take a piece of work back. */

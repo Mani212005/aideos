@@ -292,6 +292,47 @@ export function buildProcessingSteps(input: {
     voiceStep = { id: "voice", label: "Voice", state: "pending", detail: "Needs recording" };
   }
 
+  if (wish?.lead.solo && jobs.length === 0) {
+    const solo = wish.lead;
+    const nowText = (solo.now ?? "").toLowerCase();
+    const soloPercent = solo.check?.state === "running" && typeof solo.check.percent === "number" ? solo.check.percent : undefined;
+    const checkingNow = solo.check?.state === "running" || /check|stills/.test(nowText);
+    const movingNow = !checkingNow && /timeline|move|flow/.test(nowText);
+    const soloChecked = solo.check?.state === "done" ? solo.check.passed : solo.checked === true;
+
+    let picturesStep: ProcessingStep;
+    let flowStep: ProcessingStep;
+    let reviewStep: ProcessingStep;
+
+    if (wishDone) {
+      picturesStep = { id: "pictures", label: "Pictures", state: "done", detail: solo.change?.title ?? "Done" };
+      flowStep = { id: "flow", label: "Movement", state: "done", detail: "Done" };
+      reviewStep = solo.check?.state === "done" && !solo.check.passed
+        ? { id: "review", label: "Check", state: "needs_you", detail: solo.check.faults.length ? `${solo.check.faults.length} found` : "Needs a look" }
+        : soloChecked
+          ? { id: "review", label: "Check", state: "done", detail: "Checked" }
+          : { id: "review", label: "Check", state: "pending", detail: "Not checked yet" };
+    } else if (solo.state === "working") {
+      picturesStep = checkingNow || movingNow
+        ? { id: "pictures", label: "Pictures", state: "done", detail: "Done" }
+        : { id: "pictures", label: "Pictures", state: "active", detail: solo.now ?? "Drawing" };
+      flowStep = checkingNow
+        ? { id: "flow", label: "Movement", state: "done", detail: "Done" }
+        : movingNow
+          ? { id: "flow", label: "Movement", state: "active", detail: solo.now ?? "Editing" }
+          : { id: "flow", label: "Movement", state: "pending", detail: "Left" };
+      reviewStep = checkingNow
+        ? { id: "review", label: "Check", state: "active", detail: solo.now ?? "Checking", ...(soloPercent !== undefined ? { percent: soloPercent } : {}) }
+        : { id: "review", label: "Check", state: "pending", detail: "Left" };
+    } else {
+      picturesStep = mapJobStep("pictures", "Pictures", solo, filmHasDesign, wishDone);
+      flowStep = mapJobStep("flow", "Movement", undefined, filmHasDesign, wishDone);
+      reviewStep = mapJobStep("review", "Check", undefined, filmHasDesign, wishDone);
+    }
+
+    return [scriptStep, voiceStep, picturesStep, flowStep, reviewStep];
+  }
+
   const picturesStep = mapJobStep("pictures", "Pictures", newestForJob(jobs, "pictures"), filmHasDesign, wishDone);
   const flowStep = mapJobStep("flow", "Movement", newestForJob(jobs, "flow"), filmHasDesign, wishDone);
   const reviewStep = mapJobStep("review", "Check", newestForJob(jobs, "review"), filmHasDesign, wishDone);
@@ -422,7 +463,7 @@ export function deriveFilmScreen(input: FilmProcessingInput): FilmScreenState {
     const reviewPassed = Boolean(
       reviewWork &&
       (readyWish.lead.solo
-        ? reviewWork.check?.state === "done" && reviewWork.check.passed
+        ? (reviewWork.check?.state === "done" ? reviewWork.check.passed : reviewWork.checked === true)
         : reviewWork.state === "done" && reviewWork.check?.passed !== false),
     );
     const checked = !incomplete && reviewPassed;

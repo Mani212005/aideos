@@ -107,7 +107,7 @@ async function placesOf(film: string, format: FilmCheck["format"], faults: SeenF
 /** What the tools need to know about the running team. */
 export type RunningTeam = Pick<
   TeamRunner,
-  "running" | "doing" | "ask" | "give" | "given" | "writerOf" | "takeFile" | "change" | "undoStep" | "check" | "looked" | "refuseTool" | "noteScriptOffered"
+  "running" | "doing" | "ask" | "give" | "given" | "writerOf" | "takeFile" | "change" | "undoStep" | "check" | "looked" | "refuseTool" | "noteScriptOffered" | "noteChecked"
 >;
 
 /** Builds the server of one piece of work, or null when no such work runs. */
@@ -150,6 +150,7 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
         const out = await run(args, extra);
         if (fileName(args.path) === SCRIPT && !out.isError) seen.set(SCRIPT, script);
         if (name === "aideos_change_spoken_line" && !out.isError) team.noteScriptOffered(id);
+        if (name === "aideos_design_check" && !out.isError) team.noteChecked(id);
         return out;
       }
       const done = await team.change(id, name, () => run(args, extra), (out) => out.isError === true);

@@ -132,6 +132,8 @@ export interface Work {
   after?: string;
   /** True when every seat has the same maker and model, so one worker does the whole film in one session without a Lead or given jobs. */
   solo?: true;
+  /** True when a solo worker ran a clean design or film check after its latest change. */
+  checked?: true;
 }
 
 /** A shape of a film: the wide one, or the tall Short. */
