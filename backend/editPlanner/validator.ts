@@ -20,6 +20,7 @@ import {
   type Layer,
   type Clip,
 } from "../../src/dl/layeredSchema";
+import { findRealSoundEffect } from "../../src/dl/audio/foleyLibrary";
 import { shotSchema } from "../../src/dl/schema";
 import { isDerivedSubtitleId, isSoundtrackClipId } from "../../src/dl/convertFilm";
 import { editProgramSchema, type EditOp } from "./schema";
@@ -53,7 +54,15 @@ function standInClip(c: EditContextClipSummary): Clip {
     case "video":
       return { ...base, kind: "video", payload: videoPayloadSchema.parse({ src: STAND_IN_SRC }) };
     case "audio":
-      return { ...base, kind: "audio", payload: audioPayloadSchema.parse({ src: STAND_IN_SRC, speed: c.speed }) };
+      return {
+        ...base,
+        kind: "audio",
+        payload: audioPayloadSchema.parse({
+          src: STAND_IN_SRC,
+          ...(c.id.startsWith("clip-soundtrack-sfx-") ? { channel: "sfx" as const } : {}),
+          speed: c.speed,
+        }),
+      };
     case "image":
       return { ...base, kind: "image", payload: imagePayloadSchema.parse({ src: STAND_IN_SRC }) };
     case "text":
@@ -221,9 +230,32 @@ export function validateEditProgram(
         break;
       }
 
+      case "add_sfx": {
+        if (!findRealSoundEffect(op.item)) {
+          errors.push(
+            `${opPrefix} sound effect "${op.item}" is not a real recorded foley effect with a clear no-credit licence; choose one from aideos_edit_context.soundEffects`,
+          );
+        }
+        if (op.atSec < 0 || op.atSec > filmDuration + 5) {
+          errors.push(`${opPrefix} atSec (${op.atSec}) is out of timeline bounds [0, ${(filmDuration + 5).toFixed(1)}]`);
+        }
+        break;
+      }
+
+      case "remove_sfx": {
+        if (!op.clipId.startsWith("clip-soundtrack-sfx-")) {
+          errors.push(`${opPrefix} only soundtrack sound effect clips (clip-soundtrack-sfx-*) can be removed with remove_sfx`);
+        } else if (!knownClipIds.has(op.clipId)) {
+          errors.push(`${opPrefix} referenced clipId "${op.clipId}" does not exist in timeline context`);
+        }
+        break;
+      }
+
       case "remove_clip": {
         if (isDerivedSubtitleId(op.clipId)) {
           errors.push(`${opPrefix} derived subtitle clip "${op.clipId}" follows the spoken words; use hide_lane to hide subtitles or add_caption_track to resync them`);
+        } else if (op.clipId.startsWith("clip-soundtrack-sfx-")) {
+          errors.push(`${opPrefix} use remove_sfx to remove sound effect clip "${op.clipId}"`);
         } else if (op.clipId === "clip-voiceover-spine" || op.clipId === "clip-music-main" || /^clip-sfx-\d+$/.test(op.clipId) || isSoundtrackClipId(op.clipId)) {
           errors.push(`${opPrefix} summary audio clip "${op.clipId}" cannot be deleted with remove_clip; use mute_lane or set_volume, or edit the soundtrack in design/design.json`);
         } else if (!knownClipIds.has(op.clipId)) {

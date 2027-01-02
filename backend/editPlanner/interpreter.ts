@@ -22,6 +22,8 @@ import { parseVtt, timedWordsToVtt, type TimedCaptionWord } from "../../src/dl/c
 import { withAccent } from "../../src/projectTheme";
 import { REEL_CAPTION_SAFE_ZONE } from "../../src/dl/fullScreenHeroLayout";
 import { animationPayloadSchema } from "../../src/dl/layeredSchema";
+import { DEFAULT_SFX_VOLUME, findRealSoundEffect } from "../../src/dl/audio/foleyLibrary";
+import { soundtrackItemSrc } from "../../src/dl/audio/sectionMixer";
 import { convertLayeredFilmToFilm, CONVERTED_LAYER_IDS, isDerivedSubtitleId, isSoundtrackClipId } from "../../src/dl/convertFilm";
 import {
   clipDuration,
@@ -479,9 +481,71 @@ function applySingleOp(
       break;
     }
 
+    case "add_sfx": {
+      const foley = findRealSoundEffect(op.item);
+      if (!foley) {
+        throw new Error(
+          `Sound effect "${op.item}" is not a real recorded foley effect with a clear no-credit licence. Choose one from aideos_edit_context.soundEffects.`,
+        );
+      }
+      const layerId = CONVERTED_LAYER_IDS.sfx;
+      working = ensureLayerExists(working, layerId, "Sound Effects", 4);
+      const layer = working.layers.find((l) => l.id === layerId);
+      if (layer?.locked) throw new Error(`Cannot add sound effect: layer "${layer.label}" is locked`);
+      let maxIndex = -1;
+      for (const clip of working.clips) {
+        const match = /^clip-soundtrack-sfx-(\d+)$/.exec(clip.id);
+        if (match) maxIndex = Math.max(maxIndex, Number(match[1]));
+      }
+      const clipId = `clip-soundtrack-sfx-${maxIndex + 1}`;
+      const volume = Math.max(0, Math.min(1, op.volume ?? DEFAULT_SFX_VOLUME));
+      const newClip: Clip = {
+        id: clipId,
+        layerId,
+        position: round3(Math.max(0, op.atSec)),
+        start: 0,
+        end: 1,
+        kind: "audio",
+        payload: {
+          src: soundtrackItemSrc(foley),
+          channel: "sfx",
+          itemId: foley.id,
+          event: op.event ?? "hit",
+          gainDb: 0,
+        },
+        opacity: 1,
+        volume,
+      };
+      working = {
+        ...working,
+        clips: [...working.clips, newClip],
+      };
+      break;
+    }
+
+    case "remove_sfx": {
+      if (!op.clipId.startsWith("clip-soundtrack-sfx-")) {
+        throw new Error(`Only soundtrack sound effect clips (clip-soundtrack-sfx-*) can be removed with remove_sfx`);
+      }
+      const target = working.clips.find((c) => c.id === op.clipId);
+      if (!target) throw new Error(`Sound effect clip "${op.clipId}" not found for remove_sfx`);
+      const layer = working.layers.find((l) => l.id === target.layerId);
+      if (layer?.locked) throw new Error(`Cannot remove clip "${op.clipId}": layer "${layer.label}" is locked`);
+      working = {
+        ...working,
+        clips: working.clips
+          .filter((c) => c.id !== op.clipId)
+          .map((c) => (c.linkedClipId === op.clipId ? { ...c, linkedClipId: null } : c)),
+      };
+      break;
+    }
+
     case "remove_clip": {
       if (isDerivedSubtitleId(op.clipId)) {
         throw new Error(`Cannot remove derived subtitle clip "${op.clipId}": use hide_lane to hide subtitles or add_caption_track to resync them`);
+      }
+      if (op.clipId.startsWith("clip-soundtrack-sfx-")) {
+        throw new Error(`Use remove_sfx to remove sound effect clip "${op.clipId}"`);
       }
       if (op.clipId === "clip-voiceover-spine" || op.clipId === "clip-music-main" || /^clip-sfx-\d+$/.test(op.clipId) || isSoundtrackClipId(op.clipId)) {
         throw new Error(`Cannot remove summary audio clip "${op.clipId}": use mute_lane or set_volume, or edit the soundtrack in design/design.json`);

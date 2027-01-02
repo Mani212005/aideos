@@ -5,6 +5,7 @@
  */
 
 import {
+  addTokenUsage,
   CONNECTION_LABEL,
   defaultEffortFor,
   effortsFor,
@@ -12,9 +13,11 @@ import {
   modelCanSeePictures,
   nearestEffort,
   type AgentId,
+  type AllowanceWindow,
   type Connection,
   type ConnectionModel,
   type Job,
+  type TokenUsage,
 } from "../../../../backend/agentRun/connectionTypes";
 import { JOB_LABEL, JOBS, type Seat, type Team } from "../../../../backend/team/types";
 
@@ -339,13 +342,99 @@ export function blindStoryboardSeats(
   return blind;
 }
 
-// Formats a refill timestamp into a short plain phrase ("4:00 pm" today, "Tue 16:00" on another day).
-function refillPhrase(iso: string | undefined): string {
+/** Formats a token count concisely (e.g. 840, 12.4k, 124k, 1.2M). */
+export function formatTokenCount(count: number): string {
+  const n = Math.max(0, Math.round(count));
+  if (n < 1000) return String(n);
+  if (n < 100_000) return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+  if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+}
+
+/**
+ * Formats official token usage (read, written, thinking when reported) into a short calm line,
+ * or "not reported" when the maker reported nothing. Never invents or guesses missing fields.
+ */
+export function formatTokenUsage(usage: TokenUsage | undefined): string {
+  if (!usage) return "not reported";
+  const parts: string[] = [];
+  if (typeof usage.read === "number" && Number.isFinite(usage.read) && usage.read >= 0) {
+    parts.push(`${formatTokenCount(usage.read)} read`);
+  }
+  if (typeof usage.written === "number" && Number.isFinite(usage.written) && usage.written >= 0) {
+    parts.push(`${formatTokenCount(usage.written)} written`);
+  }
+  if (typeof usage.thinking === "number" && Number.isFinite(usage.thinking) && usage.thinking > 0) {
+    parts.push(`${formatTokenCount(usage.thinking)} thinking`);
+  }
+  if (parts.length > 0) return parts.join(" \u00b7 ");
+  if (typeof usage.total === "number" && Number.isFinite(usage.total) && usage.total > 0) {
+    return `${formatTokenCount(usage.total)} tokens`;
+  }
+  return "not reported";
+}
+
+/** Sums a list of optional TokenUsage objects using only officially reported fields. */
+export function sumTokenUsage(items: readonly (TokenUsage | undefined)[]): TokenUsage | undefined {
+  let total: TokenUsage | undefined;
+  for (const item of items) total = addTokenUsage(total, item);
+  return total;
+}
+
+// Formats a refill timestamp into a short plain phrase ("16:00" today, "Tue 16:00" on another day).
+function refillPhrase(iso: string | undefined, now: Date = new Date()): string {
   if (!iso) return "later";
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return "later";
   const time = at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-  return at.toDateString() === new Date().toDateString() ? time : `${at.toLocaleDateString("en-GB", { weekday: "short" })} ${time}`;
+  return at.toDateString() === now.toDateString() ? time : `${at.toLocaleDateString("en-GB", { weekday: "short" })} ${time}`;
+}
+
+/** Formats one officially reported allowance window as percent used and when it comes back. */
+export function formatAllowanceWindow(window: AllowanceWindow, now: Date = new Date()): string {
+  const used = Math.max(0, Math.min(100, Math.round(window.usedPercent)));
+  const span = window.window === "week" ? " of week" : "";
+  return window.resetsAt ? `${used}%${span} used, back ${refillPhrase(window.resetsAt, now)}` : `${used}%${span} used`;
+}
+
+// Returns the official allowance windows reported for a connection (sorted tightest-first for compact status).
+function allowanceWindowsOf(connection: Connection): AllowanceWindow[] {
+  const a = connection.allowance;
+  if (!a) return [];
+  if (a.windows && a.windows.length > 0) return a.windows;
+  const usedPercent = a.usedPercent ?? Math.max(0, Math.min(100, 100 - a.leftPercent));
+  const resetsAt = a.resetsAt ?? connection.refillsAt;
+  return [{ usedPercent, leftPercent: a.leftPercent, window: a.window, ...(resetsAt ? { resetsAt } : {}) }];
+}
+
+// Picks the tightest allowance window (highest percent used) so the primary status line always shows what runs out first.
+function tightestWindowOf(windows: readonly AllowanceWindow[]): AllowanceWindow | undefined {
+  if (windows.length === 0) return undefined;
+  return windows.reduce((worst, cur) => (cur.usedPercent > worst.usedPercent ? cur : worst));
+}
+
+/** Full calm allowance line for a maker in the model menu, or "Allowance: not reported" when the maker reports nothing. */
+export function formatAllowance(connection: Connection, now: Date = new Date()): string {
+  if (connection.state === "allowance_empty") {
+    const at = connection.refillsAt ?? connection.allowance?.resetsAt;
+    return at ? `100% used, back ${refillPhrase(at, now)}` : "100% used";
+  }
+  const windows = allowanceWindowsOf(connection);
+  if (windows.length === 0) return "Allowance: not reported";
+  return windows.map((w) => formatAllowanceWindow(w, now)).join(" \u00b7 ");
+}
+
+/**
+ * Calm secondary allowance line shown beneath a connected maker's status on the Subscriptions grid:
+ * "Allowance: not reported" when the maker reports none, or any secondary window (e.g. weekly alongside 5-hour).
+ */
+export function allowanceSubline(connection: Connection, now: Date = new Date()): string | null {
+  if (connection.checking || connection.signingIn || connection.state !== "connected" || !connection.enabled) return null;
+  const windows = allowanceWindowsOf(connection);
+  if (windows.length === 0) return "Allowance: not reported";
+  const tightest = tightestWindowOf(windows);
+  const others = windows.filter((w) => w !== tightest);
+  return others.length > 0 ? others.map((w) => formatAllowanceWindow(w, now)).join(" \u00b7 ") : null;
 }
 
 export interface MakerStatusInfo {
@@ -358,7 +447,7 @@ export interface MakerStatusInfo {
 }
 
 /** One consistent status summary for a maker on both the fish grid and the Subscriptions step. */
-export function makerStatus(connection: Connection, assigned: boolean): MakerStatusInfo {
+export function makerStatus(connection: Connection, assigned: boolean, now: Date = new Date()): MakerStatusInfo {
   if (connection.checking) return { text: "Looking...", tone: "muted", needsAttention: false, fishWarning: null };
   if (connection.signingIn) return { text: "Finish on the page that opened", tone: "muted", needsAttention: false, fishWarning: "Signing in..." };
   if (connection.state === "connected") {
@@ -370,15 +459,15 @@ export function makerStatus(connection: Connection, assigned: boolean): MakerSta
         fishWarning: assigned ? "Switched off" : null,
       };
     }
-    const text = connection.allowance
-      ? `${connection.allowance.leftPercent}% ${connection.allowance.window === "week" ? "of week " : ""}left`
-      : "Connected";
+    const tightest = tightestWindowOf(allowanceWindowsOf(connection));
+    const text = tightest ? formatAllowanceWindow(tightest, now) : "Connected";
     return { text, tone: "ok", needsAttention: false, fishWarning: null };
   }
   const active = connection.enabled || assigned;
   switch (connection.state) {
     case "allowance_empty": {
-      const text = connection.refillsAt ? `Empty until ${refillPhrase(connection.refillsAt)}` : "Allowance empty";
+      const at = connection.refillsAt ?? connection.allowance?.resetsAt;
+      const text = at ? `100% used, back ${refillPhrase(at, now)}` : "100% used";
       return { text, tone: active ? "warn" : "muted", needsAttention: active, fishWarning: assigned ? text : null };
     }
     case "sign_in_needed": {

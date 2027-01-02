@@ -114,6 +114,8 @@ export function checkSoundtrack(film: Film, findings: DesignFinding[], context: 
 
   // Sound effects checks
   for (const effect of film.soundtrack.sfx) {
+    // A film's own legacy effect file is not a library item.
+    if (!isLibrarySource(effect)) continue;
     const item = library.items.find((candidate) => candidate.id === effect.item);
 
     // Rule: Sfx item exists in library

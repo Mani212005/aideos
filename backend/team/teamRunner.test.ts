@@ -430,3 +430,34 @@ test("Team at work: disk-low check refusal ends the running turn immediately, st
   assert.equal(state(lead).state, "waiting");
   assert.equal(state(lead).needsRoom, true);
 });
+
+test("Team at work: live official token usage updates per job without double-counting and persists in work.json", async (t) => {
+  const { runner, turns, start, state, make } = team(t, "work-usage");
+  const lead = await start("orchestrator", "make it");
+  assert.equal(state(lead).usage, undefined);
+
+  // Mid-turn snapshots replace each other within the same turn (no double-counting).
+  turns[0].say({ type: "usage", usage: { total: 400 } });
+  assert.deepEqual(state(lead).usage, { total: 400 });
+  turns[0].say({ type: "usage", usage: { read: 1000, written: 120, thinking: 300, total: 1420 } });
+  assert.deepEqual(state(lead).usage, { read: 1000, written: 120, thinking: 300, total: 1420 });
+
+  // Hand off a child job with its own reported usage while Lead finishes turn 1.
+  const picturesJob = await runner.give(lead, "pictures", "draw scene");
+  turns[1].say({ type: "usage", usage: { read: 600, written: 90 } });
+  await turns[0].end({ output: "Waiting on Pictures.", usage: { read: 1000, written: 120, thinking: 300, total: 1420 } });
+  await turns[1].end({ output: "Pictures done.", usage: { read: 600, written: 90 } });
+  assert.deepEqual(state(picturesJob.id).usage, { read: 600, written: 90 });
+
+  // Lead's second turn adds onto turn 1 cleanly.
+  assert.equal(turns.length, 3);
+  turns[2].say({ type: "usage", usage: { read: 500, written: 80, total: 580 } });
+  assert.deepEqual(state(lead).usage, { read: 1500, written: 200, thinking: 300, total: 2000 });
+  await turns[2].end({ output: "All done.", usage: { read: 500, written: 80, total: 580 } });
+  assert.deepEqual(state(lead).usage, { read: 1500, written: 200, thinking: 300, total: 2000 });
+
+  // Restarting TeamRunner reloads persisted usage from work.json.
+  const reloaded = make().list("work-usage");
+  assert.deepEqual(reloaded.find((w) => w.id === lead)?.usage, { read: 1500, written: 200, thinking: 300, total: 2000 });
+  assert.deepEqual(reloaded.find((w) => w.id === picturesJob.id)?.usage, { read: 600, written: 90 });
+});

@@ -4,7 +4,7 @@
  * Used by: backend/team/*.
  */
 
-import type { AgentAlternative, AgentId, Job } from "../agentRun/connectionTypes";
+import type { AgentAlternative, AgentId, Job, TokenUsage } from "../agentRun/connectionTypes";
 import type { ChatChange } from "../studioChat/types";
 
 /** Who does a job. Without a model or a thinking level the maker's own choice counts. */
@@ -138,6 +138,8 @@ export interface Work {
   solo?: true;
   /** True when a solo worker ran a clean design or film check after its latest change. */
   checked?: true;
+  /** Official tokens reported by the maker for this piece of work (read, written, thinking when reported). */
+  usage?: TokenUsage;
 }
 
 /** A shape of a film: the wide one, or the tall Short. */

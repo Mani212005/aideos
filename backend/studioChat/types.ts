@@ -4,7 +4,7 @@
  * Used by: backend/studioChat/store.ts, backend/studioChat/chat.ts, backend/studioChat/comments.ts, backend/studioChat/changes.ts, backend/studioChat/routes.ts, editor/src/state/useFilmChat.ts, editor/src/components/chat/FilmChat.tsx.
  */
 
-import type { AgentAlternative, SeatedMaker } from "../agentRun/connectionTypes";
+import type { AgentAlternative, SeatedMaker, TokenUsage } from "../agentRun/connectionTypes";
 
 /** The most pictures one message carries, the moment's own picture included. */
 export const MAX_CHAT_PICTURES = 7;
@@ -174,6 +174,8 @@ export interface ChatMessage {
   error?: string;
   /** Who could answer it instead, when its maker cannot work now. */
   alternatives?: AgentAlternative[];
+  /** Official tokens reported by the maker for this message (read, written, thinking when reported). */
+  usage?: TokenUsage;
 }
 
 /** One picture the owner attached on the first page. */
