@@ -383,6 +383,11 @@ test("b. Auto + finished pasted script + cloned or Studio voice synthesizes voic
     const refusedScript = await firstTurn.call("aideos_write_script", { filmId, content: scriptOf("Rewritten line.") });
     assert.equal(refusedScript.isError, true, "pasted script in Auto mode must refuse script rewrites");
 
+    // In Auto mode (storyboard gate off), calling aideos_storyboard_brief must not enter storyboard drawing state.
+    const skippedSb = await firstTurn.call("aideos_storyboard_brief", { filmId, format: "long" });
+    assert.match(skippedSb.text, /Auto mode/i);
+    assert.equal(fs.existsSync(path.join(packageDir(filmId), "storyboard", "long", "storyboard.json")), false);
+
     await srv.finishSoloVisuals(filmId, lead.id, "long", 1);
 
     const finalWork = await srv.waitForWork(filmId, (all) => all.find((w) => w.id === lead.id)?.state === "needs_you");
