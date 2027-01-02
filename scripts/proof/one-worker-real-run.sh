@@ -121,9 +121,11 @@ export PATH="$WRAP_BIN:$PATH:/opt/homebrew/bin:$HOME/.bun/bin:$HOME/.local/bin"
 # (1 hook music track + 11 small foley items, ~7.5 MB total) in one fast pass so full film check and real export pass.
 bunx tsx -e '
 import { fetchAudioItem, loadAudioLibrary } from "./backend/audioLibrary/library";
-const want = new Set(["mk-615","whoosh-soft","paper-slide","page-turn","paper-move","paper-pages","safe-lock","shut-lock","switch-click","typewriter-click","stapler","arrow-whoosh"]);
-const items = loadAudioLibrary().items.filter((i) => want.has(i.id));
-await Promise.all(items.map((item) => fetchAudioItem(item)));
+(async () => {
+  const want = new Set(["mk-615","whoosh-soft","paper-slide","page-turn","paper-move","paper-pages","safe-lock","shut-lock","switch-click","typewriter-click","stapler","arrow-whoosh"]);
+  const items = loadAudioLibrary().items.filter((i) => want.has(i.id));
+  await Promise.all(items.map((item) => fetchAudioItem(item)));
+})();
 '
 
 (
