@@ -8,6 +8,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { plainStoryboardError } from "../../../src/storyboard/storyboardSlots";
 import type { StoryboardFormat, StoryboardPin } from "../../../src/storyboard/storyboardTypes";
 import { agentRunner } from "../../agentRun/runner";
+import { packageDir } from "../../pipeline/filmStore";
 import { ownerStoryboardFilePath, readOwnerStoryboard } from "../../storyboard/ownerStoryboard";
 import {
   approveStoryboard,
@@ -26,6 +27,7 @@ import { isSafeId, readJsonBody, safeDecodeURIComponent } from "../../studioRequ
 import { resolveStoryboardFormat, storyboardStop } from "../../team/storyboardStop";
 import { teamRunner } from "../../team/studioTeam";
 import type { TeamRunner } from "../../team/teamRunner";
+import { resolvePackageDir } from "../../videoPackageLoader";
 
 interface StoryboardActivity {
   /** True when a team task (including maker-held) or chat turn is open for this film. */
@@ -65,6 +67,10 @@ function sendStoryboardError(deps: StoryboardRouteDeps, res: ServerResponse, err
 
 // Inspects the live Studio runners to tell whether anything is truly drawing this film's storyboard right now.
 function liveFilmWorkActivity(filmId: string, format: StoryboardFormat): StoryboardActivity {
+  // Read-only built-in example films have no personal folder, chat history, or active drawing work.
+  if (resolvePackageDir(filmId) !== packageDir(filmId)) {
+    return { live: false, working: false };
+  }
   const status = agentRunner().status();
   const chatMessages = readConversation(filmId).messages;
   const chatWorking =

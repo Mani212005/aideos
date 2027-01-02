@@ -1165,3 +1165,36 @@ test("storyboardChanged queues revise/approve while solo worker is still finishi
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("GET /api/films/:example/storyboard returns idle stop for read-only example films without throwing", () => {
+  // Uses a committed read-only example film (hello-scene) with NO activeWork override so
+  // liveFilmWorkActivity runs for real - it must never throw on readConversation(exampleFilm).
+  const req = {
+    method: "GET",
+    url: "/api/films/hello-scene/storyboard?format=long",
+    headers: { host: "127.0.0.1:3001" },
+    socket: { remoteAddress: "127.0.0.1" },
+  } as unknown as import("node:http").IncomingMessage;
+  let status = 0;
+  let body: unknown = null;
+  const res = {
+    setHeader() {},
+  } as unknown as import("node:http").ServerResponse;
+
+  const handled = handleStoryboardRoute(req, res, req.url!, {
+    sendJson(_res, code, data) {
+      status = code;
+      body = data;
+    },
+    serveFile() {
+      throw new Error("unexpected serveFile");
+    },
+  });
+
+  assert.equal(handled, true);
+  assert.equal(status, 200);
+  const parsed = body as { ok?: boolean; stop?: { needs?: string; state?: string } };
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.stop?.needs, "ready");
+  assert.equal(parsed.stop?.state, "idle");
+});
