@@ -4,13 +4,14 @@
  * Used by: editor/src/App.tsx.
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Plug, RotateCcw, Square } from "lucide-react";
 import type { AgentAlternative, AgentId, Job } from "../../../../backend/agentRun/connectionTypes";
 import { JOB_LABEL, type Work } from "../../../../backend/team/types";
 import {
   buildStoryboardSlots,
   plainStoryboardError,
+  storyboardStallNotice,
   styleReferenceFrameId,
 } from "../../../../src/storyboard/storyboardSlots";
 import type {
@@ -161,6 +162,26 @@ export function StoryboardView({
     [slots],
   );
   const totalPlanned = slots.length > 0 ? slots.length : (stop.plannedCount ?? stop.frames.length);
+
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!isDrawing && !isRevising) return;
+    const tick = window.setInterval(() => setNowMs(Date.now()), 10_000);
+    return () => window.clearInterval(tick);
+  }, [isDrawing, isRevising]);
+
+  const stallNotice = useMemo(
+    () =>
+      storyboardStallNotice({
+        state: stop.state,
+        working: isDrawing || isRevising,
+        updatedAt: stop.updatedAt,
+        nowMs,
+        safeCount,
+        totalPlanned,
+      }),
+    [stop.state, stop.updatedAt, isDrawing, isRevising, nowMs, safeCount, totalPlanned],
+  );
 
   const commentCount = commentedFrames.length;
   const pendingCount = pendingSet.size;
@@ -371,6 +392,13 @@ export function StoryboardView({
                 ) : null}
               </div>
             </div>
+          ) : null}
+
+          {/* Honest notice when a model stalls without saving pictures */}
+          {stallNotice ? (
+            <Note tone="warn" role="status" data-testid="storyboard-stall-notice">
+              <span className="font-sans">{stallNotice}</span>
+            </Note>
           ) : null}
 
           {/* Non-destructive warning when script or voice changed after drawing */}

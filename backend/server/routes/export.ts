@@ -44,6 +44,56 @@ export function exportingFilmId(): string | null {
   return exportJobs.current()?.filmId ?? null;
 }
 
+/** Shared Studio export job registry used by both HTTP export routes and Studio Control MCP tools. */
+export function studioExportJobs(): ReturnType<typeof createExportJobs> {
+  return exportJobs;
+}
+
+/** Starts a Studio export job through the shared export gate, end-card voice check and audio master. */
+export function startStudioExport(
+  postedFilm: Film,
+  format: 'long' | 'reel',
+  jobs: ReturnType<typeof createExportJobs> = exportJobs,
+) {
+  const videosDir = getVideosDir();
+  const outFormat = format === 'reel' ? 'reel' : 'long';
+  const filename = `${outFormat}.mp4`;
+  const rendersDir = path.join(videosDir, postedFilm.id, 'renders');
+  const outPath = path.join(rendersDir, filename);
+  let renderedFilm: Film = postedFilm;
+  let endCardNotice: string | undefined;
+
+  return jobs.start({
+    film: postedFilm,
+    filmId: postedFilm.id,
+    format: outFormat,
+    filmTitle: postedFilm.title,
+    fps: postedFilm.fps || DEFAULT_FPS,
+    durationInFrames: deliveryTimeline(postedFilm, outFormat).totalFrames,
+    filename,
+    outPath,
+    deliver: true,
+    prepare: async (snapshot) => {
+      renderedFilm = snapshot;
+      // The end card speaks in the film's own voice: attach its line (synthesizing it when the
+      // narration voice is known) before rendering. A failure leaves the card silent.
+      try {
+        const endCard = await ensureEndCardVoice(snapshot.id, { film: snapshot });
+        renderedFilm = endCard.film;
+        endCardNotice = endCard.notice;
+      } catch (err) {
+        endCardNotice = `end card line could not be attached (${err instanceof Error ? err.message : String(err)}); the card stays silent`;
+      }
+      return renderedFilm;
+    },
+    onMaster: (master) => {
+      writeDescriptionCredits(rendersDir, [renderedFilm]);
+      if (master.status === 'skipped') endCardNotice = [endCardNotice, `Master skipped: ${master.reason}`].filter(Boolean).join('; ');
+      return endCardNotice;
+    },
+  });
+}
+
 /** Answers one export, acceptance or download request and returns true, or returns false when the request is for another handler. */
 export function handleExportRoute(
   req: IncomingMessage,
@@ -71,41 +121,7 @@ export function handleExportRoute(
           sendJson(res, 400, { error: 'A film title is required for export' });
           return;
         }
-        const filename = `${outFormat}.mp4`;
-        const rendersDir = path.join(videosDir, postedFilm.id, 'renders');
-        const outPath = path.join(rendersDir, filename);
-        let renderedFilm: Film = postedFilm;
-        let endCardNotice: string | undefined;
-
-        const { job, busy } = jobs.start({
-          film: postedFilm,
-          filmId: postedFilm.id,
-          format: outFormat,
-          filmTitle: postedFilm.title,
-          fps: postedFilm.fps || DEFAULT_FPS,
-          durationInFrames: deliveryTimeline(postedFilm, outFormat).totalFrames,
-          filename,
-          outPath,
-          deliver: true,
-          prepare: async (snapshot) => {
-            renderedFilm = snapshot;
-            // The end card speaks in the film's own voice: attach its line (synthesizing it when the
-            // narration voice is known) before rendering. A failure leaves the card silent.
-            try {
-              const endCard = await ensureEndCardVoice(snapshot.id, { film: snapshot });
-              renderedFilm = endCard.film;
-              endCardNotice = endCard.notice;
-            } catch (err) {
-              endCardNotice = `end card line could not be attached (${err instanceof Error ? err.message : String(err)}); the card stays silent`;
-            }
-            return renderedFilm;
-          },
-          onMaster: (master) => {
-            writeDescriptionCredits(rendersDir, [renderedFilm]);
-            if (master.status === 'skipped') endCardNotice = [endCardNotice, `Master skipped: ${master.reason}`].filter(Boolean).join('; ');
-            return endCardNotice;
-          },
-        });
+        const { job, busy } = startStudioExport(postedFilm, outFormat, jobs);
         if (busy) {
           const sameFilm = job.filmId === postedFilm.id;
           const error = sameFilm

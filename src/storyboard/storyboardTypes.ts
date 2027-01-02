@@ -143,6 +143,8 @@ export interface StoryboardStop {
   missingOrders?: number[];
   /** True only when a team or chat run is actively drawing right now. */
   working?: boolean;
+  /** ISO timestamp of the last storyboard change (used to notice a stalled draw honestly). */
+  updatedAt?: string;
   drawnCount: number;
   pendingRevisionIds?: string[];
   failures: number;

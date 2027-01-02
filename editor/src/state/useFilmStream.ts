@@ -12,7 +12,7 @@ import type { RemoteFilm, SyncEvent, Transition } from "./filmSyncMachine";
 import { sameFilmContent } from "./useFilmHistory";
 
 export interface FilmListChangePayload {
-  action: "deleted" | "restored" | "deletion_requested" | "deletion_dismissed";
+  action: "created" | "deleted" | "restored" | "deletion_requested" | "deletion_dismissed";
   filmId: string;
   filmIds: string[];
 }

@@ -6,6 +6,7 @@
 
 import { Fragment, useState, type ReactNode } from "react";
 import { Check, Play, RotateCcw, Square, Undo2, X } from "lucide-react";
+import { activeCommandLabel, type FilmLiveActivity } from "../../../../backend/agentBridge/liveActivityTypes";
 import type { AgentId, Connection, Job } from "../../../../backend/agentRun/connectionTypes";
 import { JOB_LABEL, JOBS, type Work } from "../../../../backend/team/types";
 import { useElapsed } from "../../state/useElapsed";
@@ -13,8 +14,11 @@ import { isOpen, type Wish } from "../../state/useFilmTeam";
 import { AnswerText } from "../chat/AnswerText";
 import { CopyButton } from "../chat/CopyButton";
 import { answerCopyText } from "../chat/copyText";
+import { PlainErrorBox } from "../chat/PlainErrorBox";
+import { plainErrorSummary } from "../chat/plainError";
 import { Goldfish, GoldfishMini } from "../Goldfish";
-import { Button, Note, cn } from "../ui";
+import { Button, cn } from "../ui";
+import { LiveActivityFeed } from "./LiveActivityFeed";
 import { TakeRecording } from "./TakeRecording";
 import { SeatTag } from "./TeamButton";
 import { formatTimecode } from "../../utils/time";
@@ -22,6 +26,8 @@ import { formatTimecode } from "../../utils/time";
 export interface TeamCardProps {
   filmId: string;
   wish: Wish;
+  /** Live thinking and command stream for this film, shown directly inside the open/latest work card. */
+  activity?: FilmLiveActivity | null;
   /** False for an older wish, which shows only what came of it. */
   whole: boolean;
   /** True while something of the film is being changed, so nothing can be taken back. */
@@ -64,13 +70,13 @@ function wordsOf(work: Work): string {
     case "waiting": return work.now ?? "Starts soon";
     case "needs_you": return "Waits for you";
     case "stopped": return "Stopped";
-    case "failed": return `Did not work. ${work.result?.split("\n")[0] ?? ""}`;
+    case "failed": return plainErrorSummary(work.result);
     default: return (work.state === "done" ? work.change?.title : undefined) ?? work.result?.split("\n")[0] ?? "Done";
   }
 }
 
 /** The team on one wish. */
-export function TeamCard({ filmId, wish, whole, busy, shownElsewhereWorkIds, connections = [], onAnswer, onAgree, onStop, onUndo, onWatch, onInstead, onAgain, onWords, onRecord, onExport }: TeamCardProps) {
+export function TeamCard({ filmId, wish, activity = null, whole, busy, shownElsewhereWorkIds, connections = [], onAnswer, onAgree, onStop, onUndo, onWatch, onInstead, onAgain, onWords, onRecord, onExport }: TeamCardProps) {
   const { lead, jobs } = wish, all = [lead, ...jobs], open = isOpen(lead);
   const elapsed = useElapsed(lead.startedAt, open);
   const took = open || !lead.startedAt || !lead.endedAt ? elapsed : (Date.parse(lead.endedAt) - Date.parse(lead.startedAt)) / 1000;
@@ -80,47 +86,67 @@ export function TeamCard({ filmId, wish, whole, busy, shownElsewhereWorkIds, con
   const asks = allAsks.filter(({ id }) => !shownElsewhere?.has(id));
   const stuck = all.filter(({ id, state, alternatives }) => state === "waiting" && alternatives && !shownElsewhere?.has(id));
   const atWork = [...jobs, lead].find(({ state }) => state === "working");
+  const liveStepTitle = open ? activeCommandLabel(activity, lead.id) : null;
   // Only counts once nobody is at work any more: until then the Lead may still give the job again.
   const missing = notDone(wish), short = missing !== "" && (lead.state === "done" || allAsks[0]?.readyToExport === true) && !taken;
   const title = short ? "Not finished" : allAsks.length ? (allAsks[0].readyToExport ? "Your film is ready" : "Your turn")
-    : atWork ? atWork.now ?? "Thinking"
+    : liveStepTitle ?? (atWork ? atWork.now ?? "Thinking"
       : open ? lead.now ?? "Starts soon"
-        : taken ? "Taken back" : lead.state === "done" ? "Done" : lead.state === "stopped" ? "Stopped" : "This did not work";
-  // The Lead alone has answered a question; there is no team to show.
-  const talked = !open && jobs.length === 0 && lead.state === "done";
+        : taken ? "Taken back" : lead.state === "done" ? "Done" : lead.state === "stopped" ? "Stopped" : "This did not work");
+  // The Lead alone has answered a question; there is no team to show. A solo worker that changed or checked the film keeps its card.
+  const solo = lead.solo === true && jobs.length === 0;
+  const talked = !open && jobs.length === 0 && lead.state === "done" && !(solo && (lead.change || lead.readyToExport || lead.check));
+  // When the plain error box renders below the card, it owns the single Go on button so the action is never duplicated.
+  const hasErrorBox = !open && lead.state === "failed" && Boolean(lead.result);
   return (
     <>
       {talked ? null : (
-        <section data-testid="team-card" data-team-state={lead.state} aria-label="Your team" className="overflow-hidden rounded-lg border border-line font-sans text-sm">
+        <section data-testid="team-card" data-team-state={lead.state} data-team-mode={solo ? "solo" : "team"} aria-label={solo ? "Your worker" : "Your team"} className="overflow-hidden rounded-lg border border-line font-sans text-sm">
           {whole ? (
-            <div aria-hidden className="team-water">
-              {JOBS.map((job) => {
-                const newest = newestOf(all.filter((work) => work.job === job))?.state ?? "waiting", state = short && !open && job === "orchestrator" ? "stopped" : newest;
-                return <span key={job} className="team-fish" data-job={job} data-state={state}><Goldfish working={state === "working"} /><Badge state={state} /></span>;
-              })}
+            <div aria-hidden className={cn("team-water", solo && "team-water-solo")}>
+              {solo ? (
+                <span className="team-fish" data-job="orchestrator" data-state={lead.state}><Goldfish working={lead.state === "working"} /><Badge state={lead.state} /></span>
+              ) : (
+                JOBS.map((job) => {
+                  const newest = newestOf(all.filter((work) => work.job === job))?.state ?? "waiting", state = short && !open && job === "orchestrator" ? "stopped" : newest;
+                  return <span key={job} className="team-fish" data-job={job} data-state={state}><Goldfish working={state === "working"} /><Badge state={state} /></span>;
+                })
+              )}
             </div>
           ) : null}
           <div className="flex items-center gap-2 py-2.5 pl-4 pr-3">
             <div role="status" className="min-w-0 flex-1">
               <p className="line-clamp-2 font-semibold text-ink">{title}</p>
-              <p className="text-xs tabular-nums text-ink-soft">{jobs.length ? `${done} of ${jobs.length} ${jobs.length === 1 ? "job" : "jobs"} done, ` : ""}{formatTimecode(took)}</p>
+              <p className="text-xs tabular-nums text-ink-soft">{!solo && jobs.length ? `${done} of ${jobs.length} ${jobs.length === 1 ? "job" : "jobs"} done, ` : ""}{formatTimecode(took)}</p>
             </div>
-            {open && !allAsks[0]?.readyToExport ? <Button size="sm" onClick={() => onStop(lead)}><Square className="h-3 w-3" aria-hidden /> Stop all</Button> : null}
-            {whole && (short || (!open && lead.state !== "done")) ? <Button size="sm" onClick={() => onAgain(short ? missing : "")} disabled={busy}><RotateCcw className="h-3 w-3" aria-hidden /> Go on</Button> : null}
+            {open && !allAsks[0]?.readyToExport ? <Button size="sm" onClick={() => onStop(lead)}><Square className="h-3 w-3" aria-hidden /> {solo ? "Stop" : "Stop all"}</Button> : null}
+            {whole && !hasErrorBox && (short || (!open && lead.state !== "done")) ? <Button size="sm" onClick={() => onAgain(short ? missing : "")} disabled={busy}><RotateCcw className="h-3 w-3" aria-hidden /> Go on</Button> : null}
             {!open ? <Result work={lead} busy={busy} onWatch={onWatch} onUndo={onUndo} /> : null}
           </div>
           {whole ? (
             <ul className="flex flex-col px-2 pb-2">
-              {JOBS.map((job) => {
-                const works = all.filter((work) => work.job === job), work = newestOf(works);
-                return work ? <Row key={job} job={job} works={works} work={work} busy={busy} connections={connections} onStop={onStop} onUndo={onUndo} onWatch={onWatch} /> : null;
-              })}
+              {solo ? (
+                <Row job="orchestrator" solo works={[lead]} work={lead} busy={busy} connections={connections} onStop={onStop} onUndo={onUndo} onWatch={onWatch} />
+              ) : (
+                JOBS.map((job) => {
+                  const works = all.filter((work) => work.job === job), work = newestOf(works);
+                  return work ? <Row key={job} job={job} works={works} work={work} busy={busy} connections={connections} onStop={onStop} onUndo={onUndo} onWatch={onWatch} /> : null;
+                })
+              )}
             </ul>
+          ) : null}
+          {whole ? (
+            <LiveActivityFeed
+              activity={activity}
+              wishId={lead.id}
+              active={open && allAsks.length === 0}
+              showJob={!solo && jobs.length > 0}
+            />
           ) : null}
         </section>
       )}
       {stuck.map((work) => (
-        <Ask key={work.id} job={work.job} warn title={`${JOB_LABEL[work.job]} has to wait`} text={work.now} copy="Copy the error">
+        <Ask key={work.id} job={work.job} warn title={work.solo ? "Waiting to continue" : `${JOB_LABEL[work.job]} has to wait`} text={work.now} copy="Copy the error">
           {work.alternatives!.map((other) => (
             <Button key={`${other.id}:${other.model ?? ""}`} size="sm" tone="primary" className="h-auto min-h-8 max-w-full shrink whitespace-normal break-words py-1.5 text-left leading-snug" onClick={() => onInstead(work.job, other.id, other.model)}>
               {other.label ?? `Let ${other.name} do it`}
@@ -160,16 +186,27 @@ export function TeamCard({ filmId, wish, whole, busy, shownElsewhereWorkIds, con
           </Ask>
         ) : <Ask key={work.id} job="script" title="New words" text={work.question} copy="Copy the answer"><Button size="sm" tone="primary" onClick={() => onAgree(work)}>Go on</Button></Ask>;
         return (
-          <Ask key={work.id} job={work.job} title={`${JOB_LABEL[work.job]} asks`} text={work.question} copy="Copy the answer">
+          <Ask key={work.id} job={work.job} title={work.solo ? "Question for you" : `${JOB_LABEL[work.job]} asks`} text={work.question} copy="Copy the answer">
             {work.choices?.map((choice, index) => <Button key={choice} size="sm" tone={index === 0 ? "primary" : "default"} className="h-auto min-h-8 max-w-full shrink whitespace-normal break-words py-1.5 text-left leading-snug" onClick={() => onAnswer(work, choice)}>{choice}</Button>)}
           </Ask>
         );
       })}
       {!open && lead.result ? lead.state === "failed" ? (
-        <Note tone="danger" className="group/copy relative pr-9">
-          {lead.result}
-          <CopyButton text={lead.result} label="Copy the error" always className="right-1.5 top-1.5" />
-        </Note>
+        <PlainErrorBox
+          raw={lead.result}
+          context={{
+            kind: "team",
+            hasChanges: Boolean(lead.change) || jobs.some((job) => Boolean(job.change)),
+            retryLabel: whole ? "Go on" : null,
+          }}
+          actions={
+            whole ? (
+              <Button size="xs" tone="primary" onClick={() => onAgain(short ? missing : "")} disabled={busy}>
+                <RotateCcw className="h-3 w-3" aria-hidden /> Go on
+              </Button>
+            ) : undefined
+          }
+        />
       ) : (
         <div className="group/copy relative pr-7">
           <AnswerText answer={lead.result} className="text-ink" />
@@ -199,24 +236,24 @@ function Result({ work, busy, onWatch, onUndo }: { work: Work; busy: boolean; on
   if (!change || change.undone) return null;
   return (
     <span className="flex shrink-0">
-      {work.job === "script" ? null : <Button tone="ghost" size="sm" iconOnly onClick={() => onWatch(change.fromSec)} title="See it" aria-label={`See what ${JOB_LABEL[work.job]} changed`}><Play className="h-3.5 w-3.5" aria-hidden /></Button>}
-      <Button tone="ghost" size="sm" iconOnly disabled={busy} onClick={() => onUndo(work)} title={work.job === "orchestrator" ? "Undo all of it" : "Undo"} aria-label={work.job === "orchestrator" ? "Undo everything the team did" : `Undo ${JOB_LABEL[work.job]}`}><Undo2 className="h-3.5 w-3.5" aria-hidden /></Button>
+      {work.job === "script" ? null : <Button tone="ghost" size="sm" iconOnly onClick={() => onWatch(change.fromSec)} title="See it" aria-label={work.solo ? "See what changed" : `See what ${JOB_LABEL[work.job]} changed`}><Play className="h-3.5 w-3.5" aria-hidden /></Button>}
+      <Button tone="ghost" size="sm" iconOnly disabled={busy} onClick={() => onUndo(work)} title={work.solo ? "Undo" : work.job === "orchestrator" ? "Undo all of it" : "Undo"} aria-label={work.solo ? "Undo this change" : work.job === "orchestrator" ? "Undo everything the team did" : `Undo ${JOB_LABEL[work.job]}`}><Undo2 className="h-3.5 w-3.5" aria-hidden /></Button>
     </span>
   );
 }
 
-// One job: who has it, what it does now or how it ended.
-function Row({ job, works, work, busy, connections, onStop, onUndo, onWatch }: { job: Job; works: Work[]; work: Work; busy: boolean; connections: readonly Connection[]; onStop: (work: Work) => void; onUndo: (work: Work) => void; onWatch: (atSec: number) => void }) {
+// One job, or the single worker doing all jobs: who has it, what it does now or how it ended.
+function Row({ job, solo = false, works, work, busy, connections, onStop, onUndo, onWatch }: { job: Job; solo?: boolean; works: Work[]; work: Work; busy: boolean; connections: readonly Connection[]; onStop: (work: Work) => void; onUndo: (work: Work) => void; onWatch: (atSec: number) => void }) {
   const [reading, setReading] = useState(false);
   const running = works.filter(isOpen), words = wordsOf(work), note = !isOpen(work) && job !== "orchestrator" ? work.result : undefined;
   // The newest change that still stands goes back first.
   const changed = [...works].reverse().find(({ change }) => change && !change.undone);
   const text = <span className={cn("block text-ink-soft", !reading && "line-clamp-2")}>{reading && note ? note.split("\n").map((line, index) => <Fragment key={index}>{line}<br /></Fragment>) : words}</span>;
   return (
-    <li data-team-job={job} data-state={work.state} className={cn("flex items-center gap-2.5 rounded-lg px-2 py-1.5", work.state === "working" && "bg-sunken")}>
+    <li data-team-job={job} data-team-solo={solo ? "true" : undefined} data-state={work.state} className={cn("flex items-center gap-2.5 rounded-lg px-2 py-1.5", work.state === "working" && "bg-sunken")}>
       <GoldfishMini job={job} className="h-7 w-7 shrink-0" />
       <div className="min-w-0 flex-1 leading-snug">
-        <p><strong className="font-semibold text-ink">{JOB_LABEL[job]}</strong> <SeatTag seat={work.seat} connections={connections} /></p>
+        <p><strong className="font-semibold text-ink">{solo ? "All jobs" : JOB_LABEL[job]}</strong> <SeatTag seat={work.seat} connections={connections} /></p>
         {note ? <button type="button" aria-expanded={reading} title={reading ? "Less" : "Read the note"} onClick={() => setReading(!reading)} className="w-full text-left hover:text-ink">{text}</button> : text}
         {work.check?.state === "running" && work.check.percent !== undefined ? <span role="progressbar" aria-label="The check" aria-valuenow={work.check.percent} className="mt-1.5 block h-1 overflow-hidden rounded-full bg-sunken-2"><span className="block h-full rounded-full bg-select transition-[width]" style={{ width: `${work.check.percent}%` }} /></span> : null}
       </div>

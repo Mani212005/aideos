@@ -17,18 +17,34 @@ import { tryUseRecordedTake } from "../team/recordedAnswer";
 import { handleTeamRoute } from "../team/routes";
 import { TeamRunner, type TeamRunnerDeps } from "../team/teamRunner";
 import { TeamStore } from "../team/teamStore";
-import type { Work } from "../team/types";
+import type { Team, Work } from "../team/types";
 import { getVideosDir } from "../videoPackageLoader";
 import { helloScene } from "./fixtureFilms";
 import { removeFilmPackage } from "./writeFixtureFilm";
 
 type Outcome = Awaited<ReturnType<typeof runSeat>>;
 
-/** A Studio with a stand-in maker whose turns end when the test says so. Without a film that is there already it makes a small one. */
-export async function teamDesk(t: test.TestContext, film: string, deps: Partial<TeamRunnerDeps> = {}) {
+const REAL_TEAM: Team = {
+  orchestrator: { agent: "claude", model: "opus" },
+  script: { agent: "claude", model: "sonnet" },
+  pictures: { agent: "claude", model: "opus" },
+  flow: { agent: "claude", model: "sonnet" },
+  review: { agent: "claude", model: "opus" },
+};
+
+/** A Studio with a stand-in maker whose turns end when the test says so. Without a film that is there already it makes a small one. Defaults to a two-model team so multi-job tests exercise a real team; pass `{ solo: true }` for one-worker mode. */
+export async function teamDesk(
+  t: test.TestContext,
+  film: string,
+  deps: Partial<TeamRunnerDeps> = {},
+  options: { solo?: boolean } = {},
+) {
   const folder = path.join(getVideosDir(), film);
   if (!fs.existsSync(folder)) helloScene(film);
   const store = new TeamStore({ usualFile: path.join(folder, "usual.json"), everyone: () => ({ agent: "claude" }), refuseChoice: async () => null });
+  if (!options.solo && !fs.existsSync(path.join(folder, "team.json"))) {
+    await store.save(film, { team: REAL_TEAM });
+  }
   const turns: Array<{ mcpUrl: string; prompt: string; end: (output?: string) => void; call: (name: string, args: object) => ReturnType<typeof rpc> }> = [];
   const owner = { local: true };
   let base = "";

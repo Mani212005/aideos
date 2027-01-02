@@ -251,6 +251,8 @@ export function useFilmProject(
         void syncFilmList(change.filmIds, { deletedId: change.filmId });
       } else if (change.action === "restored") {
         void syncFilmList(change.filmIds, { restoredId: change.filmId });
+      } else if (change.action === "created") {
+        void syncFilmList(change.filmIds);
       }
     },
     [syncFilmList],
