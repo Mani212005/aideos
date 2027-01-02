@@ -1,5 +1,5 @@
 /**
- * File Description: Studio HTTP route handlers for the Guided Voice Booth (/lines, /follow, /progress, /process, /clean-narration, /said, /attach, /audio/:filmId/:takeId/:file). /said tells before the attach which lines the owner said in other words. /follow hears a few seconds of speech on this machine for the teleprompter and keeps nothing. Recording a take only writes under voice-booth/takes/<takeId>/ and never touches a film's narration; /attach is the one explicit action that makes a take the film's narration. Every take is cleaned by the shared voice cleanup (autoTrim with Studio Polish): room tone over digital gaps, lowered breaths, crossfaded cuts and the best local denoise engine, and the report says only what really ran.
+ * File Description: Studio HTTP route handlers for the Guided Voice Booth (/lines, /follow, /progress, /save, /process, /clean-narration, /said, /attach, /audio/:filmId/:takeId/:file). /save stores a raw recording on disk at once without cleaning, cutting, transcribing or using it yet; /process cleans it only after the owner allows it. /said tells before the attach which lines the owner said in other words. /follow hears a few seconds of speech on this machine for the teleprompter and keeps nothing. Recording a take only writes under voice-booth/takes/<takeId>/ and never touches a film's narration; /attach is the one explicit action that makes a take the film's narration. Every take is cleaned by the shared voice cleanup (autoTrim with Studio Polish): room tone over digital gaps, lowered breaths, crossfaded cuts and the best local denoise engine, and the report says only what really ran.
  * Inputs and outputs: HTTP requests with script text, base64 audio takes, a film narration to clean or a take to attach -> cue-tagged teleprompter decks, per-take raw/master WAV files with loudness, trim, cleanup and measured before/after metrics, and an attach result (kept earlier narration, saved, kept or out-of-date word timings). A cleaned take is recognised in the background (takeWords.ts), so /attach finds its words ready and never blocks the server.
  * The routes only read, check, call and answer: the cleaning of a take is in backend/audio/voiceBooth/cleanTake.ts, the attaching of a take in attachTake.ts, the lines of a film in filmLines.ts and the shapes of the answers in boothTypes.ts.
  * Used by: backend/server/studioServer.ts and backend/voiceBoothRoutes.test.ts.
@@ -14,7 +14,7 @@ import { type BoothChild } from "../audio/voiceBooth/childRun";
 import { followVoiceStatus, getReadyToFollow, hearVoice, stopFollowing } from "../audio/voiceBooth/followVoice";
 import { recogniseInBackground, setRecognitionAside } from "../audio/voiceBooth/takeWords";
 import { allLinesToRecord, shortLines } from "../audio/voiceBooth/filmLines";
-import { VoiceBoothNarrationNotFoundError, cleanFilmNarration, cleaningNow, processVoiceBoothTake, restoreRestart, takeFolder } from "../audio/voiceBooth/cleanTake";
+import { VoiceBoothNarrationNotFoundError, cleanFilmNarration, cleaningNow, processSavedVoiceBoothTake, processVoiceBoothTake, restoreRestart, saveVoiceBoothTake, takeFolder } from "../audio/voiceBooth/cleanTake";
 import { VoiceBoothTakeNotFoundError, attachVoiceBoothTake, hearTake, whatWasSaid } from "../audio/voiceBooth/attachTake";
 import { TAKE_ID } from "../audio/voiceBooth/boothTypes";
 import { isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent } from "../studioRequest";
@@ -178,12 +178,57 @@ export function handleVoiceBoothRoute(
     }
   }
 
+  if (pathname === "/api/voice-booth/save" && req.method === "POST") {
+    void readJsonBody(req, MAX_AUDIO_JSON_BYTES)
+      .then(async (body: unknown) => {
+        const payload = body as {
+          filmId?: unknown;
+          takeKind?: unknown;
+          audioBase64?: unknown;
+          expectedLines?: unknown;
+          mimeType?: unknown;
+        };
+        if (typeof payload.filmId !== "string" || !isSafeId(payload.filmId)) {
+          deps.sendJson(res, 400, { error: "Expected a valid filmId." });
+          return;
+        }
+        if (payload.takeKind !== "long" && payload.takeKind !== "short") {
+          deps.sendJson(res, 400, { error: "Expected takeKind to be 'long' or 'short'." });
+          return;
+        }
+        if (typeof payload.audioBase64 !== "string" || !payload.audioBase64.trim()) {
+          deps.sendJson(res, 400, { error: "Expected non-empty audioBase64 payload." });
+          return;
+        }
+        const stripped = payload.audioBase64.includes(",")
+          ? payload.audioBase64.slice(payload.audioBase64.indexOf(",") + 1)
+          : payload.audioBase64;
+        const audioBuffer = Buffer.from(stripped, "base64");
+        const saved = await saveVoiceBoothTake({
+          filmId: payload.filmId,
+          takeKind: payload.takeKind,
+          audioBuffer,
+          expectedLines: Array.isArray(payload.expectedLines) && payload.expectedLines.every((line) => typeof line === "string")
+            ? payload.expectedLines : undefined,
+          mimeType: typeof payload.mimeType === "string" ? payload.mimeType : undefined,
+        });
+        (deps.team ?? teamRunner()).reconsider(payload.filmId);
+        deps.sendJson(res, 200, saved);
+      })
+      .catch((err: unknown) => {
+        const reply = voiceBoothErrorReply(err);
+        deps.sendJson(res, reply.status, { error: reply.error });
+      });
+    return true;
+  }
+
   if (pathname === "/api/voice-booth/process" && req.method === "POST") {
     void readJsonBody(req, MAX_AUDIO_JSON_BYTES)
       .then(async (body: unknown) => {
         const payload = body as {
           filmId?: unknown;
           takeKind?: unknown;
+          takeId?: unknown;
           audioBase64?: unknown;
           expectedLines?: unknown;
           restore?: { takeId?: unknown; start?: unknown };
@@ -203,6 +248,23 @@ export function handleVoiceBoothRoute(
           const { takeId, start } = payload.restore;
           if (typeof takeId !== "string" || !TAKE_ID.test(takeId) || typeof start !== "number") throw new Error("Invalid restart.");
           const result = await restoreRestart(payload.filmId, payload.takeKind, takeId, start);
+          deps.sendJson(res, 200, result);
+          hearTake(result, deps.recogniser);
+          return;
+        }
+        if (typeof payload.takeId === "string") {
+          if (!TAKE_ID.test(payload.takeId)) {
+            deps.sendJson(res, 400, { error: "Expected a valid takeId." });
+            return;
+          }
+          setRecognitionAside();
+          const result = await processSavedVoiceBoothTake({
+            filmId: payload.filmId,
+            takeKind: payload.takeKind,
+            takeId: payload.takeId,
+            roomNoiseMode: payload.roomNoiseMode === "busy" ? "busy" : "quiet",
+            useWhisper: payload.useWhisper !== false,
+          });
           deps.sendJson(res, 200, result);
           hearTake(result, deps.recogniser);
           return;

@@ -34,7 +34,7 @@ import type { RawClipCutlist } from "../../../../backend/rawClip/cutlist";
 import { getRawClipCutlist, toggleRawClipCutRequest } from "../../state/rawClipRequests";
 import { useStudioReadOnly } from "../../state/studioAccess";
 import { useBoothVoiceFollowing } from "../useBoothVoiceFollowing";
-import { useBoothTakes } from "../useBoothTakes";
+import { isRawTake, useBoothTakes } from "../useBoothTakes";
 import { Button, SegmentedTabs, SkeletonRows, Spinner } from "../ui";
 import { madeVoiceName } from "./voiceChoice";
 import { useNoClonedVoice, useVoiceChoice } from "./useVoiceChoice";
@@ -59,6 +59,7 @@ import { PaperCutBar } from "./PaperCutBar";
 import { PaperCutView } from "./PaperCutView";
 import { PaperSettingsPopover } from "./PaperSettingsPopover";
 import { PaperTakeBar } from "./PaperTakeBar";
+import { CleaningProgress } from "./CleaningProgress";
 import "./paperPage.css";
 
 /** Static resting waveform heights matching the approved Paper Page bar rhythm. */
@@ -378,8 +379,8 @@ export function PaperPage({
     shortReadScript: scripts.serializedByShape.reel,
     activeDeck,
     roomNoiseMode,
-    onTakeReady: (take) => {
-      const shape: ScriptShape = take.takeKind === "short" ? "reel" : "long";
+    onNewTake: (takeKind) => {
+      const shape: ScriptShape = takeKind === "short" ? "reel" : "long";
       setTakeSerialByShape((prev) => ({ ...prev, [shape]: prev[shape] + 1 }));
     },
     onBeforeAttach,
@@ -583,7 +584,7 @@ export function PaperPage({
 
   // Switch between Full film and Short without shifting layout, preserving scroll position and flushing unsaved text.
   const switchShape = useCallback((next: ScriptShape) => {
-    if (isRecording || next === activeShape) return;
+    if (isRecording || takes.saving || takes.processing || next === activeShape) return;
     if (scrollRef.current) {
       scrollByShapeRef.current[activeShape] = scrollRef.current.scrollTop;
     }
@@ -595,7 +596,7 @@ export function PaperPage({
     requestAnimationFrame(() => {
       if (scrollRef.current) scrollRef.current.scrollTop = scrollByShapeRef.current[next] ?? 0;
     });
-  }, [activeShape, isRecording, scripts]);
+  }, [activeShape, isRecording, scripts, takes.processing, takes.saving]);
 
   useEffect(() => { onShape?.(activeShape); }, [activeShape, onShape]);
   // The chat wrote or took back a script: open its tab and read it at once.
@@ -611,7 +612,7 @@ export function PaperPage({
 
   // Start or stop recording directly on the page.
   const beginRecording = useCallback(() => {
-    if (readOnly || stats.wordCount === 0 || takes.processing || voiceChoice === "voice") return;
+    if (readOnly || stats.wordCount === 0 || takes.saving || takes.processing || voiceChoice === "voice") return;
     if (scripts.dirty[activeShape]) {
       void scripts.saveShapeNow(activeShape);
     }
@@ -625,7 +626,7 @@ export function PaperPage({
         if (followEnabled) startVoiceTracking(trackingMode);
       },
       (blob) => {
-        void takes.uploadAndProcessTake(blob, activeTakeKind);
+        void takes.saveRawTake(blob, activeTakeKind);
       },
     );
   }, [
@@ -696,13 +697,13 @@ export function PaperPage({
       }
       // Space toggles Record / Stop when focus is not on an unrelated button.
       const onOtherButton = target instanceof HTMLButtonElement && !target.hasAttribute("data-pp-record");
-      if (e.key === " " && !e.repeat && !onOtherButton && !activeTake && !takes.processing) {
+      if (e.key === " " && !e.repeat && !onOtherButton && !activeTake && !takes.saving && !takes.processing) {
         e.preventDefault();
         if (isRecording) stopRecording();
         else beginRecording();
         return;
       }
-      if (e.key.toLowerCase() === "r" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && !activeTake && !takes.processing) {
+      if (e.key.toLowerCase() === "r" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && !activeTake && !takes.saving && !takes.processing) {
         e.preventDefault();
         if (isRecording) stopRecording();
         else beginRecording();
@@ -722,6 +723,7 @@ export function PaperPage({
     scripts,
     stopRecording,
     takes.processing,
+    takes.saving,
   ]);
 
   const currentFlat = flatLines[activeCursor] ?? flatLines[0];
@@ -788,7 +790,7 @@ export function PaperPage({
             if (!file) return;
             setOpenMenu("");
             setLastAttachByShape((prev) => ({ ...prev, [activeShape]: null }));
-            void takes.uploadAndProcessTake(file, activeTakeKind);
+            void takes.saveRawTake(file, activeTakeKind);
           }}
         />
 
@@ -805,7 +807,7 @@ export function PaperPage({
               <button
                 type="button"
                 aria-pressed={activeShape === "long"}
-                disabled={isRecording}
+                disabled={isRecording || takes.saving || takes.processing}
                 onClick={() => switchShape("long")}
                 data-testid="pp-shape-long"
               >
@@ -814,7 +816,7 @@ export function PaperPage({
               <button
                 type="button"
                 aria-pressed={activeShape === "reel"}
-                disabled={isRecording}
+                disabled={isRecording || takes.saving || takes.processing}
                 onClick={() => switchShape("reel")}
                 data-testid="pp-shape-short"
               >
@@ -1148,7 +1150,7 @@ export function PaperPage({
             onCadenceWpm={setCadenceWpm}
             roomNoiseMode={roomNoiseMode}
             onRoomNoiseMode={setRoomNoiseMode}
-            processing={takes.processing}
+            processing={takes.saving || takes.processing}
             onUploadClick={() => fileInputRef.current?.click()}
             onCleanCurrent={() => {
               setOpenMenu("");
@@ -1175,8 +1177,8 @@ export function PaperPage({
           />
         )}
 
-        {/* Fixed-height bottom bar: Idle | Recording | Polishing | Take Review (0 px shift) */}
-        <footer className={`pp-foot${rawCutlist || isRecording || activeTake || madeTake || takes.processing ? "" : " pp-foot-choice"}`} data-testid="paper-footer">
+        {/* Fixed-height bottom bar: Idle | Recording | Saving | Raw Review | Processing Steps | Take Review (0 px shift) */}
+        <footer className={`pp-foot${rawCutlist || isRecording || activeTake || madeTake || takes.saving || takes.processing ? "" : " pp-foot-choice"}`} data-testid="paper-footer">
           {rawCutlist ? (
             <PaperCutBar
               cutlist={rawCutlist}
@@ -1185,12 +1187,37 @@ export function PaperPage({
               onToggleCut={(cutId) => void handleToggleRawCut(cutId)}
               onOpenFilm={onGoToCut}
             />
-          ) : takes.processing ? (
-            <div className="pp-take" role="status" data-testid="pp-polishing">
+          ) : takes.saving ? (
+            <div className="pp-take" role="status" data-testid="pp-saving">
               <Spinner />
-              <span className="text-sm font-medium text-ink">Polishing your recording...</span>
+              <span className="text-sm font-medium text-ink">Saving your recording...</span>
             </div>
-          ) : activeTake && !isRecording ? (
+          ) : takes.processing ? (
+            <CleaningProgress filmId={film.id} variant="bar" />
+          ) : activeTake && isRawTake(activeTake) && !isRecording ? (
+            <PaperTakeBar
+              take={{
+                takeId: activeTake.takeId,
+                rawUrl: activeTake.rawUrl,
+                masterUrl: activeTake.rawUrl,
+                metrics: {
+                  rawDurationSec: activeTake.rawDurationSec,
+                  masterDurationSec: activeTake.rawDurationSec,
+                },
+              }}
+              rawTake
+              takeNumber={Math.max(1, takeSerialByShape[activeShape])}
+              filmName={filmName}
+              teamWaits={teamWaits}
+              compareMode="raw"
+              onCompareMode={() => {}}
+              attaching={false}
+              attached={undefined}
+              onRetake={handleRetake}
+              onUse={() => void takes.processSavedTake(activeTake)}
+              onDone={onGoToCut}
+            />
+          ) : activeTake && !isRawTake(activeTake) && !isRecording ? (
             <PaperTakeBar
               take={activeTake}
               takeNumber={Math.max(1, takeSerialByShape[activeShape])}

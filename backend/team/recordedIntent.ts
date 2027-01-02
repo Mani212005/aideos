@@ -57,6 +57,7 @@ export function saysRecorded(text: string): boolean {
 
 export type RecordedAnswerOutcome =
   | { status: "attached"; takeId: string; attached: VoiceBoothAttachResult }
+  | { status: "needs_approval"; takeId: string; message: string }
   | { status: "missing_lines"; takeId: string; linesToRecord: LineToRecord[]; message: string }
   | { status: "needs_action"; takeId: string; message: string }
   | { status: "disk_full"; message: string }

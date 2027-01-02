@@ -69,6 +69,8 @@ export interface RecordedTake {
   heard?: string;
   /** The take of the same recording it stands for, when that was cleaned again. */
   cleanedFrom?: string;
+  /** True when the raw take is saved on disk and has not been allowed to process yet. */
+  raw?: true;
 }
 
 /** What stands between a new script and the rest of the work. */

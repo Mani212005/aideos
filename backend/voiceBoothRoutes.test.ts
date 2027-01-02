@@ -28,7 +28,7 @@ import { handleScriptsRoute } from "./server/routes/scripts";
 import { handleVoiceoverRoute } from "./server/routes/voiceover";
 import { extractSpokenBlocks } from "./scriptIntake";
 import { processVoiceBoothTake } from "./audio/voiceBooth/cleanTake";
-import type { VoiceBoothAttachResult, VoiceBoothProcessResult } from "./audio/voiceBooth/boothTypes";
+import type { VoiceBoothAttachResult, VoiceBoothProcessResult, VoiceBoothSavedTake } from "./audio/voiceBooth/boothTypes";
 import { advanceWordCursor, normalizeSpokenWord, tokenizeDeck, wordsMatchFuzzy } from "../editor/src/utils/teleprompterTracker";
 import { splitScriptIntoDecks } from "./audio/voiceBooth/teleprompterDecks";
 import { processAlive } from "./proc";
@@ -1252,6 +1252,108 @@ test("drawn Short refuses mismatched voice BEFORE publishing anything in reel/ (
     assert.equal(finalShort.shots[2].scriptText, "Morning arrives.");
     assert.notEqual(sha256File(path.join(reelDir, "voiceover.wav")), beforeAll["voiceover.wav"], "reel/voiceover.wav must now hold the reused take");
     assert.equal(sha256File(path.join(reelDir, "cut.json")), beforeAll["cut.json"], "reel/cut.json stays untouched");
+  } finally {
+    fs.rmSync(pkg, { recursive: true, force: true });
+  }
+});
+
+test("POST /api/voice-booth/save keeps the raw take on disk without cleaning or transcribing, then /process cleans it on approval and keeps already-processed takes untouched", async () => {
+  const filmId = "voice-booth-raw-save-approval-test";
+  const pkg = resolvePackageDir(filmId);
+  fs.rmSync(pkg, { recursive: true, force: true });
+  fs.mkdirSync(pkg, { recursive: true });
+  const baseFilm = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "examples/hello-scene/film.json"), "utf8"));
+  delete baseFilm.voiceover;
+  baseFilm.id = filmId;
+  fs.writeFileSync(path.join(pkg, "film.json"), JSON.stringify(baseFilm, null, 2));
+  fs.writeFileSync(path.join(pkg, "script.md"), "[NARRATION]\nFirst line.\n\n[NARRATION]\nSecond line.\n");
+
+  try {
+    const wavBase64 = makeTestVoiceWav().toString("base64");
+    const saved1Res = await callRoute("POST", "/api/voice-booth/save", {
+      filmId,
+      takeKind: "long",
+      audioBase64: wavBase64,
+      mimeType: "audio/wav",
+      expectedLines: ["First line.", "Second line."],
+    });
+    assert.equal(saved1Res.status, 200);
+    const saved1 = saved1Res.body as VoiceBoothSavedTake;
+    assert.equal(saved1.state, "raw");
+    assert.equal(saved1.takeKind, "long");
+    assert.ok(saved1.rawDurationSec > 2, "expected measured raw duration");
+
+    const take1Dir = path.join(pkg, "voice-booth", "takes", saved1.takeId);
+    assert.ok(fs.existsSync(path.join(take1Dir, "upload.wav")), "upload.wav must be safe on disk immediately");
+    assert.ok(fs.existsSync(path.join(take1Dir, "raw.wav")), "raw.wav must be safe on disk immediately");
+    assert.equal(fs.existsSync(path.join(take1Dir, "master.wav")), false, "master.wav must not be created before approval");
+    assert.equal(fs.existsSync(path.join(take1Dir, "words.json")), false, "words.json must not be created before approval");
+    assert.equal(fs.existsSync(path.join(pkg, "voiceover.wav")), false, "film voiceover.wav must not be touched");
+
+    // Raw audio is playable right away, while attaching an unprocessed take is refused.
+    const rawAudio = await callRoute("GET", saved1.rawUrl);
+    assert.equal(rawAudio.status, 200);
+    assert.equal(rawAudio.servedFile, path.join(take1Dir, "raw.wav"));
+    const attachRaw = await callRoute("POST", "/api/voice-booth/attach", { filmId, takeId: saved1.takeId });
+    assert.equal(attachRaw.status, 404);
+
+    // Waiting takes list includes the saved raw take marked raw: true.
+    const waitingBefore = recordedTakes(pkg);
+    assert.equal(waitingBefore.length, 1);
+    assert.equal(waitingBefore[0].id, saved1.takeId);
+    assert.equal(waitingBefore[0].raw, true);
+
+    const take1UploadSha = fileHash(path.join(take1Dir, "upload.wav"));
+    const take1RawSha = fileHash(path.join(take1Dir, "raw.wav"));
+
+    // Record again: take 2 lands in its own folder and take 1 is never deleted or modified.
+    const saved2Res = await callRoute("POST", "/api/voice-booth/save", {
+      filmId,
+      takeKind: "long",
+      audioBase64: makeRoomNoiseTakeWav().toString("base64"),
+      mimeType: "audio/wav",
+      expectedLines: ["First line.", "Second line."],
+    });
+    assert.equal(saved2Res.status, 200);
+    const saved2 = saved2Res.body as VoiceBoothSavedTake;
+    assert.notEqual(saved2.takeId, saved1.takeId);
+    const take2Dir = path.join(pkg, "voice-booth", "takes", saved2.takeId);
+    const take2UploadSha = fileHash(path.join(take2Dir, "upload.wav"));
+    const take2RawSha = fileHash(path.join(take2Dir, "raw.wav"));
+
+    // Approve take 2: /process cleans take 2 from raw.wav while leaving raw files and take 1 untouched.
+    const procRes = await callRoute("POST", "/api/voice-booth/process", {
+      filmId,
+      takeKind: "long",
+      takeId: saved2.takeId,
+      roomNoiseMode: "quiet",
+      useWhisper: false,
+    });
+    assert.equal(procRes.status, 200);
+    const proc = procRes.body as VoiceBoothProcessResult;
+    assert.equal(proc.takeId, saved2.takeId);
+    assert.ok(fs.existsSync(path.join(take2Dir, "master.wav")), "master.wav must be created after approval");
+    assert.equal(fileHash(path.join(take2Dir, "upload.wav")), take2UploadSha, "upload.wav must never change");
+    assert.equal(fileHash(path.join(take2Dir, "raw.wav")), take2RawSha, "raw.wav must never change");
+    assert.equal(fileHash(path.join(take1Dir, "upload.wav")), take1UploadSha, "earlier take upload.wav must never change");
+    assert.equal(fileHash(path.join(take1Dir, "raw.wav")), take1RawSha, "earlier take raw.wav must never change");
+    assert.equal(fs.existsSync(path.join(take1Dir, "master.wav")), false, "earlier unapproved take must remain unprocessed");
+
+    const saved2Meta = JSON.parse(fs.readFileSync(path.join(take2Dir, "take.json"), "utf8")) as { createdAt?: string; state?: string };
+    assert.equal(saved2Meta.createdAt, saved2.createdAt, "processing must preserve original recording timestamp");
+    assert.equal(saved2Meta.state, "processed");
+
+    // Calling /process again on an already-processed take keeps master.wav byte-for-byte identical.
+    const masterShaBefore = fileHash(path.join(take2Dir, "master.wav"));
+    const procAgain = await callRoute("POST", "/api/voice-booth/process", {
+      filmId,
+      takeKind: "long",
+      takeId: saved2.takeId,
+      roomNoiseMode: "busy",
+      useWhisper: false,
+    });
+    assert.equal(procAgain.status, 200);
+    assert.equal(fileHash(path.join(take2Dir, "master.wav")), masterShaBefore, "already-processed take must stay untouched");
   } finally {
     fs.rmSync(pkg, { recursive: true, force: true });
   }
