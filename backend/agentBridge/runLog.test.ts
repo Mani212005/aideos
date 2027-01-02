@@ -21,7 +21,7 @@ import { isFilmFileName, packageDir, readPackageFilm, readStoredFilm, withFilmLo
 import { startFilmWatcher } from "../server/studioFilms";
 import { sendMessage, viewChat } from "../studioChat/chat";
 import { writeFixtureFilm } from "../testSupport/writeFixtureFilm";
-import { redactText } from "./redact";
+import { redactRecord, redactText } from "./redact";
 import {
   RUN_LOG_SCHEMA,
   formatRunLogSummary,
@@ -359,6 +359,70 @@ test("shared redactText strips secrets, emails, data URLs, and truncates long st
   assert.match(out, /\[redacted-email\]/);
   assert.match(out, /\[image data omitted\]/);
   assert.equal(redactText("x".repeat(50), 20).length, 20);
+});
+
+test("redactRecord recurses into arrays, bounds array length, and keeps secrets out of run-log.jsonl", () => {
+  const bigImage = `data:image/png;base64,${"C".repeat(120)}`;
+  const edits = [
+    {
+      op: "set_note",
+      apiKey: "should-never-appear",
+      text: "Contact owner@example.org with sk-secretvalue1234567890",
+      image: bigImage,
+    },
+    ["nested owner2@example.org", { authToken: "raw-token-value", dataUrl: bigImage }],
+    ...Array.from({ length: 30 }, (_, i) => ({ op: "noop", index: i })),
+  ];
+
+  const scrubbed = redactRecord({ film: "demo", edits });
+  assert.ok(scrubbed);
+  const scrubbedEdits = scrubbed.edits as unknown[];
+  assert.equal(scrubbedEdits.length, 26, "caps array to 25 items plus one summary marker");
+  assert.equal(scrubbedEdits[25], "[... 7 more items]");
+
+  const serialized = JSON.stringify(scrubbed);
+  assert.equal(serialized.includes("should-never-appear"), false);
+  assert.equal(serialized.includes("raw-token-value"), false);
+  assert.equal(serialized.includes("owner@example.org"), false);
+  assert.equal(serialized.includes("owner2@example.org"), false);
+  assert.equal(serialized.includes("sk-secretvalue1234567890"), false);
+  assert.equal(serialized.includes("CCCCCCCC"), false);
+  assert.match(serialized, /\[redacted\]/);
+  assert.match(serialized, /\[redacted-email\]/);
+  assert.match(serialized, /\[image data omitted\]/);
+
+  withTempVideosDir((_videosDir, filmId) => {
+    const session = openRunLogSession({
+      film: filmId,
+      runId: "run-array-redact",
+      source: "chat",
+      agent: "claude",
+    });
+    session.onEvent({
+      type: "tool",
+      id: "t-edit",
+      title: "aideos_edit_film",
+      status: "in_progress",
+      input: { film: filmId, edits },
+    });
+    session.onEvent({
+      type: "tool",
+      id: "t-edit",
+      title: "aideos_edit_film",
+      status: "completed",
+      output: "ok",
+    });
+    session.finish({ ok: true, stop: "end_turn", exitCode: 0, output: "done" });
+
+    const rawLog = fs.readFileSync(runLogPath(filmId)!, "utf8");
+    assert.equal(rawLog.includes("should-never-appear"), false);
+    assert.equal(rawLog.includes("raw-token-value"), false);
+    assert.equal(rawLog.includes("owner@example.org"), false);
+    assert.equal(rawLog.includes("owner2@example.org"), false);
+    assert.equal(rawLog.includes("sk-secretvalue1234567890"), false);
+    assert.equal(rawLog.includes("CCCCCCCC"), false);
+    assert.match(rawLog, /\[\.\.\. 7 more items\]/);
+  });
 });
 
 test("claudeChatDriver captures reported usage tokens from result line", async () => {

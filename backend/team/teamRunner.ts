@@ -8,7 +8,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { CONNECTION_LABEL, type AgentAlternative, type Job } from "../agentRun/connectionTypes";
+import { addTokenUsage, CONNECTION_LABEL, type AgentAlternative, type Job } from "../agentRun/connectionTypes";
 import { takeProgramSlot } from "../agentRun/programSlots";
 import { trackAgentStop } from "../agentRun/processGroup";
 import type { runSeat } from "../agentRun/seatRun";
@@ -1362,12 +1362,26 @@ export class TeamRunner {
     const { writes } = task;
     // When the Studio is closed in the middle, there is no later moment to put the design right.
     const untrack = trackAgentStop(() => void writes?.takeUnbuiltBack());
+    const usageBeforeTurn = work.usage;
+    const applyUsage = (turnUsage: typeof work.usage): void => {
+      if (!turnUsage) return;
+      const next = addTokenUsage(usageBeforeTurn, turnUsage);
+      if (!next) return;
+      const prev = work.usage;
+      if (prev && prev.read === next.read && prev.written === next.written && prev.thinking === next.thinking && prev.total === next.total) return;
+      work.usage = next;
+      this.changed(film);
+    };
     const ran = await this.deps.runSeat(
       { ...this.deps.turn, agent, model, effort, prompt, mcpUrl: this.deps.toolsUrl(work.id)!, scratch: task.folder, onWorkDir: (dir) => { task.workDir = dir; }, conversation: { session: task.session?.id } },
-      (event) => { if (event.type === "session") task.session = { agent, id: event.id }; },
+      (event) => {
+        if (event.type === "session") task.session = { agent, id: event.id };
+        else if (event.type === "usage") applyUsage(event.usage);
+      },
       () => {},
       signal,
     ).finally(untrack);
+    if (ran.usage) applyUsage(ran.usage);
     const takenBack = await this.closeWrites(task, ran.ok && !ran.cancelled) ? TAKEN_BACK : "";
     if (ran.cancelled) return () => this.end(task, "stopped");
     if (ran.ok) {

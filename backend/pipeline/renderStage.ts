@@ -17,6 +17,7 @@ import { writeDescriptionCredits } from "../masterAudio";
 import { createNativeRenderer } from "../nativeRenderer";
 import { reelForRender } from "../reelCut/store";
 import { createRenderJob } from "../renderJob";
+import { pruneUnusedTakesAfterExport } from "../audio/voiceBooth/pruneTakes";
 import type { CinemaPlan } from "./cinema";
 import { renderCinemaOutput } from "./render";
 import type { ProductionFormat, RenderedOutput } from "./types";
@@ -156,6 +157,13 @@ export async function renderFilmOutputs(input: RenderFilmInput): Promise<RenderF
     }, renderer, { onLog: (message) => onProgress(message) });
     const { output, master } = await job.run();
     gated.push(format);
+    if (!renderFrames) {
+      try {
+        pruneUnusedTakesAfterExport(pkgDir, format === "reel" ? "short" : "long", { filmId: slug });
+      } catch {
+        /* Post-export take cleanup never blocks a finished export. */
+      }
+    }
     if (master.status === "skipped") warnings.push(`${format} master skipped: ${master.reason}`);
     produced.push(output);
   }

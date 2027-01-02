@@ -29,7 +29,7 @@ import type { ShownScript } from "../../state/useShownScript";
 import { narratorForShape } from "../../../../src/dl/productionControls";
 import type { Film } from "../../../../src/dl/schema";
 import type { LineToRecord } from "../../../../backend/ownVoice";
-import type { VoiceBoothAttachResult, VoiceBoothSavedTake } from "../../../../backend/audio/voiceBooth/boothTypes";
+import type { VoiceBoothAttachResult, VoiceBoothSavedTake, VoiceBoothShapeTake } from "../../../../backend/audio/voiceBooth/boothTypes";
 import { revisionOfFilm } from "../../../../backend/filmRevision";
 import type { RawClipCutlist } from "../../../../backend/rawClip/cutlist";
 import { getRawClipCutlist, toggleRawClipCutRequest } from "../../state/rawClipRequests";
@@ -252,28 +252,46 @@ export function PaperPage({
     setSavedLabelByShape({ long: null, reel: null });
     setLastAttachByShape({ long: null, reel: null });
     setTakeSerialByShape({ long: 0, reel: 0 });
-    takes.setLongTake(null);
-    takes.setShortTake(null);
+    takes.clearTakes("long");
+    takes.clearTakes("short");
     setRawCutlist(null);
     setCutError(null);
     setSelectedCutId(null);
     void fetch(`/api/voice-booth/lines?filmId=${encodeURIComponent(film.id)}`)
-      .then((r) => (r.ok ? (r.json() as Promise<{ linesToRecord?: LineToRecord[]; voiced?: boolean; shortVoiced?: boolean; rawTake?: VoiceBoothSavedTake | null; shortRawTake?: VoiceBoothSavedTake | null }>) : null))
+      .then((r) => (r.ok ? (r.json() as Promise<{
+        linesToRecord?: LineToRecord[];
+        voiced?: boolean;
+        shortVoiced?: boolean;
+        rawTake?: VoiceBoothSavedTake | null;
+        shortRawTake?: VoiceBoothSavedTake | null;
+        takes?: VoiceBoothShapeTake[];
+        shortTakes?: VoiceBoothShapeTake[];
+      }>) : null))
       .then((data) => {
         if (!alive || !data) return;
         setVoicedByShape({ long: data.voiced === true, reel: data.shortVoiced === true });
         if (Array.isArray(data.linesToRecord)) {
           takes.setLinesToRecord(data.linesToRecord);
         }
-        if (data.rawTake) {
-          const restoredLong = { ...data.rawTake, state: "raw" as const };
-          takes.setLongTake((current) => current ?? restoredLong);
-          setTakeSerialByShape((prev) => ({ ...prev, long: Math.max(1, prev.long) }));
+        const longList = Array.isArray(data.takes) && data.takes.length > 0
+          ? data.takes
+          : data.rawTake
+            ? [{ ...data.rawTake, state: "raw" as const }]
+            : [];
+        if (longList.length > 0) {
+          takes.restoreTakes("long", longList);
+          const maxNum = Math.max(...longList.map((t, i) => t.takeNumber ?? i + 1));
+          setTakeSerialByShape((prev) => ({ ...prev, long: Math.max(maxNum, prev.long) }));
         }
-        if (data.shortRawTake) {
-          const restoredShort = { ...data.shortRawTake, state: "raw" as const };
-          takes.setShortTake((current) => current ?? restoredShort);
-          setTakeSerialByShape((prev) => ({ ...prev, reel: Math.max(1, prev.reel) }));
+        const shortList = Array.isArray(data.shortTakes) && data.shortTakes.length > 0
+          ? data.shortTakes
+          : data.shortRawTake
+            ? [{ ...data.shortRawTake, state: "raw" as const }]
+            : [];
+        if (shortList.length > 0) {
+          takes.restoreTakes("short", shortList);
+          const maxNum = Math.max(...shortList.map((t, i) => t.takeNumber ?? i + 1));
+          setTakeSerialByShape((prev) => ({ ...prev, reel: Math.max(maxNum, prev.reel) }));
         }
       })
       .catch(() => {});
@@ -409,9 +427,8 @@ export function PaperPage({
         ...prev,
         [shape]: takes.compareMode === "master" ? "Studio Master" : "Raw",
       }));
-      // Clear the active take bar back to the calm resting footer once attached cleanly.
-      if (kind === "short") takes.setShortTake(null);
-      else takes.setLongTake(null);
+      // Clear the active take bar and list back to the calm resting footer once attached cleanly.
+      takes.clearTakes(kind);
       onAttachNotice?.(result);
       void onRefreshFilm();
       void scripts.refreshNarration(shape, true);
@@ -422,6 +439,8 @@ export function PaperPage({
   });
 
   const activeTake = activeShape === "reel" ? takes.shortTake : takes.longTake;
+  const activeShapeTakes = activeShape === "reel" ? takes.shortTakes : takes.longTakes;
+  const activeTakeNumber = activeTake?.takeNumber ?? Math.max(1, takeSerialByShape[activeShape]);
   const [voiceChoice, setVoiceChoice] = useVoiceChoice(film.id, activeShape, narratorForShape(film.production, activeShape));
   const voiceName = madeVoiceName(scripts.selectedVoice, scripts.selectedVoiceLabel);
   const speaker = voiceName.speaks ?? voiceName.side;
@@ -1192,6 +1211,32 @@ export function PaperPage({
 
         {/* Fixed-height bottom bar: Idle | Recording | Saving | Raw Review | Processing Steps | Take Review (0 px shift) */}
         <footer className={`pp-foot${rawCutlist || isRecording || activeTake || madeTake || takes.saving || takes.processing ? "" : " pp-foot-choice"}`} data-testid="paper-footer">
+          {/* Floating take switcher anchored to footer top when 2+ takes wait (0 px footer height change, never pushes the script). */}
+          {!rawCutlist && !isRecording && !takes.saving && !takes.processing && activeTake && activeShapeTakes.length > 1 && (
+            <div className="pp-takes-tray" role="radiogroup" aria-label="Recorded takes" data-testid="pp-take-list">
+              {activeShapeTakes.map((item, idx) => {
+                const num = item.takeNumber ?? idx + 1;
+                const selected = item.takeId === activeTake.takeId;
+                const sec = isRawTake(item) ? item.rawDurationSec : item.metrics.masterDurationSec;
+                const polished = !isRawTake(item);
+                return (
+                  <button
+                    key={item.takeId}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    data-testid={`pp-take-option-${num}`}
+                    data-take-id={item.takeId}
+                    className={`pp-take-pill${selected ? " is-selected" : ""}`}
+                    onClick={() => takes.selectTake(activeTakeKind, item.takeId)}
+                  >
+                    <span className="pp-take-pill-num">Take {padLineNumber(num)}</span>
+                    <span className="pp-take-pill-meta">{formatClock(sec)}{polished ? " · Polish" : ""}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {rawCutlist ? (
             <PaperCutBar
               cutlist={rawCutlist}
@@ -1209,6 +1254,7 @@ export function PaperPage({
             <CleaningProgress filmId={film.id} variant="bar" />
           ) : activeTake && isRawTake(activeTake) && !isRecording ? (
             <PaperTakeBar
+              key={activeTake.takeId}
               take={{
                 takeId: activeTake.takeId,
                 rawUrl: activeTake.rawUrl,
@@ -1219,7 +1265,7 @@ export function PaperPage({
                 },
               }}
               rawTake
-              takeNumber={Math.max(1, takeSerialByShape[activeShape])}
+              takeNumber={activeTakeNumber}
               filmName={filmName}
               teamWaits={teamWaits}
               compareMode="raw"
@@ -1232,8 +1278,9 @@ export function PaperPage({
             />
           ) : activeTake && !isRawTake(activeTake) && !isRecording ? (
             <PaperTakeBar
+              key={activeTake.takeId}
               take={activeTake}
-              takeNumber={Math.max(1, takeSerialByShape[activeShape])}
+              takeNumber={activeTakeNumber}
               filmName={filmName}
               teamWaits={teamWaits}
               compareMode={takes.compareMode}

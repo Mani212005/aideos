@@ -22,6 +22,7 @@ import {
   activeModelId,
   displaySeat,
   effectiveEffort,
+  formatAllowance,
   makerStatus,
   modelChoicesFor,
   seatWithPickedModel,
@@ -194,10 +195,7 @@ export function FishEditor({ job, solo, seat, team, connections, originRect, onS
   const selectedChoice = onCurrentMaker && activeId ? all.find((choice) => choice.id === activeId) : undefined;
   const privacyLine = viewedHasFree ? (selectedChoice?.privacyNote ?? OPENCODE_PRIVACY_LINE) : null;
 
-  const allowanceNote =
-    viewedMaker && viewedUsable && viewedMaker.allowance
-      ? `${viewedMaker.allowance.leftPercent}% ${viewedMaker.allowance.window === "week" ? "of week " : ""}left`
-      : "";
+  const allowanceNote = viewedMaker && viewedUsable ? formatAllowance(viewedMaker) : "";
 
   const assignedToViewed: Job[] = !viewedMaker
     ? []
@@ -312,7 +310,7 @@ export function FishEditor({ job, solo, seat, team, connections, originRect, onS
           )}
 
           <div className="ft-meta">
-            <span className="font-sans text-xs text-ink-soft">{allowanceNote}</span>
+            <span data-testid="maker-allowance" className="font-sans text-xs tabular-nums text-ink-soft">{allowanceNote}</span>
             <span className="flex items-center gap-2">
               {!showAll && !hasMore && viewedMaker.anyModel ? (
                 <OtherModel key={viewedMaker.id} onChoose={pickModel} />

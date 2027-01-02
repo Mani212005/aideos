@@ -17,6 +17,7 @@ import {
   isNonChatModel,
   isOpencodeFreeModel,
   parseAcpConfigOptions,
+  parseAgyUsage,
   parseClaudeAuthStatus,
   parseClaudeInitModels,
   parseCodexProbe,
@@ -29,7 +30,9 @@ import {
 import { handleConnectionRoute } from "./connectionRoutes";
 import { ConnectionManager } from "./connections";
 import { effortsFor, type AgentId } from "./connectionTypes";
-import { acpDriver } from "./acpDriver";
+import { acpDriver, parseAcpUsage } from "./acpDriver";
+import { parseClaudeRateLimit, parseClaudeUsage } from "./claudeChatDriver";
+import { parseCodexTokenBreakdown } from "./codexChatDriver";
 import { oneShotDriver } from "./oneShotDriver";
 import { AgentRunner } from "./runner";
 import { installFakeCodex } from "../testSupport/fakeClaude";
@@ -235,10 +238,37 @@ done`);
     });
     assert.equal(ok.state, "connected");
     assert.equal(ok.refillsAt, undefined);
-    assert.deepEqual(ok.allowance, { leftPercent: 37, window: "week" });
+    assert.deepEqual(ok.allowance, {
+      usedPercent: 63,
+      leftPercent: 37,
+      window: "week",
+      resetsAt: new Date(weeklyReset * 1000).toISOString(),
+      windows: [
+        { usedPercent: 20, leftPercent: 80, window: "hours", resetsAt: new Date(primaryReset * 1000).toISOString() },
+        { usedPercent: 63, leftPercent: 37, window: "week", resetsAt: new Date(weeklyReset * 1000).toISOString() },
+      ],
+    });
     assert.match(ok.message ?? "", /ChatGPT plus/);
-    assert.deepEqual(primaryEmpty.allowance, { leftPercent: 0, window: "hours" });
-    assert.deepEqual(weekEmpty.allowance, { leftPercent: 0, window: "week" });
+    assert.deepEqual(primaryEmpty.allowance, {
+      usedPercent: 100,
+      leftPercent: 0,
+      window: "hours",
+      resetsAt: new Date(primaryReset * 1000).toISOString(),
+      windows: [
+        { usedPercent: 100, leftPercent: 0, window: "hours", resetsAt: new Date(primaryReset * 1000).toISOString() },
+        { usedPercent: 63, leftPercent: 37, window: "week", resetsAt: new Date(weeklyReset * 1000).toISOString() },
+      ],
+    });
+    assert.deepEqual(weekEmpty.allowance, {
+      usedPercent: 100,
+      leftPercent: 0,
+      window: "week",
+      resetsAt: new Date(weeklyReset * 1000).toISOString(),
+      windows: [
+        { usedPercent: 20, leftPercent: 80, window: "hours", resetsAt: new Date(primaryReset * 1000).toISOString() },
+        { usedPercent: 100, leftPercent: 0, window: "week", resetsAt: new Date(weeklyReset * 1000).toISOString() },
+      ],
+    });
 
     assert.equal(parseCodexProbe({ result: { account: null, requiresOpenaiAuth: true } }, null, null).state, "sign_in_needed");
     assert.equal(parseCodexProbe(account, models, { error: { code: -32600, message: "auth required" } }).state, "sign_in_needed");
@@ -1389,6 +1419,174 @@ process.stdin.on("data", (d) => {
       const after = manager.snapshot().find((c) => c.id === "codex")!;
       assert.equal(after.checking, undefined);
       assert.equal(after.state, "connected");
+    });
+  });
+
+  it("parses official agy usage --json into Gemini allowance windows and detects empty allowance", () => {
+    const sample = JSON.stringify({
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              buckets: [
+                { id: "gemini-weekly", window: "weekly", remaining_fraction: 0.823, reset_time: "2027-01-05T15:59:08Z" },
+                { id: "gemini-5h", window: "5h", remaining_fraction: 0.292, reset_time: "2027-01-02T09:54:51Z" },
+              ],
+            },
+            {
+              name: "Claude and GPT models",
+              buckets: [{ id: "3p-weekly", window: "weekly", remaining_fraction: 0.5, reset_time: "2027-01-07T07:18:47Z" }],
+            },
+          ],
+        },
+      },
+    });
+    const parsed = parseAgyUsage(sample);
+    assert.deepEqual(parsed, {
+      empty: false,
+      allowance: {
+        usedPercent: 71,
+        leftPercent: 29,
+        window: "hours",
+        resetsAt: "2027-01-02T09:54:51.000Z",
+        windows: [
+          { usedPercent: 71, leftPercent: 29, window: "hours", resetsAt: "2027-01-02T09:54:51.000Z" },
+          { usedPercent: 18, leftPercent: 82, window: "week", resetsAt: "2027-01-05T15:59:08.000Z" },
+        ],
+      },
+    });
+
+    const empty = parseAgyUsage(
+      JSON.stringify({
+        command: {
+          data: {
+            groups: [
+              {
+                name: "Gemini Models",
+                buckets: [
+                  { id: "gemini-5h", window: "5h", remaining_fraction: 0, reset_time: "2027-01-02T10:00:00Z" },
+                  { id: "gemini-weekly", window: "weekly", remaining_fraction: 0.4, reset_time: "2027-01-05T15:00:00Z" },
+                ],
+              },
+            ],
+          },
+        },
+      }),
+    );
+    assert.equal(empty?.empty, true);
+    assert.equal(empty?.refillsAt, "2027-01-02T10:00:00.000Z");
+    assert.equal(empty?.allowance?.usedPercent, 100);
+    assert.equal(parseAgyUsage("not-json"), null);
+    assert.equal(parseAgyUsage("{}"), null);
+  });
+
+  it("deletes temporary OpenCode probe sessions via ACP session/delete so probes leave no session trail", async () => {
+    await withTempDir(async (dir) => {
+      const deletedLog = path.join(dir, "deleted.txt");
+      writeExecutable(
+        dir,
+        "opencode",
+        `if [ "$1" = "auth" ]; then echo "OpenCode  OAuth"; exit 0; fi
+node -e '
+const fs = require("node:fs");
+const rl = require("node:readline").createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const m = JSON.parse(line);
+  if (m.method === "initialize") {
+    console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: 1, agentInfo: { name: "opencode", version: "2.5.1" }, agentCapabilities: { sessionCapabilities: { delete: {} } } } }));
+  } else if (m.method === "session/new") {
+    console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { sessionId: "ses_probe_123", configOptions: [{ id: "model", category: "model", type: "select", currentValue: "opencode/deepseek-v4.1-flash-free", options: [{ value: "opencode/deepseek-v4.1-flash-free", name: "OpenCode / DeepSeek V4.1 Flash Free" }] }] } }));
+  } else if (m.method === "session/delete") {
+    fs.writeFileSync(${JSON.stringify(deletedLog)}, m.params.sessionId);
+    console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: {} }));
+  }
+});
+'`,
+      );
+      const res = await probeAgent("opencode", { env: { PATH: `${dir}:${process.env.PATH}` }, timeoutMs: 5000 });
+      assert.equal(res.state, "connected");
+      assert.equal(res.models.length, 1);
+      assert.equal(fs.readFileSync(deletedLog, "utf8"), "ses_probe_123");
+    });
+  });
+
+  it("parses official token usage and live allowance for ACP, Claude, and Codex without guessing missing fields", () => {
+    // ACP (Antigravity + OpenCode) includes cached reads/writes in read, keeps output as written, thinking only when > 0.
+    assert.deepEqual(
+      parseAcpUsage({ inputTokens: 1000, cachedReadTokens: 400, cachedWriteTokens: 100, outputTokens: 250, thoughtTokens: 600, totalTokens: 2350 }),
+      { read: 1500, written: 250, thinking: 600, total: 2350 },
+    );
+    assert.deepEqual(
+      parseAcpUsage({ inputTokens: 300, outputTokens: 50, thoughtTokens: 0, totalTokens: 350 }),
+      { read: 300, written: 50, total: 350 },
+    );
+    assert.equal(parseAcpUsage({}), undefined);
+
+    // Claude sums input + cache creation + cache read into read, output into written, and never invents thinking.
+    assert.deepEqual(
+      parseClaudeUsage({ input_tokens: 120, cache_creation_input_tokens: 800, cache_read_input_tokens: 3000, output_tokens: 210 }),
+      { read: 3920, written: 210 },
+    );
+    assert.equal(parseClaudeUsage(undefined), undefined);
+
+    // Claude live rate_limit_event parses utilization and reset timestamp only when officially reported.
+    assert.deepEqual(
+      parseClaudeRateLimit({ utilization: 0.42, resetsAt: 1798884000, rateLimitType: "five_hour" }),
+      {
+        usedPercent: 42,
+        leftPercent: 58,
+        window: "hours",
+        resetsAt: new Date(1798884000 * 1000).toISOString(),
+        windows: [{ usedPercent: 42, leftPercent: 58, window: "hours", resetsAt: new Date(1798884000 * 1000).toISOString() }],
+      },
+    );
+    assert.equal(parseClaudeRateLimit({ status: "allowed" }), undefined);
+
+    // Codex separates reasoningOutputTokens from outputTokens when total = input + output (OpenAI Responses API convention).
+    assert.deepEqual(
+      parseCodexTokenBreakdown({ inputTokens: 5000, cachedInputTokens: 2000, outputTokens: 900, reasoningOutputTokens: 300, totalTokens: 5900 }),
+      { read: 5000, written: 600, thinking: 300, total: 5900 },
+    );
+    assert.deepEqual(
+      parseCodexTokenBreakdown({ inputTokens: 5000, outputTokens: 400, reasoningOutputTokens: 0, totalTokens: 5400 }),
+      { read: 5000, written: 400, total: 5400 },
+    );
+  });
+
+  it("updates cached allowance live via ConnectionManager.recordAllowance", async () => {
+    await withTempDir(async (dir) => {
+      writeExecutable(dir, "codex", "exit 0");
+      const manager = new ConnectionManager({
+        configFile: path.join(dir, "connections.json"),
+        env: { PATH: `${dir}:${process.env.PATH}` },
+        probe: async (id) =>
+          id === "codex"
+            ? { state: "connected", message: "Signed in.", models: [] }
+            : { state: "not_installed", models: [] },
+      });
+      await manager.list();
+      manager.recordAllowance("codex", {
+        usedPercent: 48,
+        leftPercent: 52,
+        window: "hours",
+        resetsAt: "2027-01-02T12:00:00.000Z",
+      });
+      const codex = manager.snapshot().find((c) => c.id === "codex")!;
+      assert.equal(codex.state, "connected");
+      assert.equal(codex.allowance?.usedPercent, 48);
+      assert.equal(codex.allowance?.resetsAt, "2027-01-02T12:00:00.000Z");
+
+      manager.recordAllowance("codex", {
+        usedPercent: 100,
+        leftPercent: 0,
+        window: "hours",
+        resetsAt: "2027-01-02T12:00:00.000Z",
+      });
+      const depleted = manager.snapshot().find((c) => c.id === "codex")!;
+      assert.equal(depleted.state, "allowance_empty");
+      assert.equal(depleted.refillsAt, "2027-01-02T12:00:00.000Z");
     });
   });
 

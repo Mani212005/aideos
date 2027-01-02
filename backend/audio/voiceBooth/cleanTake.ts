@@ -192,10 +192,12 @@ async function cleanTake(opts: {
   );
 
   const base = `/api/voice-booth/audio/${encodeURIComponent(opts.filmId)}/${opts.takeId}`;
+  const takeNumber = typeof opts.extra?.takeNumber === "number" ? opts.extra.takeNumber : undefined;
   return {
     filmId: opts.filmId,
     takeId: opts.takeId,
     takeKind: opts.takeKind,
+    ...(takeNumber !== undefined ? { takeNumber } : {}),
     source: opts.source,
     rawUrl: `${base}/raw.wav`,
     masterUrl: `${base}/master.wav`,
@@ -258,6 +260,53 @@ export function takeWithoutFalseStarts(filmId: string, takeId: string, words: Re
   return mine;
 }
 
+/** Number of saves currently in flight per film id so post-export pruning never touches an active save. */
+const savingByFilm = new Map<string, number>();
+
+/** Number of clean-up / polish runs currently in flight per film id so post-export pruning never touches an active polish. */
+const processingByFilm = new Map<string, number>();
+
+function bumpActive(map: Map<string, number>, filmId: string, delta: 1 | -1): void {
+  const next = (map.get(filmId) ?? 0) + delta;
+  if (next <= 0) map.delete(filmId);
+  else map.set(filmId, next);
+}
+
+/** True while a recording is being saved to disk for `filmId`. */
+export function isSavingTake(filmId: string): boolean {
+  return (savingByFilm.get(filmId) ?? 0) > 0;
+}
+
+/** True while a take is being polished for `filmId`. */
+export function isProcessingTake(filmId: string): boolean {
+  return (processingByFilm.get(filmId) ?? 0) > 0;
+}
+
+// Next real 1-based take number for one shape, counting existing recording takes and any persisted takeNumber so numbers stay monotonic across reloads and cleanups.
+function nextTakeNumber(takesRoot: string, takeKind: "long" | "short"): number {
+  if (!fs.existsSync(takesRoot)) return 1;
+  const prefix = `${takeKind}-`;
+  let count = 0;
+  let maxNumber = 0;
+  for (const entry of fs.readdirSync(takesRoot)) {
+    if (!entry.startsWith(prefix)) continue;
+    const takeJsonPath = path.join(takesRoot, entry, "take.json");
+    if (!fs.existsSync(takeJsonPath)) continue;
+    try {
+      const meta = JSON.parse(fs.readFileSync(takeJsonPath, "utf8")) as { source?: unknown; takeNumber?: unknown };
+      if (meta.source !== "recording") continue;
+      count += 1;
+      if (typeof meta.takeNumber === "number" && Number.isInteger(meta.takeNumber) && meta.takeNumber > maxNumber) {
+        maxNumber = meta.takeNumber;
+      }
+    } catch {
+      // Unreadable metadata still counts as an existing slot so we never collide.
+      count += 1;
+    }
+  }
+  return Math.max(count, maxNumber) + 1;
+}
+
 // Saves a recorded or uploaded take onto disk right away (upload.<ext>, edits.json, decoded 48 kHz mono raw.wav, and state:"raw" take.json) without cleaning, cutting, transcribing or touching the film's narration.
 export async function saveVoiceBoothTake(opts: {
   filmId: string;
@@ -273,53 +322,63 @@ export async function saveVoiceBoothTake(opts: {
     throw new Error("Recorded audio payload is empty or too short");
   }
 
-  const pkgDir = resolvePackageDir(opts.filmId);
-  const { takeId, takeDir } = createTakeDir(voiceBoothTakesDir(pkgDir), opts.takeKind);
-
-  const ext = opts.mimeType?.includes("webm")
-    ? "webm"
-    : opts.mimeType?.includes("ogg")
-      ? "ogg"
-      : opts.mimeType?.includes("mp4") || opts.mimeType?.includes("m4a")
-        ? "m4a"
-        : "wav";
-  const uploadPath = path.join(takeDir, `upload.${ext}`);
-  const rawWavPath = path.join(takeDir, "raw.wav");
-
-  await fs.promises.writeFile(uploadPath, opts.audioBuffer);
-  await fs.promises.writeFile(path.join(takeDir, "edits.json"), JSON.stringify({ expectedLines: opts.expectedLines ?? [], restoredStarts: [] }));
-
-  // Decode uploaded browser blob (WebM/Opus/M4A/WAV) to standard 48 kHz mono WAV so the owner can hear the raw take directly.
+  bumpActive(savingByFilm, opts.filmId, 1);
   try {
-    await runAsync("ffmpeg", ["-y", "-loglevel", "error", "-i", uploadPath, "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", rawWavPath],
-      { timeoutMs: 120_000 }, "Decoding the recording");
-  } catch (err) {
-    throw new Error(`Could not decode recorded audio: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+    const pkgDir = resolvePackageDir(opts.filmId);
+    const takesRoot = voiceBoothTakesDir(pkgDir);
+    const takeNumber = nextTakeNumber(takesRoot, opts.takeKind);
+    const { takeId, takeDir } = createTakeDir(takesRoot, opts.takeKind);
+
+    const ext = opts.mimeType?.includes("webm")
+      ? "webm"
+      : opts.mimeType?.includes("ogg")
+        ? "ogg"
+        : opts.mimeType?.includes("mp4") || opts.mimeType?.includes("m4a")
+          ? "m4a"
+          : "wav";
+    const uploadPath = path.join(takeDir, `upload.${ext}`);
+    const rawWavPath = path.join(takeDir, "raw.wav");
+
+    await fs.promises.writeFile(uploadPath, opts.audioBuffer);
+    await fs.promises.writeFile(path.join(takeDir, "edits.json"), JSON.stringify({ expectedLines: opts.expectedLines ?? [], restoredStarts: [] }));
+
+    // Decode uploaded browser blob (WebM/Opus/M4A/WAV) to standard 48 kHz mono WAV so the owner can hear the raw take directly.
+    try {
+      await runAsync("ffmpeg", ["-y", "-loglevel", "error", "-i", uploadPath, "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", rawWavPath],
+        { timeoutMs: 120_000 }, "Decoding the recording");
+    } catch (err) {
+      throw new Error(`Could not decode recorded audio: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+    }
+
+    const rawDurationSec = await probeAudioDurationSecAsync(rawWavPath);
+    const createdAt = new Date().toISOString();
+    await writeTakeJsonAtomic(path.join(takeDir, "take.json"), {
+      takeId,
+      takeKind: opts.takeKind,
+      takeNumber,
+      filmId: opts.filmId,
+      source: "recording",
+      state: "raw",
+      cleanableAfterExport: true,
+      createdAt,
+      rawDurationSec,
+    });
+
+    const base = `/api/voice-booth/audio/${encodeURIComponent(opts.filmId)}/${takeId}`;
+    return {
+      filmId: opts.filmId,
+      takeId,
+      takeKind: opts.takeKind,
+      takeNumber,
+      source: "recording",
+      state: "raw",
+      createdAt,
+      rawUrl: `${base}/raw.wav`,
+      rawDurationSec,
+    };
+  } finally {
+    bumpActive(savingByFilm, opts.filmId, -1);
   }
-
-  const rawDurationSec = await probeAudioDurationSecAsync(rawWavPath);
-  const createdAt = new Date().toISOString();
-  await writeTakeJsonAtomic(path.join(takeDir, "take.json"), {
-    takeId,
-    takeKind: opts.takeKind,
-    filmId: opts.filmId,
-    source: "recording",
-    state: "raw",
-    createdAt,
-    rawDurationSec,
-  });
-
-  const base = `/api/voice-booth/audio/${encodeURIComponent(opts.filmId)}/${takeId}`;
-  return {
-    filmId: opts.filmId,
-    takeId,
-    takeKind: opts.takeKind,
-    source: "recording",
-    state: "raw",
-    createdAt,
-    rawUrl: `${base}/raw.wav`,
-    rawDurationSec,
-  };
 }
 
 /** In-flight processing runs for saved raw takes so two clicks never race on master.wav. */
@@ -352,6 +411,7 @@ export async function processSavedVoiceBoothTake(opts: {
     try {
       const existing = JSON.parse(await fs.promises.readFile(takeJsonPath, "utf8")) as {
         source?: "recording" | "film-narration";
+        takeNumber?: number;
         metrics?: VoiceBoothProcessMetrics;
       };
       if (existing.metrics) {
@@ -360,6 +420,7 @@ export async function processSavedVoiceBoothTake(opts: {
           filmId: opts.filmId,
           takeId: opts.takeId,
           takeKind: opts.takeKind,
+          ...(typeof existing.takeNumber === "number" ? { takeNumber: existing.takeNumber } : {}),
           source: existing.source === "film-narration" ? "film-narration" : "recording",
           rawUrl: `${base}/raw.wav`,
           masterUrl: `${base}/master.wav`,
@@ -374,11 +435,20 @@ export async function processSavedVoiceBoothTake(opts: {
   const running = processingSaved.get(takeDir);
   if (running) return running;
 
+  bumpActive(processingByFilm, opts.filmId, 1);
   const job = (async (): Promise<VoiceBoothProcessResult> => {
-    let createdAt: string | undefined;
+    const preserved: Record<string, unknown> = {};
     try {
-      const saved = JSON.parse(await fs.promises.readFile(takeJsonPath, "utf8")) as { createdAt?: unknown };
-      if (typeof saved.createdAt === "string" && saved.createdAt) createdAt = saved.createdAt;
+      const saved = JSON.parse(await fs.promises.readFile(takeJsonPath, "utf8")) as {
+        createdAt?: unknown;
+        takeNumber?: unknown;
+        cleanableAfterExport?: unknown;
+      };
+      if (typeof saved.createdAt === "string" && saved.createdAt) preserved.createdAt = saved.createdAt;
+      if (typeof saved.takeNumber === "number" && Number.isInteger(saved.takeNumber) && saved.takeNumber > 0) {
+        preserved.takeNumber = saved.takeNumber;
+      }
+      if (saved.cleanableAfterExport === true) preserved.cleanableAfterExport = true;
     } catch {
       // No saved metadata; cleanTake writes a fresh timestamp.
     }
@@ -392,9 +462,12 @@ export async function processSavedVoiceBoothTake(opts: {
       useWhisper: opts.useWhisper !== false,
       keepTiming: false,
       child: opts.child,
-      extra: createdAt ? { createdAt } : undefined,
+      extra: Object.keys(preserved).length > 0 ? preserved : undefined,
     });
-  })().finally(() => processingSaved.delete(takeDir));
+  })().finally(() => {
+    processingSaved.delete(takeDir);
+    bumpActive(processingByFilm, opts.filmId, -1);
+  });
 
   processingSaved.set(takeDir, job);
   return job;

@@ -26,6 +26,7 @@ export interface SavedRawTake {
   filmId: string;
   takeId: string;
   takeKind: "long" | "short";
+  takeNumber?: number;
   source: "recording";
   createdAt: string;
   rawUrl: string;
@@ -38,7 +39,9 @@ export interface ProcessedTake {
   filmId: string;
   takeId: string;
   takeKind: "long" | "short";
+  takeNumber?: number;
   source: "recording" | "film-narration";
+  createdAt?: string;
   rawUrl: string;
   masterUrl: string;
   metrics: {
@@ -104,18 +107,75 @@ export function useBoothTakes({
   const [restoring, setRestoring] = useState<number | null>(null);
   const [longTake, setLongTake] = useState<BoothTake | null>(null);
   const [shortTake, setShortTake] = useState<BoothTake | null>(null);
+  const [longTakes, setLongTakes] = useState<BoothTake[]>([]);
+  const [shortTakes, setShortTakes] = useState<BoothTake[]>([]);
   const [compareMode, setCompareMode] = useState<"master" | "raw">("master");
   const [attachedByTake, setAttachedByTake] = useState<Record<string, VoiceBoothAttachResult>>({});
   const [inUse, setInUse] = useState<{ long: ProcessedTake | null; short: ProcessedTake | null }>({ long: null, short: null });
   const [linesToRecord, setLinesToRecord] = useState<LineToRecord[]>([]);
   const [attachingTakeId, setAttachingTakeId] = useState<string | null>(null);
 
-  // Shows a raw or processed take of its kind in the inline take bar.
+  // Upserts a take into its shape's list (preserving takeNumber when a raw take is replaced by its polished version).
+  const upsertInList = useCallback((take: BoothTake, takeKind: "long" | "short") => {
+    const update = (prev: BoothTake[]): BoothTake[] => {
+      const idx = prev.findIndex((item) => item.takeId === take.takeId);
+      if (idx < 0) return [...prev, take];
+      const existing = prev[idx];
+      const merged: BoothTake = {
+        ...take,
+        ...(take.takeNumber === undefined && existing.takeNumber !== undefined ? { takeNumber: existing.takeNumber } : {}),
+      };
+      return [...prev.slice(0, idx), merged, ...prev.slice(idx + 1)];
+    };
+    if (takeKind === "long") setLongTakes(update);
+    else setShortTakes(update);
+  }, []);
+
+  // Shows a raw or processed take of its kind in the inline take bar and updates that shape's take list.
   const showTake = useCallback((take: BoothTake, takeKind: "long" | "short", countAsNew: boolean) => {
+    upsertInList(take, takeKind);
     if (takeKind === "long") setLongTake(take);
     else setShortTake(take);
     if (countAsNew) onNewTake?.(takeKind);
-  }, [onNewTake]);
+  }, [onNewTake, upsertInList]);
+
+  // Selects an existing take from the shape's list for listening or polishing.
+  const selectTake = useCallback((takeKind: "long" | "short", takeId: string) => {
+    const list = takeKind === "long" ? longTakes : shortTakes;
+    const found = list.find((item) => item.takeId === takeId);
+    if (!found) return;
+    setCompareMode(isRawTake(found) ? "raw" : "master");
+    if (takeKind === "long") setLongTake(found);
+    else setShortTake(found);
+  }, [longTakes, shortTakes]);
+
+  // Restores a shape's persisted take list on open/reload and selects the newest take if nothing is active yet.
+  const restoreTakes = useCallback((takeKind: "long" | "short", list: BoothTake[]) => {
+    const setList = takeKind === "long" ? setLongTakes : setShortTakes;
+    const setActive = takeKind === "long" ? setLongTake : setShortTake;
+    setList(list);
+    if (list.length === 0) return;
+    const newest = list[list.length - 1];
+    setActive((current) => {
+      if (current) {
+        const refreshed = list.find((item) => item.takeId === current.takeId);
+        return refreshed ?? current;
+      }
+      setCompareMode(isRawTake(newest) ? "raw" : "master");
+      return newest;
+    });
+  }, []);
+
+  // Clears both the active take bar and the list for one shape (after attach or film switch).
+  const clearTakes = useCallback((takeKind: "long" | "short") => {
+    if (takeKind === "long") {
+      setLongTake(null);
+      setLongTakes([]);
+    } else {
+      setShortTake(null);
+      setShortTakes([]);
+    }
+  }, []);
 
   // Saves a recorded or uploaded audio blob directly onto disk as a raw take without cleaning, cutting, transcribing or using it yet.
   const saveRawTake = useCallback(
@@ -169,7 +229,7 @@ export function useBoothTakes({
         if (!res.ok) {
           throw new Error(data.error || "Voice Booth processing failed.");
         }
-        showTake({ ...data, state: "processed" }, take.takeKind, false);
+        showTake({ ...data, state: "processed", takeNumber: data.takeNumber ?? take.takeNumber }, take.takeKind, false);
       } catch (err) {
         onNotify("danger", err instanceof Error ? err.message : "Could not process recording.");
       } finally {
@@ -277,7 +337,9 @@ export function useBoothTakes({
   );
 
   return {
-    saving, processing, restoring, longTake, setLongTake, shortTake, setShortTake, compareMode, setCompareMode,
+    saving, processing, restoring, longTake, setLongTake, shortTake, setShortTake,
+    longTakes, shortTakes, selectTake, restoreTakes, clearTakes,
+    compareMode, setCompareMode,
     attachedByTake, inUse, linesToRecord, setLinesToRecord, attachingTakeId,
     saveRawTake, processSavedTake, uploadAndProcessTake, cleanCurrentNarration, attachTake,
   };
