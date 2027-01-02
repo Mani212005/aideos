@@ -1358,3 +1358,80 @@ test("POST /api/voice-booth/save keeps the raw take on disk without cleaning or 
     fs.rmSync(pkg, { recursive: true, force: true });
   }
 });
+
+test("GET /api/voice-booth/lines returns the newest raw take per shape until a newer take of that shape is processed", async () => {
+  const filmId = "voice-booth-pending-raw-lines-test";
+  const pkg = resolvePackageDir(filmId);
+  fs.rmSync(pkg, { recursive: true, force: true });
+  fs.mkdirSync(pkg, { recursive: true });
+  const baseFilm = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "examples/hello-scene/film.json"), "utf8"));
+  delete baseFilm.voiceover;
+  baseFilm.id = filmId;
+  fs.writeFileSync(path.join(pkg, "film.json"), JSON.stringify(baseFilm, null, 2));
+  fs.writeFileSync(path.join(pkg, "script.md"), "[NARRATION]\nFirst line.\n");
+
+  const readLines = async () => {
+    const res = await callRoute("GET", `/api/voice-booth/lines?filmId=${filmId}`);
+    assert.equal(res.status, 200);
+    return res.body as { rawTake: VoiceBoothSavedTake | null; shortRawTake: VoiceBoothSavedTake | null };
+  };
+
+  try {
+    assert.deepEqual(
+      { rawTake: (await readLines()).rawTake, shortRawTake: (await readLines()).shortRawTake },
+      { rawTake: null, shortRawTake: null },
+    );
+
+    const wavBase64 = makeTestVoiceWav().toString("base64");
+    const long1 = (await callRoute("POST", "/api/voice-booth/save", {
+      filmId,
+      takeKind: "long",
+      audioBase64: wavBase64,
+      mimeType: "audio/wav",
+    })).body as VoiceBoothSavedTake;
+
+    const afterLong1 = await readLines();
+    assert.equal(afterLong1.rawTake?.takeId, long1.takeId);
+    assert.equal(afterLong1.rawTake?.rawUrl, long1.rawUrl);
+    assert.equal(afterLong1.shortRawTake, null);
+
+    const short1 = (await callRoute("POST", "/api/voice-booth/save", {
+      filmId,
+      takeKind: "short",
+      audioBase64: wavBase64,
+      mimeType: "audio/wav",
+    })).body as VoiceBoothSavedTake;
+
+    const afterShort1 = await readLines();
+    assert.equal(afterShort1.rawTake?.takeId, long1.takeId);
+    assert.equal(afterShort1.shortRawTake?.takeId, short1.takeId);
+
+    // Record a second long take, then process take 2 -> newest long take is processed so long1 must NOT resurrect.
+    const long1MetaPath = path.join(pkg, "voice-booth", "takes", long1.takeId, "take.json");
+    const long1Meta = JSON.parse(fs.readFileSync(long1MetaPath, "utf8")) as { createdAt: string };
+    long1Meta.createdAt = "2026-01-01T00:00:00.000Z";
+    fs.writeFileSync(long1MetaPath, JSON.stringify(long1Meta, null, 2));
+    const long2 = (await callRoute("POST", "/api/voice-booth/save", {
+      filmId,
+      takeKind: "long",
+      audioBase64: wavBase64,
+      mimeType: "audio/wav",
+    })).body as VoiceBoothSavedTake;
+    assert.equal((await readLines()).rawTake?.takeId, long2.takeId);
+
+    const proc = await callRoute("POST", "/api/voice-booth/process", {
+      filmId,
+      takeKind: "long",
+      takeId: long2.takeId,
+      roomNoiseMode: "quiet",
+      useWhisper: false,
+    });
+    assert.equal(proc.status, 200);
+
+    const afterProcess = await readLines();
+    assert.equal(afterProcess.rawTake, null, "must not resurrect an older raw take once a newer take of that shape is processed");
+    assert.equal(afterProcess.shortRawTake?.takeId, short1.takeId, "Short raw take stays pending independently");
+  } finally {
+    fs.rmSync(pkg, { recursive: true, force: true });
+  }
+});

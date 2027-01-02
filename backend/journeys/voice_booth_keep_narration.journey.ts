@@ -369,3 +369,69 @@ journey("Short with its own words, recorded alone, builds scenes for its words, 
     server.stop();
   }
 });
+
+journey("Reloading the Script page keeps a raw recording visible in the footer so the owner can still use it", async ({ workDir }) => {
+  const chrome = chromeForJourney("the Paper Page raw-take reload journey");
+  if (!chrome) return;
+  const film = path.join(workDir, FILM);
+  fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), film, { recursive: true });
+  const title = (JSON.parse(fs.readFileSync(path.join(film, "film.json"), "utf8")) as { title: string }).title;
+  fs.writeFileSync(path.join(film, "script.md"), SCRIPT);
+  const server = await startEditor(workDir);
+  let page: StudioPage | undefined;
+  try {
+    page = await StudioPage.open(chrome);
+    await openScriptPage(page, server.url);
+    await page.eval(`document.querySelector('[data-testid="pp-settings-btn"]').click()`);
+    await page.waitFor(`document.querySelector('[data-testid="pp-settings-popover"]')`, "Settings popover");
+    await page.clickButton("Set speed");
+    await page.eval(`document.querySelector('button[aria-label="Close settings"]').click()`);
+    // Record a real synthetic microphone take (WebM -> saved raw.wav on disk).
+    await page.eval(`(() => {
+      AnalyserNode.prototype.getFloatTimeDomainData = (samples) => samples.fill(0.05);
+      navigator.mediaDevices.getUserMedia = async () => {
+        const context = new AudioContext();
+        const tone = context.createOscillator();
+        tone.frequency.value = 260;
+        const gain = context.createGain();
+        gain.gain.value = 0.2;
+        const output = context.createMediaStreamDestination();
+        tone.connect(gain);
+        gain.connect(output);
+        tone.start();
+        await context.resume();
+        return output.stream;
+      };
+    })()`);
+    await page.key("r");
+    await page.waitFor(`document.querySelector('[data-testid="pp-rec-timer"]')?.innerText.match(/0:0[1-9]/)`, "live recording timer");
+    await page.clickButton("Stop", { exact: true });
+    const rawId = await waitForRawTakeBar(page, null);
+    const takesDir = path.join(film, "voice-booth", "takes", rawId);
+    assert.ok(fs.existsSync(path.join(takesDir, "raw.wav")), "raw.wav must exist on disk after Stop");
+    assert.equal(fs.existsSync(path.join(takesDir, "master.wav")), false, "master.wav must not exist before Use this take");
+
+    // Reload the Script page: the raw take must still stand in the footer with Use this take and Record again.
+    await page.reload();
+    const restoredId = await waitForRawTakeBar(page, null);
+    assert.equal(restoredId, rawId, "reload must restore the exact same raw take in the footer");
+    assert.ok(
+      await page.eval<boolean>(`Boolean(document.querySelector('[data-testid="pp-use-this-take"]') && document.querySelector('[data-testid="pp-record-again"]'))`),
+      "restored raw take bar must offer Use this take and Record again",
+    );
+
+    // Approve and use the restored raw take -> processes and attaches cleanly to the film.
+    await page.eval(`document.querySelector('[data-testid="pp-use-this-take"]').click()`);
+    const processedId = await waitForTakeBar(page, null);
+    assert.equal(processedId, rawId, "Use this take must process the restored take in place");
+    assert.ok(fs.existsSync(path.join(takesDir, "master.wav")), "master.wav must be written after Use this take");
+
+    await page.clickButton(`Use for ${title}`);
+    await page.waitFor(`location.hash === "#cut" && document.querySelector('[data-testid="vb-attached"]')`, "Film page after attaching restored take");
+    assert.equal(sha(path.join(film, "voiceover.wav")), sha(path.join(takesDir, "master.wav")), "attached film narration must match the restored take's master");
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await page?.close();
+    server.stop();
+  }
+});
