@@ -12,9 +12,13 @@ import type { LineToRecord } from "../ownVoice";
 import { packageDir } from "../pipeline/filmStore";
 import { DISK_FULL_MESSAGE, isDiskFullError, type RecordedAnswerOutcome } from "./recordedIntent";
 
+const RAW_APPROVAL_MESSAGE =
+  "Your recording is saved, not processed yet. Listen to it below and choose Use this take or Record again.";
+
 /**
  * Tries to attach a usable unattached recording for `filmId`, checking newest takes first.
- * If the newest take is incomplete, checks earlier takes for a complete recording before reporting missing lines.
+ * Never processes or attaches a raw take that the owner has not allowed to process yet.
+ * If the newest take is incomplete, checks earlier processed takes for a complete recording before reporting missing lines.
  */
 export async function tryUseRecordedTake(
   filmId: string,
@@ -23,10 +27,15 @@ export async function tryUseRecordedTake(
   const takes = recordedTakes(packageDir(filmId)).filter(({ id }) => !opts.kind || id.startsWith(`${opts.kind}-`));
   if (takes.length === 0) return { status: "no_takes" };
 
+  if (takes[0].raw) {
+    return { status: "needs_approval", takeId: takes[0].id, message: RAW_APPROVAL_MESSAGE };
+  }
+
   let bestMissing: { takeId: string; linesToRecord: LineToRecord[]; message: string } | null = null;
   let lastNeedsAction: { takeId: string; message: string } | null = null;
 
   for (const take of takes) {
+    if (take.raw) continue;
     try {
       const attached = await attachVoiceBoothTake({
         filmId,
@@ -55,6 +64,8 @@ export async function tryUseRecordedTake(
   }
 
   if (bestMissing) return { status: "missing_lines", ...bestMissing };
+  const waitingRaw = takes.find((take) => take.raw);
+  if (waitingRaw) return { status: "needs_approval", takeId: waitingRaw.id, message: RAW_APPROVAL_MESSAGE };
   if (lastNeedsAction) return { status: "needs_action", ...lastNeedsAction };
   return { status: "no_takes" };
 }

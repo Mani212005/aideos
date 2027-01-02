@@ -229,3 +229,69 @@ test("starting a new team wish saying the voice is recorded attaches a waiting u
   await until((all) => all.length > 0 && all[0].state === "working");
   assert.ok(fs.existsSync(path.join(folder, "voiceover.wav")), "waiting take must be attached automatically");
 });
+
+function seedRawTake(folder: string, takeId: string, at: string, sec = 4) {
+  const dir = path.join(folder, "voice-booth", "takes", takeId);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "raw.wav"), voiceWav(sec));
+  fs.writeFileSync(path.join(dir, "take.json"), JSON.stringify({
+    takeId,
+    takeKind: takeId.startsWith("short-") ? "short" : "long",
+    source: "recording",
+    state: "raw",
+    createdAt: at,
+    rawDurationSec: sec,
+  }));
+}
+
+test("saying in chat that the voice is recorded never processes or attaches an unapproved raw take, and offers it for approval first", async (t) => {
+  const filmId = "chat-recorded-raw-needs-approval";
+  const { folder, runner, give, giveFor, until, post } = await teamDesk(t, filmId);
+  const stored = readStoredFilm(filmId)!;
+  writeFilm(filmId, { ...stored.film, scene: undefined, design: undefined, voiceover: undefined, production: { ...stored.film.production, narrator: "owner" } }, { owner: true, baseRev: stored.rev });
+
+  const lead = await give(undefined, "Make a lighthouse film");
+  const scriptJob = await giveFor(lead, "script", "write the script");
+  lead.turn.end("Given.");
+  await scriptJob.call("aideos_write_script", { filmId, content: scriptOf(...SCRIPT_LINES) });
+  scriptJob.turn.end("Written.");
+  await until((all) => all[0].state === "needs_you");
+
+  const rawId = "long-20261230T142000Z-aaa333";
+  seedRawTake(folder, rawId, "2026-12-30T14:20:00.000Z", 5);
+  runner.reconsider(filmId);
+  await until((all) => all[0].script?.takes?.[0]?.id === rawId);
+
+  const answerRes = await post(`work/${lead.work.id}/answer`, { text: "I have recorded the voice, process it!" });
+  assert.equal(answerRes.status, 200);
+  const [stillWaiting] = await until((all) => Boolean(all[0].said?.length));
+  assert.equal(stillWaiting.state, "needs_you", "must stay waiting until owner hears raw take and chooses Use this take");
+  assert.equal(stillWaiting.script?.takes?.[0]?.id, rawId);
+  assert.equal(stillWaiting.script?.takes?.[0]?.raw, true);
+  assert.match(stillWaiting.question ?? "", /not processed yet/i);
+  assert.equal(fs.existsSync(path.join(folder, "voice-booth", "takes", rawId, "master.wav")), false, "must not clean raw take automatically");
+  assert.equal(fs.existsSync(path.join(folder, "voice-booth", "takes", rawId, "words.json")), false, "must not transcribe raw take automatically");
+  assert.equal(fs.existsSync(path.join(folder, "voiceover.wav")), false, "must not attach raw take automatically");
+});
+
+test("starting a new wish saying the voice is recorded waits for approval when only a raw take exists, and never silently falls back to an older processed take when a newer raw take exists", async (t) => {
+  const filmId = "chat-recorded-new-wish-raw";
+  const { folder, post, until } = await teamDesk(t, filmId);
+  const stored = readStoredFilm(filmId)!;
+  writeFilm(filmId, { ...stored.film, scene: undefined, design: undefined, voiceover: undefined, production: { ...stored.film.production, narrator: "owner" } }, { owner: true, baseRev: stored.rev });
+  fs.writeFileSync(path.join(folder, "script.md"), scriptOf(...SCRIPT_LINES));
+
+  // Older processed take + newer unapproved raw take -> must ask about the newer raw take instead of silently using the older one.
+  const olderProcessed = "long-20261230T141000Z-old111";
+  const newerRaw = "long-20261230T142500Z-new222";
+  seedSilentTake(folder, olderProcessed, "2026-12-30T14:10:00.000Z", SCRIPT_LINES);
+  seedRawTake(folder, newerRaw, "2026-12-30T14:25:00.000Z", 5);
+
+  const started = await post("work", { text: "I already recorded the voice, please make the film." });
+  assert.equal(started.status, 200);
+  const [waiting] = await until((all) => all.length > 0 && all[0].state === "needs_you");
+  assert.equal(waiting.script?.takes?.[0]?.id, newerRaw);
+  assert.equal(waiting.script?.takes?.[0]?.raw, true);
+  assert.equal(fs.existsSync(path.join(folder, "voice-booth", "takes", newerRaw, "master.wav")), false);
+  assert.equal(fs.existsSync(path.join(folder, "voiceover.wav")), false);
+});

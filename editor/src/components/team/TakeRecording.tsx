@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import type { RecordedTake } from "../../../../backend/team/types";
 import { takeRecording } from "../../state/narration";
 import { readResponseJson } from "../../state/readResponseJson";
+import { CleaningProgress } from "../paper/CleaningProgress";
 import { Button, Spinner, cn } from "../ui";
 import { formatTimecode } from "../../utils/time";
 
@@ -61,14 +62,33 @@ export interface TakeRecordingProps {
 /** The recordings that wait, and the button that takes one. */
 export function TakeRecording({ filmId, takes, onRecordAgain, onTaken }: TakeRecordingProps) {
   const [chosen, setChosen] = useState(takes[0].id);
-  const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<null | "cleaning" | "attaching">(null);
   const [problem, setProblem] = useState<string | null>(null);
   const take = takes.find(({ id, cleanedFrom }) => id === chosen || cleanedFrom === chosen) ?? takes[0];
-  /** Takes the recording. The team's own list tells the rest: it goes on, or it still needs lines. */
+  const busy = phase !== null;
+
+  /** Processes a raw take only when the owner clicks "Use this take", then attaches it so the team goes on. */
   const use = async () => {
-    setBusy(true);
     setProblem(null);
     try {
+      if (take.raw) {
+        setPhase("cleaning");
+        const takeKind = take.id.startsWith("short-") ? "short" : "long";
+        const res = await fetch("/api/voice-booth/process", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            filmId,
+            takeKind,
+            takeId: take.id,
+            roomNoiseMode: "quiet",
+            useWhisper: true,
+          }),
+        });
+        const data = (await readResponseJson(res)) as { error?: string };
+        if (!res.ok) throw new Error(data.error || "Could not process your recording.");
+      }
+      setPhase("attaching");
       const taken = await takeRecording(filmId, take.id);
       if (taken.teamGoesOn || (taken.captions.status !== "waiting" && !taken.linesToRecord?.length)) {
         onTaken?.();
@@ -78,25 +98,40 @@ export function TakeRecording({ filmId, takes, onRecordAgain, onTaken }: TakeRec
     } catch (error) {
       setProblem(error instanceof Error ? error.message : String(error));
     } finally {
-      setBusy(false);
+      setPhase(null);
     }
   };
+
+  const audioFile = take.raw ? "raw.wav" : "master.wav";
+
   return (
     <div data-testid="take-recording" className="flex w-full min-w-0 flex-col gap-2.5">
       <div role="radiogroup" aria-label="Your recordings" className="flex flex-col gap-1">
-        {takes.map(({ id, at, sec, heard }) => (
+        {takes.map(({ id, at, sec, heard, raw }) => (
           <button key={id} type="button" role="radio" aria-checked={id === take.id} disabled={busy} onClick={() => setChosen(id)}
             className={cn("rounded-lg border px-3 py-2 text-left font-sans text-sm", id === take.id ? "border-select bg-select-tint" : "border-line hover:bg-sunken")}>
             <span className="block font-semibold tabular-nums text-ink">{whenOf(at)}, {formatTimecode(sec)} long</span>
-            {heard ? <span className="line-clamp-1 text-xs text-ink-soft">{heard}</span> : null}
+            {raw ? <span className="line-clamp-1 text-xs text-ink-soft">Raw take, not processed yet</span> : heard ? <span className="line-clamp-1 text-xs text-ink-soft">{heard}</span> : null}
           </button>
         ))}
       </div>
-      <audio key={take.id} controls preload="none" className="h-9 w-full" src={`/api/voice-booth/audio/${encodeURIComponent(filmId)}/${take.id}/master.wav`} />
-      <SaidLines filmId={filmId} takeId={take.id} />
+      <audio key={`${take.id}-${audioFile}`} controls preload="metadata" className="h-9 w-full" src={`/api/voice-booth/audio/${encodeURIComponent(filmId)}/${take.id}/${audioFile}`} />
+      {take.raw ? null : <SaidLines filmId={filmId} takeId={take.id} />}
+      {phase ? <CleaningProgress filmId={filmId} variant="list" phase={phase} /> : null}
       {problem ? <p role="alert" className="font-sans text-xs text-danger-text">{problem}</p> : null}
       <div className="flex flex-wrap gap-1.5">
-        <Button size="sm" tone="primary" disabled={busy} onClick={() => void use()}>{busy ? <Spinner /> : null}<span role="status">{busy ? "Giving the film your voice" : "Use it and go on"}</span></Button>
+        <Button size="sm" tone="primary" disabled={busy} onClick={() => void use()}>
+          {busy ? <Spinner /> : null}
+          <span role="status">
+            {phase === "cleaning"
+              ? "Working on your recording"
+              : phase === "attaching"
+                ? "Giving the film your voice"
+                : take.raw
+                  ? "Use this take"
+                  : "Use it and go on"}
+          </span>
+        </Button>
         <Button size="sm" tone="ghost" disabled={busy} onClick={onRecordAgain}>Record again</Button>
       </div>
     </div>

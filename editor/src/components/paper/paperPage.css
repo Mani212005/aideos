@@ -621,6 +621,76 @@
   gap: 10px;
 }
 
+/* Live voice clean-up steps inside the 84px footer (0 px height shift) */
+.pp-steps {
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.pp-steps-list {
+  display: flex;
+  align-items: center;
+  gap: clamp(10px, 1.5vw, 20px);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.pp-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--pp-quiet);
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.pp-step-done {
+  color: var(--nb-ink-soft);
+}
+
+.pp-step-active {
+  color: var(--nb-ink);
+  font-weight: 600;
+}
+
+.pp-step-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.pp-step-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--nb-line);
+}
+
+.pp-step-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--nb-ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.pp-step-count {
+  display: none;
+}
+
+.pp-step-time {
+  font-family: var(--nb-font-mono, ui-monospace, monospace);
+}
+
 /* Notes side pane */
 .pp-notes-pane {
   flex: 0 0 var(--pp-note);
@@ -850,6 +920,12 @@
   }
   .pp-primary {
     padding: 0 13px;
+  }
+  .pp-step:not(.pp-step-active) .pp-step-label {
+    display: none;
+  }
+  .pp-step-count {
+    display: inline;
   }
 }
 

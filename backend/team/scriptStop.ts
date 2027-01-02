@@ -26,6 +26,7 @@ const QUESTION: Record<ScriptStop["needs"], string> = {
 };
 const WIDE_WAITS = "Your Short has its voice. The wide film waits for your recording of its lines; then the team makes it.";
 const RECORDED = "You have recorded this film. Take your recording, and the team goes on with it.";
+const RAW_RECORDED = "Your recording is saved, not processed yet. Listen to it below and choose Use this take or Record again.";
 const OFFERED = "New words wait in the chat, each with its own button. When you have decided, shall the team go on, or what should change?";
 
 /** The mark of the words of a script. The page that shows them carries it back with the owner's yes. */
@@ -77,7 +78,7 @@ export function scriptStop(filmId: string, shape: "long" | "reel" = "long"): Scr
 
 /** The question that belongs to it. */
 export function scriptQuestion({ needs, spoken, takes, shortSpoken }: ScriptStop): string {
-  if (takes) return RECORDED;
+  if (takes) return takes[0]?.raw ? RAW_RECORDED : RECORDED;
   if (shortSpoken) return WIDE_WAITS;
   return needs === "nothing" && spoken ? OFFERED : QUESTION[needs];
 }
@@ -86,7 +87,7 @@ export function scriptQuestion({ needs, spoken, takes, shortSpoken }: ScriptStop
 export function recordingsNote(filmId: string, shape?: "long" | "reel"): string {
   const { takes } = scriptStop(filmId, shape);
   if (!takes) return "";
-  const list = takes.map(({ at, sec, heard }) => `- ${new Date(at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}, ${sec} seconds${heard ? `, begins "${heard}"` : ""}`).join("\n");
+  const list = takes.map(({ at, sec, heard, raw }) => `- ${new Date(at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}, ${sec} seconds${raw ? ", raw take waiting for owner approval before processing" : heard ? `, begins "${heard}"` : ""}`).join("\n");
   return `The owner has recorded this film already. These recordings are here and no voice of the film uses them yet, newest first:\n${list}\nNever ask them to record again, and do not have the words written again unless they ask for other words. When you end your turn, the Studio shows them these recordings in this conversation with a button that takes one; you are called again when the film speaks with it. Until then nobody draws or moves anything.`;
 }
 

@@ -20,8 +20,21 @@ interface MeasuredAudio {
   hardCuts: number;
 }
 
+/** Saved raw take returned from POST /api/voice-booth/save. Nothing is cleaned, cut, transcribed or used yet. */
+export interface SavedRawTake {
+  state: "raw";
+  filmId: string;
+  takeId: string;
+  takeKind: "long" | "short";
+  source: "recording";
+  createdAt: string;
+  rawUrl: string;
+  rawDurationSec: number;
+}
+
 /** Processed audio result returned from POST /api/voice-booth/process or /clean-narration. The film's narration is not touched. */
 export interface ProcessedTake {
+  state?: "processed";
   filmId: string;
   takeId: string;
   takeKind: "long" | "short";
@@ -49,6 +62,13 @@ export interface ProcessedTake {
   };
 }
 
+export type BoothTake = SavedRawTake | ProcessedTake;
+
+/** True while a take is still raw on disk and waiting for the owner to choose "Use this take" or "Record again". */
+export function isRawTake(take: BoothTake | null): take is SavedRawTake {
+  return take !== null && take.state === "raw";
+}
+
 // Converts a browser Blob or File into a raw base64 string for POST /api/voice-booth/process.
 function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -70,33 +90,96 @@ interface BoothTakeOptions {
   shortReadScript: string;
   activeDeck: TeleprompterLine[];
   roomNoiseMode: "quiet" | "busy";
-  onTakeReady?: (take: ProcessedTake) => void;
+  onNewTake?: (takeKind: "long" | "short") => void;
   onBeforeAttach?: () => void;
   onAttached?: (takeKind: "long" | "short", result: VoiceBoothAttachResult) => void;
   onNotify: (tone: "success" | "warn" | "danger" | "info", message: string) => void;
 }
 
 export function useBoothTakes({
-  filmId, filmName, longReadScript, shortReadScript, activeDeck, roomNoiseMode, onTakeReady, onBeforeAttach, onAttached, onNotify,
+  filmId, filmName, longReadScript, shortReadScript, activeDeck, roomNoiseMode, onNewTake, onBeforeAttach, onAttached, onNotify,
 }: BoothTakeOptions) {
+  const [saving, setSaving] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [restoring, setRestoring] = useState<number | null>(null);
-  const [longTake, setLongTake] = useState<ProcessedTake | null>(null);
-  const [shortTake, setShortTake] = useState<ProcessedTake | null>(null);
+  const [longTake, setLongTake] = useState<BoothTake | null>(null);
+  const [shortTake, setShortTake] = useState<BoothTake | null>(null);
   const [compareMode, setCompareMode] = useState<"master" | "raw">("master");
   const [attachedByTake, setAttachedByTake] = useState<Record<string, VoiceBoothAttachResult>>({});
   const [inUse, setInUse] = useState<{ long: ProcessedTake | null; short: ProcessedTake | null }>({ long: null, short: null });
   const [linesToRecord, setLinesToRecord] = useState<LineToRecord[]>([]);
   const [attachingTakeId, setAttachingTakeId] = useState<string | null>(null);
 
-  // Shows a processed take of its kind in the inline take bar.
-  const showTake = useCallback((take: ProcessedTake, takeKind: "long" | "short") => {
+  // Shows a raw or processed take of its kind in the inline take bar.
+  const showTake = useCallback((take: BoothTake, takeKind: "long" | "short", countAsNew: boolean) => {
     if (takeKind === "long") setLongTake(take);
     else setShortTake(take);
-    onTakeReady?.(take);
-  }, [onTakeReady]);
+    if (countAsNew) onNewTake?.(takeKind);
+  }, [onNewTake]);
 
-  // Sends a recorded or uploaded audio blob to POST /api/voice-booth/process for auto-clean + Studio Polish.
+  // Saves a recorded or uploaded audio blob directly onto disk as a raw take without cleaning, cutting, transcribing or using it yet.
+  const saveRawTake = useCallback(
+    async (blob: Blob, takeKind: "long" | "short") => {
+      setSaving(true);
+      setCompareMode("raw");
+      try {
+        const res = await fetch("/api/voice-booth/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            filmId,
+            takeKind,
+            audioBase64: await blobToBase64(blob),
+            mimeType: blob.type || "audio/webm",
+            expectedLines: activeDeck.map((line) => line.text),
+          }),
+        });
+        const data = (await res.json()) as SavedRawTake & { error?: string };
+        if (!res.ok) {
+          throw new Error(data.error || "Could not save your recording.");
+        }
+        showTake({ ...data, state: "raw" }, takeKind, true);
+      } catch (err) {
+        onNotify("danger", err instanceof Error ? err.message : "Could not save your recording.");
+      } finally {
+        setSaving(false);
+      }
+    },
+    [filmId, activeDeck, onNotify, showTake],
+  );
+
+  // Processes an already-saved raw take after the owner chooses "Use this take".
+  const processSavedTake = useCallback(
+    async (take: SavedRawTake) => {
+      setProcessing(true);
+      setCompareMode("master");
+      try {
+        const res = await fetch("/api/voice-booth/process", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            filmId,
+            takeKind: take.takeKind,
+            takeId: take.takeId,
+            roomNoiseMode,
+            useWhisper: true,
+          }),
+        });
+        const data = (await res.json()) as ProcessedTake & { error?: string };
+        if (!res.ok) {
+          throw new Error(data.error || "Voice Booth processing failed.");
+        }
+        showTake({ ...data, state: "processed" }, take.takeKind, false);
+      } catch (err) {
+        onNotify("danger", err instanceof Error ? err.message : "Could not process recording.");
+      } finally {
+        setProcessing(false);
+      }
+    },
+    [filmId, roomNoiseMode, onNotify, showTake],
+  );
+
+  // Sends a recorded or uploaded audio blob (or a restart restore) to POST /api/voice-booth/process.
   const uploadAndProcessTake = useCallback(
     async (blob: Blob | { takeId: string; start: number }, takeKind: "long" | "short") => {
       setProcessing(true);
@@ -121,7 +204,7 @@ export function useBoothTakes({
         if (!res.ok) {
           throw new Error(data.error || "Voice Booth processing failed.");
         }
-        showTake(data, takeKind);
+        showTake({ ...data, state: "processed" }, takeKind, true);
       } catch (err) {
         onNotify("danger", err instanceof Error ? err.message : "Could not process recording.");
       } finally {
@@ -145,7 +228,7 @@ export function useBoothTakes({
         });
         const data = (await res.json()) as ProcessedTake & { error?: string };
         if (!res.ok) throw new Error(data.error || "Could not clean the narration.");
-        showTake(data, takeKind);
+        showTake({ ...data, state: "processed" }, takeKind, true);
         onNotify("success", `Cleaned copy of ${filmName}'s ${takeKind === "long" ? "narration" : "reel narration"} saved as its own take. The original is unchanged.`);
       } catch (err) {
         onNotify("danger", err instanceof Error ? err.message : "Could not clean the narration.");
@@ -194,8 +277,8 @@ export function useBoothTakes({
   );
 
   return {
-    processing, restoring, longTake, setLongTake, shortTake, setShortTake, compareMode, setCompareMode,
+    saving, processing, restoring, longTake, setLongTake, shortTake, setShortTake, compareMode, setCompareMode,
     attachedByTake, inUse, linesToRecord, setLinesToRecord, attachingTakeId,
-    uploadAndProcessTake, cleanCurrentNarration, attachTake,
+    saveRawTake, processSavedTake, uploadAndProcessTake, cleanCurrentNarration, attachTake,
   };
 }

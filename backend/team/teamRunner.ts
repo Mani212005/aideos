@@ -230,6 +230,21 @@ export class TeamRunner {
       if (stop.needs !== "nothing" && stop.takes?.length) {
         const outcome = await attach(film);
         if (outcome.status === "disk_full") throw new TeamRefusal(507, outcome.message);
+        if (outcome.status === "needs_approval") {
+          const work: Work = {
+            id: crypto.randomUUID(),
+            job,
+            seat,
+            state: "needs_you",
+            what,
+            script: stop,
+            question: outcome.message,
+            ...(options?.makes ? { makes: options.makes } : {}),
+          };
+          tasks.push({ film, work, seen: new Map(), scriptOpen: true, scriptAsked: true });
+          this.changed(film);
+          return { ...work };
+        }
         if (outcome.status === "attached" && scriptStop(film).needs === "nothing") scriptAccepted = true;
       }
     }
@@ -427,7 +442,7 @@ export class TeamRunner {
       if (outcome.status === "missing_lines") {
         task.work.result = outcome.message;
         task.work.question = outcome.message;
-      } else if (outcome.status === "needs_action") {
+      } else if (outcome.status === "needs_approval" || outcome.status === "needs_action") {
         task.work.result = outcome.message;
         task.work.question = outcome.message;
       } else {

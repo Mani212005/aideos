@@ -1,7 +1,7 @@
 /**
- * File Description: The recordings of the owner that wait to be used in a film: made in the Voice Booth, cleaned, and not part of the film's voice yet.
- * Inputs and outputs: a package folder -> the takes, those that say the script first and then newest first, each with when it was made, how long it is and how it begins.
- * Used by: backend/team/scriptStop.ts.
+ * File Description: The recordings of the owner that wait to be used in a film: saved in the Voice Booth (raw takes waiting for processing approval, or cleaned takes ready to attach) and not part of the film's voice yet.
+ * Inputs and outputs: a package folder -> the takes, raw takes and script-matching processed takes first and then newest first, each with when it was made, how long it is, whether it is still raw, and how it begins.
+ * Used by: backend/team/scriptStop.ts, backend/team/recordedAnswer.ts, and backend/audio/voiceBooth/cleanTake.ts.
  */
 
 import fs from "node:fs";
@@ -32,12 +32,17 @@ export function recordedTakes(pkgDir: string): RecordedTake[] {
   if (!fs.existsSync(root)) return [];
   const used = usedTakes(pkgDir);
   const all = fs.readdirSync(root).filter((id) => id.startsWith("long-") || id.startsWith("short-")).map((id) => ({
-    id, take: readJson<{ source?: string; createdAt?: string; cleanedFrom?: string; metrics?: { masterDurationSec?: number } }>(path.join(root, id, "take.json")),
+    id, take: readJson<{ source?: string; createdAt?: string; cleanedFrom?: string; rawDurationSec?: number; metrics?: { masterDurationSec?: number } }>(path.join(root, id, "take.json")),
   }));
   const replaced = new Set(all.map(({ take }) => take?.cleanedFrom));
   const scripts = { long: filmLines(pkgDir), short: shortLines(pkgDir) }, other = new Set<string>();
   return all.filter(({ id }) => !used.has(id) && !replaced.has(id)).flatMap(({ id, take }): RecordedTake[] => {
-    if (take?.source !== "recording" || !take.createdAt || !fs.existsSync(path.join(root, id, "master.wav"))) return [];
+    if (take?.source !== "recording" || !take.createdAt) return [];
+    const hasMaster = fs.existsSync(path.join(root, id, "master.wav"));
+    if (!hasMaster) {
+      if (!fs.existsSync(path.join(root, id, "raw.wav"))) return [];
+      return [{ id, at: take.createdAt, sec: Math.round(take.rawDurationSec ?? 0), raw: true as const }];
+    }
     const words = readJson<{ words?: Array<{ word: string; punctuated_word?: string }> }>(path.join(root, id, "words.json"))?.words ?? [];
     const heard = words.slice(0, FIRST_WORDS).map((word) => word.punctuated_word ?? word.word).join(" ").replace(/"/g, "");
     if (!saysScript(scripts[id.startsWith("short-") ? "short" : "long"], words)) other.add(id);

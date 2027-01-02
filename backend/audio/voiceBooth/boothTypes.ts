@@ -55,6 +55,21 @@ export interface VoiceBoothProcessMetrics {
   measured: { raw: CleanlinessMetrics; master: CleanlinessMetrics };
 }
 
+/** Thrown when a take to process or attach does not exist, so the route answers 404 instead of 400. */
+export class VoiceBoothTakeNotFoundError extends Error {}
+
+/** Response payload returned by POST /api/voice-booth/save: the raw take is safe on disk and nothing has been cleaned, cut, transcribed or used yet. */
+export interface VoiceBoothSavedTake {
+  filmId: string;
+  takeId: string;
+  takeKind: "long" | "short";
+  source: "recording";
+  state: "raw";
+  createdAt: string;
+  rawUrl: string;
+  rawDurationSec: number;
+}
+
 /** Response payload returned by POST /api/voice-booth/process and /clean-narration: the take lives under its own name and the film is untouched. */
 export interface VoiceBoothProcessResult {
   filmId: string;

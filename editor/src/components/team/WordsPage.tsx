@@ -117,7 +117,7 @@ export function WordsPage({ film, script, chatOpen, onYes, onRecord }: WordsPage
         {problem ? <p role="alert" className="shrink-0 px-7 pt-2 font-sans text-sm text-danger-text">{problem}</p> : null}
         {script.takes ? (
           <div className="shrink-0 border-t border-line p-4">
-            {chatOpen ? <p className="font-sans text-sm text-ink-soft">You have recorded these words. Take your recording in the conversation, and the team goes on.</p> : <TakeRecording filmId={film.id} takes={script.takes} onRecordAgain={onRecord} />}
+            {chatOpen ? <p className="font-sans text-sm text-ink-soft">{script.takes[0]?.raw ? "Your recording is saved, not processed yet. Listen to it in the conversation and choose Use this take or Record again." : "You have recorded these words. Take your recording in the conversation, and the team goes on."}</p> : <TakeRecording filmId={film.id} takes={script.takes} onRecordAgain={onRecord} />}
           </div>
         ) : <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line p-4">
           {script.needs === "voice" ? (
