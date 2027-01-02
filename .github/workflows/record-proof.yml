@@ -11,7 +11,7 @@ on:
         required: true
   push:
     branches-ignore: [main]
-    paths: [scripts/proof/pr.mjs, scripts/proof/scenario.mjs, scripts/proof/definitions.mjs, scripts/proof/record.sh, scripts/proof/record-mac.mjs, scripts/proof/demo.sh, .github/workflows/record-proof.yml]
+    paths: [scripts/proof/pr.mjs, scripts/proof/scenario.mjs, scripts/proof/definitions.mjs, scripts/proof/record.sh, scripts/proof/record-mac.mjs, scripts/proof/record-mac.ts, scripts/proof/demo.sh, .github/workflows/record-proof.yml]
 
 permissions:
   contents: read

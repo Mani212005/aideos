@@ -516,8 +516,10 @@ async function main(): Promise<void> {
   };
 
   let scenarioProc: ChildProcess | undefined;
-  let currentSeg: SegmentEncoder | null = null;
-  let ws: WebSocket | null = null;
+  const captureState: { ws: WebSocket | null; currentSeg: SegmentEncoder | null } = {
+    ws: null,
+    currentSeg: null,
+  };
   let pumpTimer: ReturnType<typeof setInterval> | null = null;
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -587,7 +589,7 @@ async function main(): Promise<void> {
         sock.addEventListener("open", () => resolve(), { once: true });
         sock.addEventListener("error", reject, { once: true });
       });
-      ws = sock;
+      captureState.ws = sock;
       screenshotInFlightId = null;
       screenshotInFlightAt = 0;
       sock.addEventListener("message", (ev) => {
@@ -606,7 +608,7 @@ async function main(): Promise<void> {
         }
       });
       sock.addEventListener("close", () => {
-        if (ws === sock) ws = null;
+        if (captureState.ws === sock) captureState.ws = null;
       });
       sock.send(JSON.stringify({ id: ++seq, method: "Page.enable" }));
       sock.send(JSON.stringify({ id: ++seq, method: "Page.startScreencast", params: { format: "jpeg", quality: 82, maxWidth: PAGE_WIDTH, maxHeight: PAGE_HEIGHT, everyNthFrame: 1 } }));
@@ -617,7 +619,7 @@ async function main(): Promise<void> {
     // Heartbeat: if screencast is quiet (e.g. cold Vite compile, static page, or target swap), capture a fallback screenshot cleanly.
     heartbeatTimer = setInterval(() => {
       if (scenarioDone) return;
-      if (!ws || ws.readyState !== WebSocket.OPEN) {
+      if (!captureState.ws || captureState.ws.readyState !== WebSocket.OPEN) {
         if (reconnecting) return;
         reconnecting = true;
         void (async () => {
@@ -641,7 +643,7 @@ async function main(): Promise<void> {
         const id = ++seq;
         screenshotInFlightId = id;
         screenshotInFlightAt = now;
-        ws.send(JSON.stringify({ id, method: "Page.captureScreenshot", params: { format: "jpeg", quality: 82 } }));
+        captureState.ws.send(JSON.stringify({ id, method: "Page.captureScreenshot", params: { format: "jpeg", quality: 82 } }));
       }
     }, 500);
     heartbeatTimer.unref();
@@ -657,16 +659,16 @@ async function main(): Promise<void> {
     const openSegment = async (factor: number): Promise<void> => {
       const stripPng = factor === 1 ? normalStrip : await getStripPng(factor);
       const segPath = path.join(tmpDir, `seg-${String(segIndex++).padStart(4, "0")}.mp4`);
-      currentSeg = startSegmentEncoder(segPath, stripPng);
+      captureState.currentSeg = startSegmentEncoder(segPath, stripPng);
       activeFactor = factor;
       waitTick = 0;
       if (factor > 1) usedWaitFactors.add(`${factor}x`);
     };
 
     const closeSegment = async (): Promise<void> => {
-      if (!currentSeg) return;
-      const seg = currentSeg;
-      currentSeg = null;
+      if (!captureState.currentSeg) return;
+      const seg = captureState.currentSeg;
+      captureState.currentSeg = null;
       seg.proc.stdin?.end();
       if (seg.frames > 0) {
         await seg.done;
@@ -680,15 +682,15 @@ async function main(): Promise<void> {
     pumpTimer = setInterval(() => {
       if (!latestFrame || switching) return;
       const desiredFactor = readWaitFactor(waitStateFile);
-      if (!currentSeg || desiredFactor !== activeFactor) {
+      if (!captureState.currentSeg || desiredFactor !== activeFactor) {
         switching = true;
         void (async () => {
           try {
             await closeSegment();
             await openSegment(desiredFactor);
-            if (latestFrame && currentSeg?.proc.stdin?.writable) {
-              currentSeg.proc.stdin.write(latestFrame);
-              currentSeg.frames++;
+            if (latestFrame && captureState.currentSeg?.proc.stdin?.writable) {
+              captureState.currentSeg.proc.stdin.write(latestFrame);
+              captureState.currentSeg.frames++;
               totalFrames++;
             }
           } finally {
@@ -702,9 +704,9 @@ async function main(): Promise<void> {
         waitTick++;
         if (!emit) return;
       }
-      if (currentSeg.proc.stdin?.writable) {
-        currentSeg.proc.stdin.write(latestFrame);
-        currentSeg.frames++;
+      if (captureState.currentSeg.proc.stdin?.writable) {
+        captureState.currentSeg.proc.stdin.write(latestFrame);
+        captureState.currentSeg.frames++;
         totalFrames++;
       }
     }, Math.round(1000 / FPS));
@@ -718,7 +720,7 @@ async function main(): Promise<void> {
     clearInterval(pumpTimer);
     pumpTimer = null;
     while (switching) await wait(30);
-    try { ws?.close(); } catch { /* ignore */ }
+    try { captureState.ws?.close(); } catch { /* ignore */ }
     await closeSegment();
 
     if (timedOut) {
@@ -772,9 +774,9 @@ async function main(): Promise<void> {
   } finally {
     if (heartbeatTimer) clearInterval(heartbeatTimer);
     if (pumpTimer) clearInterval(pumpTimer);
-    try { ws?.close(); } catch { /* ignore */ }
+    try { captureState.ws?.close(); } catch { /* ignore */ }
     await stopScenarioAndChrome(scenarioProc, cdpPort);
-    try { currentSeg?.proc?.stdin?.end(); } catch { /* ignore */ }
+    try { captureState.currentSeg?.proc?.stdin?.end(); } catch { /* ignore */ }
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
