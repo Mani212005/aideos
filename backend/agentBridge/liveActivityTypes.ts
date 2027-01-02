@@ -10,24 +10,12 @@ import { JOB_LABEL } from "../team/types";
 /** What a maker's official interface exposes for internal thinking. */
 export type ThinkingAvailability = "summary" | "full" | "model_dependent" | "none";
 
-/** Honest per-maker description of what the official interface provides. */
-export const MAKER_THINKING_SUPPORT: Record<AgentId, { kind: ThinkingAvailability; note: string }> = {
-  claude: {
-    kind: "summary",
-    note: "Claude shares thinking summaries",
-  },
-  codex: {
-    kind: "summary",
-    note: "Codex shares thinking summaries",
-  },
-  agy: {
-    kind: "summary",
-    note: "Antigravity shares thinking summaries",
-  },
-  opencode: {
-    kind: "model_dependent",
-    note: "OpenCode shares model thinking when supported",
-  },
+/** Per-maker thinking kind exposed by each official interface. */
+export const MAKER_THINKING_SUPPORT: Record<AgentId, ThinkingAvailability> = {
+  claude: "summary",
+  codex: "summary",
+  agy: "summary",
+  opencode: "model_dependent",
 };
 
 /** One command/tool step executed by a model, with its plain name and expandable real details. */

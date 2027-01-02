@@ -9,6 +9,7 @@ import { agentEnvironment } from "./agents";
 import type { AgentDriver, RunOutcome } from "./driver";
 import type { RunStop } from "./connectionTypes";
 import { signalTree, tail, trackAgentStop } from "./processGroup";
+import { isToolResultError } from "./toolResultError";
 
 interface Item {
   id: string;
@@ -16,7 +17,7 @@ interface Item {
   server?: string;
   tool?: string;
   arguments?: Record<string, unknown>;
-  result?: { content?: unknown; structuredContent?: unknown };
+  result?: { content?: unknown; structuredContent?: unknown; isError?: boolean };
   error?: { message?: string };
   summary?: Array<string | { text?: string }>;
   content?: Array<string | { text?: string }>;
@@ -253,12 +254,15 @@ export const codexChatDriver: AgentDriver = {
             }
           } else if (item.type === "mcpToolCall" && item.server === "aideos" && item.tool) {
             const toolOutput = method === "item/completed" ? extractCodexToolOutput(item) : undefined;
+            const failed =
+              method === "item/completed" &&
+              (item.status !== "completed" || Boolean(item.error) || isToolResultError(toolOutput, item.result));
             emit({
               type: "tool",
               id: item.id,
               title: item.tool,
               input: item.arguments,
-              status: method === "item/started" ? "in_progress" : item.status === "completed" ? "completed" : "failed",
+              status: method === "item/started" ? "in_progress" : failed ? "failed" : "completed",
               ...(toolOutput ? { output: toolOutput } : {}),
             });
           }

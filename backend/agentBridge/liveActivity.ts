@@ -6,6 +6,7 @@
 
 import type { AgentId, Job } from "../agentRun/connectionTypes";
 import type { RunEvent } from "../agentRun/driver";
+import { isToolResultError } from "../agentRun/toolResultError";
 import {
   describeLiveCommand,
   MAKER_THINKING_SUPPORT,
@@ -130,7 +131,7 @@ export class LiveActivityStore {
       ...(input.model ? { model: input.model } : {}),
       ...(input.effort ? { effort: input.effort } : {}),
       ...(input.job ? { job: input.job } : {}),
-      thinkingAvailability: MAKER_THINKING_SUPPORT[input.agent].kind,
+      thinkingAvailability: MAKER_THINKING_SUPPORT[input.agent],
       startedAt: now,
       lastActivityAt: now,
       active: true,
@@ -202,7 +203,11 @@ export class LiveActivityStore {
       const args = formatArgs(event.input);
       const answer = event.output ? sanitizeText(event.output, MAX_DETAIL_CHARS) : undefined;
       const mappedStatus: LiveCommandStep["status"] =
-        event.status === "completed" ? "done" : event.status === "failed" ? "failed" : "running";
+        event.status === "failed" || (event.status === "completed" && isToolResultError(event.output))
+          ? "failed"
+          : event.status === "completed"
+            ? "done"
+            : "running";
 
       if (existing) {
         const step = existing.step;

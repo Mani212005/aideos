@@ -51,10 +51,10 @@ test("describeLiveCommand gives plain labels and plain sentences for hard comman
 });
 
 test("MAKER_THINKING_SUPPORT honestly describes all four official maker interfaces", () => {
-  assert.equal(MAKER_THINKING_SUPPORT.claude.kind, "summary");
-  assert.equal(MAKER_THINKING_SUPPORT.codex.kind, "summary");
-  assert.equal(MAKER_THINKING_SUPPORT.agy.kind, "summary");
-  assert.equal(MAKER_THINKING_SUPPORT.opencode.kind, "model_dependent");
+  assert.equal(MAKER_THINKING_SUPPORT.claude, "summary");
+  assert.equal(MAKER_THINKING_SUPPORT.codex, "summary");
+  assert.equal(MAKER_THINKING_SUPPORT.agy, "summary");
+  assert.equal(MAKER_THINKING_SUPPORT.opencode, "model_dependent");
 });
 
 test("durations, sign-of-life ages, and silence notices format cleanly", () => {
@@ -500,4 +500,138 @@ test("chat/team errors and storyboard errors use the exact same plain sentences 
   const noRetryBtn = explainError("ZodError: bad", { kind: "team", retryLabel: null });
   assert.doesNotMatch(noRetryBtn.whatToPress, /Go on|Try again|Send again/);
   assert.match(noRetryBtn.whatToPress, /Send a new message below/);
+});
+
+test("all four makers mark error tool results as failed without misclassifying ordinary answers containing the word error", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tool-err-all-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const mcpValidationError =
+    "Error: MCP error -32602: Input validation error for tool aideos_edit_context: Invalid input: expected string, received undefined at slug\n    at <program>:1:14";
+  const ordinaryWithWordError = "The film has 3 scenes and mentions how an error in the script was fixed.";
+  const jsonOkWithErrorWord = JSON.stringify({ slug: "demo", note: "No error found", error: null, errors: [] });
+  const jsonErrorBody = JSON.stringify({ slug: "demo", applied: false, error: "This rev is not one aideos_edit_context gave lately." });
+
+  // 1. OpenCode & Antigravity (ACP): outer status "completed" wrapping an inner error vs ordinary answers
+  const makeFakeAcp = (name: string, version: string, mode: string) => {
+    fs.writeFileSync(
+      path.join(dir, name),
+      `#!${process.execPath}
+if (process.argv.includes("--version")) { console.log(${JSON.stringify(version)}); process.exit(0); }
+const readline = require("node:readline");
+const rl = readline.createInterface({ input: process.stdin });
+const say = (o) => console.log(JSON.stringify({ jsonrpc: "2.0", ...o }));
+rl.on("line", (line) => {
+  const req = JSON.parse(line);
+  if (req.method === "initialize") return say({ id: req.id, result: { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } }, agentInfo: { name: ${JSON.stringify(name)}, version: ${JSON.stringify(version)} } } });
+  if (req.method === "session/new") return say({ id: req.id, result: { sessionId: "s-err", modes: { currentModeId: ${JSON.stringify(mode)}, availableModes: [{ id: ${JSON.stringify(mode)}, name: ${JSON.stringify(mode)} }] } } });
+  if (req.method === "session/prompt") {
+    say({ method: "session/update", params: { sessionId: "s-err", update: { sessionUpdate: "tool_call", toolCallId: "t-bad-1", title: "execute", status: "in_progress", rawInput: { code: "return await tools.aideos.aideos_edit_context({filmId:\\"demo\\"})" } } } });
+    say({ method: "session/update", params: { sessionId: "s-err", update: { sessionUpdate: "tool_call_update", toolCallId: "t-bad-1", status: "completed", rawOutput: ${JSON.stringify(mcpValidationError)} } } });
+    say({ method: "session/update", params: { sessionId: "s-err", update: { sessionUpdate: "tool_call", toolCallId: "t-bad-2", title: "aideos_edit_film", status: "in_progress", rawInput: { slug: "demo" } } } });
+    say({ method: "session/update", params: { sessionId: "s-err", update: { sessionUpdate: "tool_call_update", toolCallId: "t-bad-2", status: "completed", rawOutput: ${JSON.stringify(jsonErrorBody)} } } });
+    say({ method: "session/update", params: { sessionId: "s-err", update: { sessionUpdate: "tool_call", toolCallId: "t-ok-1", title: "aideos_get_film", status: "in_progress", rawInput: { slug: "demo" } } } });
+    say({ method: "session/update", params: { sessionId: "s-err", update: { sessionUpdate: "tool_call_update", toolCallId: "t-ok-1", status: "completed", rawOutput: ${JSON.stringify(ordinaryWithWordError)} } } });
+    say({ method: "session/update", params: { sessionId: "s-err", update: { sessionUpdate: "tool_call", toolCallId: "t-ok-2", title: "aideos_edit_context", status: "in_progress", rawInput: { slug: "demo" } } } });
+    say({ method: "session/update", params: { sessionId: "s-err", update: { sessionUpdate: "tool_call_update", toolCallId: "t-ok-2", status: "completed", rawOutput: ${JSON.stringify(jsonOkWithErrorWord)} } } });
+    say({ method: "session/update", params: { sessionId: "s-err", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } } } });
+    return say({ id: req.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+      { mode: 0o755 },
+    );
+  };
+  makeFakeAcp("opencode", "2.5.1", "build");
+  makeFakeAcp("agy", "1.6.7", "default");
+
+  for (const agent of ["opencode", "agy"] as const) {
+    const events: RunEvent[] = [];
+    const out = await acpDriver.run(
+      { agent, prompt: "check", mcpUrl: "http://127.0.0.1:1/", scratch: dir, env: { ...process.env, PATH: dir }, timeoutMs: 20_000, killGraceMs: 100, cancelWaitMs: 100, idleTimeoutMs: 20_000 },
+      (e) => events.push(e),
+      new AbortController().signal,
+    );
+    assert.equal(out.ok, true);
+    const doneOf = (id: string) => events.filter((e): e is Extract<RunEvent, { type: "tool" }> => e.type === "tool" && e.id === id).pop();
+    assert.equal(doneOf("t-bad-1")?.status, "failed", `${agent}: wrapped MCP validation error must be failed`);
+    assert.equal(doneOf("t-bad-2")?.status, "failed", `${agent}: JSON { error } tool result must be failed`);
+    assert.equal(doneOf("t-ok-1")?.status, "completed", `${agent}: prose mentioning "error" must stay completed`);
+    assert.equal(doneOf("t-ok-2")?.status, "completed", `${agent}: JSON with error:null and "error" in note must stay completed`);
+  }
+
+  // 2. Claude Code: tool_result without is_error wrapping an inner JSON error or MCP error vs ordinary prose
+  fs.writeFileSync(
+    path.join(dir, "claude"),
+    `#!${process.execPath}
+console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "s-cl" }));
+console.log(JSON.stringify({ type: "assistant", message: { content: [
+  { type: "tool_use", id: "cl-bad", name: "mcp__aideos__aideos_edit_film", input: { slug: "demo" } },
+  { type: "tool_use", id: "cl-ok", name: "mcp__aideos__aideos_get_film", input: { slug: "demo" } },
+] } }));
+console.log(JSON.stringify({ type: "user", message: { content: [
+  { type: "tool_result", tool_use_id: "cl-bad", is_error: false, content: ${JSON.stringify(jsonErrorBody)} },
+  { type: "tool_result", tool_use_id: "cl-ok", is_error: false, content: ${JSON.stringify(ordinaryWithWordError)} },
+] } }));
+console.log(JSON.stringify({ type: "result", is_error: false, result: "Done." }));
+`,
+    { mode: 0o755 },
+  );
+  const clEvents: RunEvent[] = [];
+  await claudeChatDriver.run(
+    { agent: "claude", prompt: "check", mcpUrl: "http://127.0.0.1:1/", scratch: dir, env: { ...process.env, PATH: dir }, conversation: {}, timeoutMs: 20_000, killGraceMs: 100, cancelWaitMs: 100, idleTimeoutMs: 20_000 },
+    (e) => clEvents.push(e),
+    new AbortController().signal,
+  );
+  const clDone = (id: string) => clEvents.filter((e): e is Extract<RunEvent, { type: "tool" }> => e.type === "tool" && e.id === id).pop();
+  assert.equal(clDone("cl-bad")?.status, "failed", "claude: JSON error inside tool_result must be failed");
+  assert.equal(clDone("cl-ok")?.status, "completed", "claude: prose mentioning 'error' must stay completed");
+
+  // 3. Codex: mcpToolCall status "completed" with result.isError or JSON error vs ordinary prose
+  fs.writeFileSync(
+    path.join(dir, "codex"),
+    `#!${process.execPath}
+const readline = require("node:readline");
+const rl = readline.createInterface({ input: process.stdin });
+const say = (o) => console.log(JSON.stringify({ jsonrpc: "2.0", ...o }));
+rl.on("line", (line) => {
+  const req = JSON.parse(line);
+  if (req.method === "initialize") return say({ id: req.id, result: {} });
+  if (req.method === "mcpServerStatus/list") return say({ id: req.id, result: { data: [{ name: "aideos", runtimeStatus: "running", tools: { aideos_edit_film: {}, aideos_get_film: {} } }] } });
+  if (req.method === "thread/start") return say({ id: req.id, result: { thread: { id: "th-e" } } });
+  if (req.method === "turn/start") {
+    say({ id: req.id, result: { turn: { id: "turn-e" } } });
+    say({ method: "item/started", params: { threadId: "th-e", turnId: "turn-e", item: { id: "cx-bad", type: "mcpToolCall", server: "aideos", tool: "aideos_edit_film", arguments: { slug: "demo" } } } });
+    say({ method: "item/completed", params: { threadId: "th-e", turnId: "turn-e", item: { id: "cx-bad", type: "mcpToolCall", server: "aideos", tool: "aideos_edit_film", status: "completed", result: { content: [{ type: "text", text: ${JSON.stringify(mcpValidationError)} }] } } } });
+    say({ method: "item/started", params: { threadId: "th-e", turnId: "turn-e", item: { id: "cx-iserr", type: "mcpToolCall", server: "aideos", tool: "aideos_edit_film", arguments: { slug: "demo" } } } });
+    say({ method: "item/completed", params: { threadId: "th-e", turnId: "turn-e", item: { id: "cx-iserr", type: "mcpToolCall", server: "aideos", tool: "aideos_edit_film", status: "completed", result: { isError: true, content: [{ type: "text", text: "Shot 9 missing." }] } } } });
+    say({ method: "item/started", params: { threadId: "th-e", turnId: "turn-e", item: { id: "cx-ok", type: "mcpToolCall", server: "aideos", tool: "aideos_get_film", arguments: { slug: "demo" } } } });
+    say({ method: "item/completed", params: { threadId: "th-e", turnId: "turn-e", item: { id: "cx-ok", type: "mcpToolCall", server: "aideos", tool: "aideos_get_film", status: "completed", result: { content: [{ type: "text", text: ${JSON.stringify(ordinaryWithWordError)} }] } } } });
+    say({ method: "item/agentMessage/delta", params: { threadId: "th-e", turnId: "turn-e", itemId: "m1", delta: "Done." } });
+    say({ method: "turn/completed", params: { threadId: "th-e", turnId: "turn-e", turn: { status: "completed" } } });
+  }
+});
+`,
+    { mode: 0o755 },
+  );
+  const cxEvents: RunEvent[] = [];
+  await codexChatDriver.run(
+    { agent: "codex", prompt: "check", mcpUrl: "http://127.0.0.1:1/", scratch: dir, env: { ...process.env, PATH: dir }, conversation: {}, timeoutMs: 20_000, killGraceMs: 100, cancelWaitMs: 100, idleTimeoutMs: 20_000 },
+    (e) => cxEvents.push(e),
+    new AbortController().signal,
+  );
+  const cxDone = (id: string) => cxEvents.filter((e): e is Extract<RunEvent, { type: "tool" }> => e.type === "tool" && e.id === id).pop();
+  assert.equal(cxDone("cx-bad")?.status, "failed", "codex: wrapped MCP error text must be failed");
+  assert.equal(cxDone("cx-iserr")?.status, "failed", "codex: result.isError=true must be failed");
+  assert.equal(cxDone("cx-ok")?.status, "completed", "codex: prose mentioning 'error' must stay completed");
+
+  // 4. LiveActivityStore also marks a completed tool event carrying an inner error as failed
+  const store = new LiveActivityStore();
+  store.startRun({ filmId: "f1", runId: "r1", wishId: "w1", agent: "opencode", now: "2027-01-02T10:00:00.000Z" });
+  store.recordEvent("f1", "r1", { type: "tool", id: "e1", title: "aideos_edit_context", status: "completed", output: mcpValidationError }, "2027-01-02T10:00:01.000Z");
+  store.recordEvent("f1", "r1", { type: "tool", id: "e2", title: "aideos_get_film", status: "completed", output: ordinaryWithWordError }, "2027-01-02T10:00:02.000Z");
+  const snap = store.snapshot("f1");
+  const steps = snap.entries.filter((e): e is Extract<typeof e, { entryKind: "command" }> => e.entryKind === "command").map((e) => e.step);
+  assert.equal(steps[0]?.status, "failed");
+  assert.equal(steps[1]?.status, "done");
 });

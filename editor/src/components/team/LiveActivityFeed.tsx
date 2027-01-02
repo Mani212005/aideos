@@ -9,12 +9,10 @@ import { Ban, Check, ChevronDown, ChevronRight, X } from "lucide-react";
 import {
   formatBriefDuration,
   formatSignOfLifeAge,
-  MAKER_THINKING_SUPPORT,
   silenceNotice,
   type FilmLiveActivity,
   type LiveCommandStep,
   type LiveFeedEntry,
-  type LiveRunMeta,
 } from "../../../../backend/agentBridge/liveActivityTypes";
 import { JOB_LABEL } from "../../../../backend/team/types";
 import { Spinner, cn } from "../ui";
@@ -29,13 +27,6 @@ function useTickingNow(active: boolean): number {
     return () => window.clearInterval(timer);
   }, [active]);
   return now;
-}
-
-// Honest maker thinking note for the active or latest run of this wish.
-function makerNoteFor(runs: readonly LiveRunMeta[]): string | null {
-  const active = runs.find((run) => run.active) ?? runs[runs.length - 1];
-  if (!active) return null;
-  return MAKER_THINKING_SUPPORT[active.agent].note;
 }
 
 // One command row in the visible feed, with one-click expansion for the real command and its answer.
@@ -190,7 +181,6 @@ export function LiveActivityFeed({ activity, wishId, active, showJob = false, cl
 
   const silenceSec = hasActiveRun && latestActivityIso ? Math.max(0, (nowMs - latestActivityIso) / 1000) : 0;
   const silence = hasActiveRun && latestActivityIso ? silenceNotice(silenceSec) : null;
-  const makerNote = makerNoteFor(runs);
 
   if (!hasActiveRun && entries.length === 0) return null;
 
@@ -199,14 +189,13 @@ export function LiveActivityFeed({ activity, wishId, active, showJob = false, cl
       data-testid="live-activity-feed"
       className={cn("flex flex-col gap-2 border-t border-line bg-sunken/50 px-3 py-2.5", className)}
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-[11px] text-ink-mute">
-        <span data-testid="live-maker-thinking-note">{makerNote ?? "Live activity"}</span>
-        {hasActiveRun && latestActivityIso ? (
+      {hasActiveRun && latestActivityIso ? (
+        <div className="flex flex-wrap items-baseline justify-end gap-x-2 gap-y-0.5 text-[11px] text-ink-mute">
           <span data-testid="live-sign-of-life" className="tabular-nums">
             Last sign of life {formatSignOfLifeAge(silenceSec)}
           </span>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
 
       {silence ? (
         <p

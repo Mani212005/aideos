@@ -30,6 +30,7 @@ import type { AgentDriver, DriverRunOptions, RunEvent, RunOutcome } from "./driv
 import { writeLaunchConfig } from "./launchConfig";
 import { acpLaunchFor, isOlderThan, type AcpLaunch } from "./launchTable";
 import { signalGroup, signalTree, tail, trackAgentStop } from "./processGroup";
+import { isToolResultError } from "./toolResultError";
 
 const STDERR_KEEP = 4096;
 const OUTPUT_KEEP = 4000;
@@ -309,9 +310,10 @@ export const acpDriver: AgentDriver = {
           const title = toolsCalledBy(said, update.rawInput) ?? (said === "execute" && known ? known : said);
           if (!toolTitles.has(update.toolCallId)) stoppedAtRefusal = false;
           toolTitles.set(update.toolCallId, title);
-          const status = update.status ?? "pending";
+          const rawStatus = update.status ?? "pending";
           const input = objectInput(update.rawInput);
-          const output = status === "completed" || status === "failed" ? extractAcpToolOutput(update.rawOutput, update.content) : undefined;
+          const output = rawStatus === "completed" || rawStatus === "failed" ? extractAcpToolOutput(update.rawOutput, update.content) : undefined;
+          const status = rawStatus === "completed" && isToolResultError(output, update.rawOutput) ? "failed" : rawStatus;
           onEvent({
             type: "tool",
             id: update.toolCallId,

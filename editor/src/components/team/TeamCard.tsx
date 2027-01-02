@@ -96,6 +96,8 @@ export function TeamCard({ filmId, wish, activity = null, whole, busy, shownElse
   // The Lead alone has answered a question; there is no team to show. A solo worker that changed or checked the film keeps its card.
   const solo = lead.solo === true && jobs.length === 0;
   const talked = !open && jobs.length === 0 && lead.state === "done" && !(solo && (lead.change || lead.readyToExport || lead.check));
+  // When the plain error box renders below the card, it owns the single Go on button so the action is never duplicated.
+  const hasErrorBox = !open && lead.state === "failed" && Boolean(lead.result);
   return (
     <>
       {talked ? null : (
@@ -118,7 +120,7 @@ export function TeamCard({ filmId, wish, activity = null, whole, busy, shownElse
               <p className="text-xs tabular-nums text-ink-soft">{!solo && jobs.length ? `${done} of ${jobs.length} ${jobs.length === 1 ? "job" : "jobs"} done, ` : ""}{formatTimecode(took)}</p>
             </div>
             {open && !allAsks[0]?.readyToExport ? <Button size="sm" onClick={() => onStop(lead)}><Square className="h-3 w-3" aria-hidden /> {solo ? "Stop" : "Stop all"}</Button> : null}
-            {whole && (short || (!open && lead.state !== "done")) ? <Button size="sm" onClick={() => onAgain(short ? missing : "")} disabled={busy}><RotateCcw className="h-3 w-3" aria-hidden /> Go on</Button> : null}
+            {whole && !hasErrorBox && (short || (!open && lead.state !== "done")) ? <Button size="sm" onClick={() => onAgain(short ? missing : "")} disabled={busy}><RotateCcw className="h-3 w-3" aria-hidden /> Go on</Button> : null}
             {!open ? <Result work={lead} busy={busy} onWatch={onWatch} onUndo={onUndo} /> : null}
           </div>
           {whole ? (

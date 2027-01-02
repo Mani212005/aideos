@@ -8,6 +8,7 @@ import { StringDecoder } from "node:string_decoder";
 import { agentCommand } from "./agents";
 import type { AgentDriver, RunEvent, RunOutcome } from "./driver";
 import { execOnce } from "./oneShotDriver";
+import { isToolResultError } from "./toolResultError";
 
 /** The most of a tool's answer Claude reads at once (tokens): a film's design file is far larger than its default. */
 const TOOL_ANSWER_TOKENS = "60000";
@@ -127,8 +128,9 @@ function toolEvents(line: StreamLine, titles: Map<string, string>): RunEvent[] {
     }
     const title = line.type === "user" && block.type === "tool_result" && block.tool_use_id ? titles.get(block.tool_use_id) : undefined;
     const output = title ? extractToolOutput(block.content) : undefined;
+    const failed = Boolean(block.is_error) || isToolResultError(output, block.content);
     return title
-      ? [{ type: "tool", id: block.tool_use_id!, title, status: block.is_error ? "failed" : "completed", ...(output ? { output } : {}) }]
+      ? [{ type: "tool", id: block.tool_use_id!, title, status: failed ? "failed" : "completed", ...(output ? { output } : {}) }]
       : [];
   });
 }
