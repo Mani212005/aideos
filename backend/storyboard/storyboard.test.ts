@@ -896,22 +896,22 @@ test("buildStoryboardSlots property: never duplicates numbers, places empty slot
     null,
   );
 
-  // Plain error sanitizer strips raw model notes, tool names, and schema/Zod noise.
+  // Plain error sanitizer strips raw model notes, tool names, and schema/Zod noise using the shared translator.
   assert.equal(
     plainStoryboardError("Wave 1 worked: scenes 4 through 8 saved. I'll check for clobbering.\nstopped: the agent ran past its time limit or went silent"),
-    "The maker stopped responding before drawing finished.",
+    "The model stopped because it ran out of time or went silent.",
   );
   assert.equal(
     plainStoryboardError("ZodError: invalid_type at path [\"frames\", 0, \"order\"]"),
-    "Drawing stopped before all pictures were finished.",
+    "The model hit a check failure while updating the film and stopped.",
   );
   assert.equal(
     plainStoryboardError("aideos_write_storyboard_frame failed: viewBox mismatch"),
-    "Drawing stopped before all pictures were finished.",
+    "The model hit a check failure while updating the film and stopped.",
   );
   assert.equal(
     plainStoryboardError("The Studio was restarted while the storyboard was drawing."),
-    "The Studio closed before drawing finished.",
+    "The Studio closed before this finished.",
   );
 
   // Stall notice appears plainly after 90s without drawing progress and disappears when not working.
@@ -1051,7 +1051,7 @@ test("Dead drawing work settles cleanly, retry draws only missing scenes, and ow
     );
     assert.equal(refusedRetry.status, 200);
     assert.equal(readStoryboard(slug, "long")?.state, "failed");
-    assert.equal(readStoryboard(slug, "long")?.error, "The maker could not keep going right now.");
+    assert.equal(readStoryboard(slug, "long")?.error, "No maker is connected right now.");
 
     // 6) TeamRunner stopping a pictures job settles "drawing" to "failed" instead of leaving spinners forever.
     beginStoryboardDraw(slug, "long", 6);

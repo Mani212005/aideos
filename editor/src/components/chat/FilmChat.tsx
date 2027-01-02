@@ -6,6 +6,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { PanelLeftClose, Play, Plus, Settings2, Square, Undo2 } from "lucide-react";
+import { activeCommandLabel, type FilmLiveActivity } from "../../../../backend/agentBridge/liveActivityTypes";
 import type { ChatMessage, ScriptOffer, SpokenProposal } from "../../../../backend/studioChat/types";
 import type { AgentId, Connection } from "../../../../backend/agentRun/connectionTypes";
 import type { Work } from "../../../../backend/team/types";
@@ -13,8 +14,9 @@ import type { MakerAndWish } from "../../state/useMakerAndWish";
 import type { TankOpenRequest } from "../../state/useStudioMakers";
 import type { Seat } from "../../../../backend/team/types";
 import type { DraftMessage, FilmChat as FilmChatState } from "../../state/useFilmChat";
+import { useLiveActivity } from "../../state/useLiveActivity";
 import { Goldfish } from "../Goldfish";
-import { Button, Note, Spinner, cn } from "../ui";
+import { Button, Spinner, cn } from "../ui";
 import type { FilmComments } from "../../state/useFilmComments";
 import { formatTimecode } from "../../utils/time";
 import { AnswerText } from "./AnswerText";
@@ -24,11 +26,13 @@ import { answerCopyText, errorCopyText, messageCopyText } from "./copyText";
 import { Composer, type FilmInView } from "./Composer";
 import { OrderCard } from "./OrderCard";
 import { isStartOrderWish } from "./orderCardModel";
+import { PlainErrorBox } from "./PlainErrorBox";
 import { SentComments } from "./SentComments";
 import { useFollowDown } from "./useFollowDown";
 import { useElapsed } from "../../state/useElapsed";
 import { Problem } from "./Problem";
 import { isOpen, type FilmTeam, type Wish } from "../../state/useFilmTeam";
+import { LiveActivityFeed } from "../team/LiveActivityFeed";
 import { needsReading, TeamCard } from "../team/TeamCard";
 import { TeamButton, type Who } from "../team/TeamButton";
 
@@ -105,6 +109,7 @@ interface MessageProps {
   /** The name of who answers from here on, when somebody else answered before. */
   takesOver: string | null;
   message: ChatMessage;
+  activity: FilmLiveActivity | null;
   comments: FilmComments;
   filmId: string;
   name: string;
@@ -139,9 +144,10 @@ function takesOver(messages: ChatMessage[], index: number): string | null {
 }
 
 // What the owner wrote, and what came of it.
-function Message({ takesOver: newcomer, message, comments, filmId, name, last, busy, onStop, onUndo, onSee, onOpenScript, onWatch, onAnswer, onAgain, onInstead, onSay, onLeave, onRecord, offerIn, onPut }: MessageProps) {
+function Message({ takesOver: newcomer, message, activity, comments, filmId, name, last, busy, onStop, onUndo, onSee, onOpenScript, onWatch, onAnswer, onAgain, onInstead, onSay, onLeave, onRecord, offerIn, onPut }: MessageProps) {
   const working = message.state === "working";
   const elapsed = useElapsed(message.startedAt, working);
+  const liveStep = working ? activeCommandLabel(activity, message.id) : null;
   const { change, moment } = message;
   const references = message.pictures.filter((picture) => picture.kind === "reference");
   const quiet = message.state === "answered" && !message.toTeam && !change && !message.choices?.length && !message.spoken && !message.offered;
@@ -173,13 +179,16 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
       {message.atTeam === "unread" ? <p data-testid="chat-team-unread" className="font-sans text-sm text-ink-soft">Your team reads this at its next step.</p> : null}
       {message.state === "waiting" ? <p className="font-sans text-sm text-ink-soft">Waits until {name} is done with the message before.</p> : null}
       {working ? (
-        <div role="status" className="flex items-center gap-3 rounded-lg border border-line p-3 font-sans text-sm">
-          <Goldfish working className="mr-1 mt-3 h-14 w-14" />
-          <div className="min-w-0 flex-1">
-            <p className="font-semibold text-ink">{name} is working</p>
-            <p className="line-clamp-2 text-ink-soft">{message.doing}<span className="tabular-nums">, {formatTimecode(elapsed)}</span></p>
+        <div role="status" className="overflow-hidden rounded-lg border border-line font-sans text-sm">
+          <div className="flex items-center gap-3 p-3">
+            <Goldfish working className="mr-1 mt-3 h-14 w-14" />
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-ink">{name} is working</p>
+              <p className="line-clamp-2 text-ink-soft">{liveStep ?? message.doing}<span className="tabular-nums">, {formatTimecode(elapsed)}</span></p>
+            </div>
+            <Button size="sm" onClick={onStop}><Square className="h-3 w-3" aria-hidden /> Stop</Button>
           </div>
-          <Button size="sm" onClick={onStop}><Square className="h-3 w-3" aria-hidden /> Stop</Button>
+          <LiveActivityFeed activity={activity} wishId={message.id} active />
         </div>
       ) : null}
 
@@ -204,10 +213,16 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
       {quiet ? <p className="font-sans text-xs text-ink-soft">The film did not change.</p> : null}
       {message.state === "stopped" ? <p className="font-sans text-sm text-ink-soft">You stopped this.{change ? "" : " The film did not change."}</p> : null}
       {message.state === "failed" ? (
-        <Note tone="danger" className="relative pr-9">
-          <span className="flex flex-col items-start gap-2">
-            <span>{message.error}</span>
-            <span className="flex flex-wrap gap-1.5">
+        <PlainErrorBox
+          raw={errorCopyText(message)}
+          context={{
+            kind: "chat",
+            hasChanges: Boolean(change),
+            hasAlternatives: !change && Boolean(message.alternatives?.length),
+            retryLabel: "Send again",
+          }}
+          actions={
+            <>
               {change ? null : message.alternatives?.map((other) => (
                 <Button
                   key={`${other.id}:${other.model ?? ""}`}
@@ -220,10 +235,9 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
                 </Button>
               ))}
               <Button size="xs" onClick={onAgain} disabled={busy}>Send again</Button>
-            </span>
-            <CopyButton text={errorCopyText(message)} label="Copy the error" always className="right-1.5 top-1.5" />
-          </span>
-        </Note>
+            </>
+          }
+        />
       ) : null}
       {last && message.state === "answered" && message.choices ? (
         <div className="flex flex-col items-start gap-1.5">
@@ -284,6 +298,7 @@ export interface FilmChatProps {
 export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndoWork, onWords, onOpenStoryboard, onExport, maker, connections, onSeat, film, comments, onSee, onOpenScript, onWatch, onUndo, onRecord, onClose }: FilmChatProps) {
   const { name, seat, trouble, connecting, missing, wish: open, asking, teamWorks, chatTone, word } = maker;
   const { busy } = chat;
+  const activity = useLiveActivity(film.id);
   // A notice given while the team worked is gone once it stops: it may no longer be true.
   const [notice, setNotice] = useState<{ text: string; teamWorked: boolean } | null>(null);
   const problem = notice && !(notice.teamWorked && !teamWorks) ? notice.text : null;
@@ -344,6 +359,7 @@ export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndo
       key={message.id}
       takesOver={takesOver(chat.messages, index)}
       message={message}
+      activity={activity}
       comments={comments}
       filmId={film.id}
       name={name}
@@ -449,6 +465,7 @@ export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndo
               <TeamCard
                 filmId={film.id}
                 wish={entry.wish}
+                activity={activity}
                 whole={entry.wish === open || (!open && entry.wish === wishes[wishes.length - 1])}
                 busy={busy || teamWorks}
                 shownElsewhereWorkIds={shownElsewhereWorkIds}
