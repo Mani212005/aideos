@@ -156,3 +156,37 @@ export function plainStoryboardError(raw?: string): string {
   }
   return cleaned.endsWith(".") || cleaned.endsWith("!") || cleaned.endsWith("?") ? cleaned : `${cleaned}.`;
 }
+
+/** How long a drawing/revising pass can go without saving a picture before warning the owner plainly. */
+export const STORYBOARD_STALL_NOTICE_MS = 90_000;
+
+/** Returns a plain warning when a model has gone quiet while drawing without saving a picture, else null. */
+export function storyboardStallNotice(input: {
+  state: StoryboardState;
+  working: boolean;
+  updatedAt?: string;
+  nowMs: number;
+  safeCount: number;
+  totalPlanned: number;
+  thresholdMs?: number;
+}): string | null {
+  if (!input.working) return null;
+  if (input.state !== "drawing" && input.state !== "revising") return null;
+  if (!input.updatedAt) return null;
+  const lastMs = Date.parse(input.updatedAt);
+  if (!Number.isFinite(lastMs)) return null;
+  const elapsedMs = input.nowMs - lastMs;
+  const threshold = input.thresholdMs ?? STORYBOARD_STALL_NOTICE_MS;
+  if (elapsedMs < threshold) return null;
+
+  const mins = Math.floor(elapsedMs / 60_000);
+  const quietFor = mins <= 1 ? "over a minute" : `${mins} minutes`;
+  if (input.safeCount <= 0) {
+    return `The model has not drawn a picture yet (quiet for ${quietFor}). You can keep waiting, press Stop, or switch models in the chat.`;
+  }
+  const safeText =
+    input.totalPlanned > input.safeCount
+      ? `${input.safeCount} of ${input.totalPlanned} pictures are safe.`
+      : `${input.safeCount} ${input.safeCount === 1 ? "picture is" : "pictures are"} safe.`;
+  return `No new picture has arrived for ${quietFor}. ${safeText} You can keep waiting, press Stop, or switch models in the chat.`;
+}
