@@ -1,5 +1,5 @@
 /**
- * File Description: Global Studio keyboard shortcuts (save, undo, and stage switching with `[`, `]`, and `1` to `2`).
+ * File Description: Global Studio keyboard shortcuts (save, undo, and stage switching with `[`, `]`, and `1` to `3`).
  * Inputs and outputs: active stage, loading/access guards, save and undo callbacks -> window keydown listener.
  * Used by: editor/src/App.tsx.
  */
@@ -36,8 +36,8 @@ export function useStudioShortcuts({
         target?.isContentEditable;
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-        // The Script page owns Cmd+S for saving script.md / reel/script.md.
-        if (stage === "script") return;
+        // Only the Film page saves film.json via Cmd+S; Script owns its own save and Storyboard saves per click.
+        if (stage !== "cut") return;
         e.preventDefault();
         if (!readOnly) void save();
         return;
@@ -47,7 +47,7 @@ export function useStudioShortcuts({
       if (typing && !(undoes && target instanceof HTMLInputElement && target.type === "range")) return;
 
       if (undoes) {
-        if (stage === "script") return;
+        if (stage !== "cut") return;
         e.preventDefault();
         // A held key asks once, and with Shift it asks nothing: there is no way forward again.
         if (!e.shiftKey && !e.repeat) askUndo();

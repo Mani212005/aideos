@@ -248,16 +248,25 @@ journey("Seamless Film Flow: Use take auto-starts team with zero toasts, plain c
     await page.eval(`document.querySelector('[data-testid="pp-use-this-take"]').click()`);
     await page.waitFor(`document.querySelector('[data-testid="pp-use-take"]')`, "take bar Use button");
 
-    // 2. Click Use -> MUST go straight to Film page (#cut) with zero covering toasts, pause at the visual storyboard review sheet, and start filming once the owner presses "No changes, make the film".
+    // 2. Click Use -> MUST go straight to Film page (#cut) with zero covering toasts, NEVER auto-jump away from Film while the storyboard is ready, show the quiet mark on the Storyboard tab, open the storyboard when the owner clicks Storyboard, and return to Film once approved.
     await page.eval(`document.querySelector('[data-testid="pp-use-take"]').click()`);
     await page.waitFor(
-      `location.hash === "#cut" && document.querySelector('[data-testid="storyboard-view"]')?.getAttribute('data-storyboard-state') === 'review'`,
-      "storyboard review sheet on Film page after Use",
+      `location.hash === "#cut" && Boolean(document.querySelector('[data-testid="tab-mark-storyboard"]')) && Boolean(document.querySelector('[data-testid="processing-open-storyboard"]'))`,
+      "quiet Storyboard tab mark on Film page without auto-jumping after Use",
     );
+    const tabLabels = await page.eval<string[]>(
+      `[...document.querySelectorAll('[aria-label="Pages of this film"] [role="tab"]')].map((el) => el.textContent?.trim() ?? "")`,
+    );
+    assert.deepEqual(tabLabels, ["Script", "Storyboard", "Film"], "top-bar tabs must be in the order Script, Storyboard, Film");
     const toastTexts = await page.eval<string[]>(
       `[...document.querySelectorAll('[aria-live="polite"].fixed [role="status"]')].map((el) => el.textContent?.trim() ?? "")`,
     );
     assert.deepEqual(toastTexts, [], `no toast may cover the screen after Use, got: ${JSON.stringify(toastTexts)}`);
+    await page.eval(`document.querySelector('[data-testid="tab-storyboard"]').click()`);
+    await page.waitFor(
+      `location.hash === "#storyboard" && document.querySelector('[data-testid="storyboard-view"]')?.getAttribute('data-storyboard-state') === 'review' && !document.querySelector('[data-testid="tab-mark-storyboard"]')`,
+      "storyboard review sheet on Storyboard tab with quiet mark cleared",
+    );
     await page.eval(`document.querySelector('[data-testid="storyboard-primary-action"]').click()`);
     await page.waitFor(
       `location.hash === "#cut" && document.querySelector('[data-processing-kind="working"]') && document.querySelector('[data-step-id="pictures"]')?.getAttribute('data-step-state') === 'active'`,

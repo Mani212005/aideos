@@ -24,8 +24,9 @@ const SHAPES: Record<Format, { label: string; ariaLabel: string }> = {
 };
 
 const FILM_TABS: ReadonlyArray<{ value: Stage; label: string; title: string }> = [
-  { value: "cut", label: "Film", title: "Watch, comment, change" },
   { value: "script", label: "Script", title: "The words and the voice" },
+  { value: "storyboard", label: "Storyboard", title: "Key pictures before the film" },
+  { value: "cut", label: "Film", title: "Watch, comment, change" },
 ];
 
 export interface StudioHeaderProps {
@@ -58,6 +59,8 @@ export interface StudioHeaderProps {
   exporting: boolean;
   /** Plain reason why Export is disabled right now (for example no voice yet or script awaiting approval), or null when allowed. */
   exportDisabledReason?: string | null;
+  /** Quiet mark on the Storyboard tab when something is new while the owner is on another tab. */
+  storyboardHasNew?: boolean;
   onExport: () => void;
   onOpen: (stage: Stage | "films") => void;
   onFrontPage: () => void;
@@ -88,6 +91,7 @@ export function StudioHeader({
   exportJob,
   exporting,
   exportDisabledReason = null,
+  storyboardHasNew = false,
   onExport,
   onOpen,
   onFrontPage,
@@ -142,9 +146,22 @@ export function StudioHeader({
                 <div className="flex shrink-0">
                   <SegmentedTabs
                     ariaLabel="Pages of this film"
-                    value={stage === "script" ? "script" : "cut"}
+                    value={stage}
                     onChange={(next) => onOpen(next)}
-                    items={FILM_TABS.map((tab) => ({ value: tab.value, label: tab.label, title: tab.title }))}
+                    items={FILM_TABS.map((tab) => ({
+                      value: tab.value,
+                      label: tab.label,
+                      title: tab.title,
+                      testId: `tab-${tab.value}`,
+                      suffix:
+                        tab.value === "storyboard" && storyboardHasNew ? (
+                          <span
+                            data-testid="tab-mark-storyboard"
+                            aria-label="Something new on the storyboard"
+                            className="inline-block h-2 w-2 rounded-full bg-select"
+                          />
+                        ) : undefined,
+                    }))}
                   />
                 </div>
               </>

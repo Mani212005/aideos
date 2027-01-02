@@ -49,6 +49,11 @@ import { useFilmVersions } from "./state/useFilmVersions";
 import { WordsPage } from "./components/team/WordsPage";
 import { FilmProcessingScreen } from "./components/film/FilmProcessingScreen";
 import { deriveFilmScreen, makeFilmWishPrompt } from "./components/film/filmProcessingState";
+import {
+  hasNewStoryboardActivity,
+  storyboardChangeKey,
+  storyboardInitiallySeenKey,
+} from "../../src/storyboard/storyboardSlots";
 import { StoryboardView } from "./components/storyboard/StoryboardView";
 import { useStoryboard } from "./state/useStoryboard";
 import type { ExportJobSnapshot } from "../../backend/exportJobTypes";
@@ -219,7 +224,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const [attachNotice, setAttachNotice] = useState<{ filmId: string; result: VoiceBoothAttachResult } | null>(null);
   const [teamRefused, setTeamRefused] = useState<{ filmId: string; message: string } | null>(null);
   const [startingTeam, setStartingTeam] = useState(false);
-  const [inspectingStoryboard, setInspectingStoryboard] = useState(false);
+  const [seenStoryboard, setSeenStoryboard] = useState<{ scope: string; key: string | null } | null>(null);
 
   // Track active production wishes seen working in this session so completion transitions cleanly to "Your film is ready".
   useEffect(() => {
@@ -234,14 +239,9 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     setRoughDraftFor(null);
     setReadyDismissedForWishId(null);
     setSeenWorkingWishId(null);
-    setInspectingStoryboard(false);
     setAttachNotice((prev) => (prev?.filmId === film.id ? prev : null));
     setTeamRefused((prev) => (prev?.filmId === film.id ? prev : null));
   }, [film.id]);
-
-  useEffect(() => {
-    setInspectingStoryboard(false);
-  }, [format]);
 
   // Keep lines still missing the owner's voice in sync for the Film processing screen.
   useEffect(() => {
@@ -346,14 +346,27 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
               !wish.lead.script,
           ))),
   );
-  const showStoryboard = Boolean(
-    stage === "cut" &&
-      !showWordsPage &&
-      !versions.viewing &&
-      storyboard.stop &&
-      (storyboardPending || (inspectingStoryboard && storyboard.stop.frames.length > 0)),
-  );
-  const showProcessingScreen = stage === "cut" && !showWordsPage && !showStoryboard && filmScreen.mode === "processing" && !versions.viewing;
+  const storyboardScope = `${film.id}:${format}`;
+  useEffect(() => {
+    if (!storyboard.stop) return;
+    if (stage === "storyboard") {
+      const currentKey = storyboardChangeKey(storyboard.stop);
+      setSeenStoryboard((prev) =>
+        prev?.scope === storyboardScope && prev.key === currentKey ? prev : { scope: storyboardScope, key: currentKey },
+      );
+      return;
+    }
+    setSeenStoryboard((prev) =>
+      prev?.scope === storyboardScope ? prev : { scope: storyboardScope, key: storyboardInitiallySeenKey(storyboard.stop) },
+    );
+  }, [stage, storyboard.stop, storyboardScope]);
+
+  const seenStoryboardKey = seenStoryboard?.scope === storyboardScope ? seenStoryboard.key : storyboardInitiallySeenKey(storyboard.stop);
+  const storyboardHasNew = hasNewStoryboardActivity(storyboard.stop, seenStoryboardKey, stage === "storyboard");
+
+  // Storyboard lives on its own tab (#storyboard) and never jumps over Script or Film by itself.
+  const showStoryboard = stage === "storyboard";
+  const showProcessingScreen = stage === "cut" && !showWordsPage && filmScreen.mode === "processing" && !versions.viewing;
   const activeAttachNotice =
     attachNotice &&
     attachNotice.filmId === film.id &&
@@ -368,7 +381,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     if (startingTeam || readOnly) return;
     setStartingTeam(true);
     try {
-      const refused = await team.start(makeFilmWishPrompt(format, shortOnly), film.id, undefined, { scriptAccepted: true });
+      const refused = await team.start(makeFilmWishPrompt(format, shortOnly, film.production?.voice === "off"), film.id, undefined, { scriptAccepted: true });
       if (refused) {
         setTeamRefused({ filmId: film.id, message: refused });
       } else {
@@ -379,7 +392,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     } finally {
       setStartingTeam(false);
     }
-  }, [film.id, format, readOnly, shortOnly, startingTeam, team]);
+  }, [film.id, film.production?.voice, format, readOnly, shortOnly, startingTeam, team]);
 
   const handleWatchFinished = useCallback(() => {
     const readyId = filmScreen.mode === "processing" ? filmScreen.view.wish?.lead.id ?? null : null;
@@ -485,7 +498,8 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
             readOnly={readOnly}
             format={format}
             made={made}
-            hasShape={made && stage === "cut"}
+            hasShape={(made && stage === "cut") || stage === "storyboard"}
+            storyboardHasNew={storyboardHasNew}
             onFormat={selectFormat}
             talk={chatShown ? null : {
               name,
@@ -577,6 +591,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                   onOpenTank={openTank}
                   onUndoWork={undo.askWork}
                   onWords={() => setStage("cut")}
+                  onOpenStoryboard={() => setStage("storyboard")}
                   onExport={() => openTestSwim(true)}
                   onRecord={openRecord}
                   onClose={() => showChat(false)}
@@ -685,7 +700,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                           <Button
                             size="xs"
                             tone="default"
-                            onClick={() => setInspectingStoryboard(true)}
+                            onClick={() => setStage("storyboard")}
                             data-testid="open-stale-storyboard"
                           >
                             View storyboard
@@ -693,34 +708,37 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         ) : null}
                       </div>
                     ) : null}
-                    {showStoryboard && storyboard.stop ? (
-                      <StoryboardView
-                        stop={storyboard.stop}
-                        wish={wish}
-                        chatWorking={Boolean(chat.working)}
-                        busy={storyboard.busy}
-                        error={storyboard.error}
-                        inspectingApproved={!storyboardPending && inspectingStoryboard}
-                        imageUrl={storyboard.imageUrl}
-                        onSaveComment={storyboard.saveComment}
-                        onRevise={async () => {
-                          setInspectingStoryboard(false);
-                          await storyboard.revise();
-                        }}
-                        onApprove={async () => {
-                          setInspectingStoryboard(false);
-                          await storyboard.approve();
-                        }}
-                        onSkip={async () => {
-                          setInspectingStoryboard(false);
-                          await storyboard.skip();
-                        }}
-                        onRetry={storyboard.retry}
-                        onStopTeam={(lead) => void team.stop(lead.id)}
-                        onInstead={(job, chosenAgent, model) => void team.instead(job, chosenAgent, model)}
-                        onConnectMaker={() => openTank({ step: "makers" })}
-                        onBackToFilm={() => setInspectingStoryboard(false)}
-                      />
+                    {showStoryboard ? (
+                      storyboard.stop ? (
+                        <StoryboardView
+                          stop={storyboard.stop}
+                          wish={wish}
+                          chatWorking={Boolean(chat.working)}
+                          busy={storyboard.busy}
+                          error={storyboard.error}
+                          imageUrl={storyboard.imageUrl}
+                          onSaveComment={storyboard.saveComment}
+                          onRevise={async () => {
+                            await storyboard.revise();
+                          }}
+                          onApprove={async () => {
+                            await storyboard.approve();
+                            setStage("cut");
+                          }}
+                          onSkip={async () => {
+                            await storyboard.skip();
+                            setStage("cut");
+                          }}
+                          onRetry={storyboard.retry}
+                          onStopTeam={(lead) => void team.stop(lead.id)}
+                          onInstead={(job, chosenAgent, model) => void team.instead(job, chosenAgent, model)}
+                          onConnectMaker={() => openTank({ step: "makers" })}
+                        />
+                      ) : (
+                        <Panel className="m-workspace flex-1 p-panel">
+                          <SkeletonRows rows={4} />
+                        </Panel>
+                      )
                     ) : null}
                     {showProcessingScreen && filmScreen.mode === "processing" ? (
                       <div className="flex min-h-0 min-w-0 flex-1 @max-[740px]/film:flex-col">
@@ -729,6 +747,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                           filmId={film.id}
                           view={filmScreen.view}
                           onGoToScript={openRecord}
+                          onOpenStoryboard={() => setStage("storyboard")}
                           onSelectFormat={selectFormat}
                           onWatchRoughDraft={() => setRoughDraftFor({ filmId: film.id, format })}
                           onWatchFinished={handleWatchFinished}

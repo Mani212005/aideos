@@ -16,6 +16,7 @@ export interface SegmentedTabItem<T extends string> {
   title?: string;
   /** Says more than the label where the label is short. */
   ariaLabel?: string;
+  testId?: string;
 }
 
 export interface SegmentedTabsProps<T extends string> {
@@ -47,6 +48,7 @@ export function SegmentedTabs<T extends string>({
             type="button"
             aria-selected={isActive}
             aria-label={item.ariaLabel}
+            data-testid={item.testId}
             title={item.title ?? item.label}
             onClick={() => onChange(item.value)}
             className={cn(
