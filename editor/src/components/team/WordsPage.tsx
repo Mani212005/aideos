@@ -88,9 +88,10 @@ export function WordsPage({ film, script, chatOpen, onYes, onRecord }: WordsPage
       if (needs === "voice") {
         setDoing("Making the voice");
         const { projectVoice } = await ask<{ projectVoice?: string | null }>(`/api/narration/${film.id}`);
-        const { ok, data } = await speakScript(film.id, text, film.voiceover?.voice ?? projectVoice ?? voiceOf(film));
+        const { ok, data } = await speakScript(film.id, text, film.voiceover?.voice ?? projectVoice ?? voiceOf(film), false, "long", true);
         if (!ok) throw new Error([data.error ?? "The voice could not be made.", data.detail].filter(Boolean).join(" "));
         if (data.film) await keep(data.film, "Record voiceover", { savedAs: { rev: data.rev, order: data.order ?? 0 } });
+        return;
       }
       setDoing("The team goes on");
       setProblem(await onYes(said));
