@@ -14,7 +14,7 @@ if [[ -z "${AIDEOS_VIDEOS_DIR:-}" ]]; then
   cp -R examples/hello-scene "$AIDEOS_VIDEOS_DIR/hello-scene"
 fi
 
-PORT="${PROOF_STUDIO_PORT:-4184}"
+PORT="${PROOF_STUDIO_PORT:-$(node -e 'const n=require("node:net"),s=n.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')}"
 CDP_PORT="${PROOF_CDP_PORT:-9222}"
 CHROME_BIN="${PROOF_CHROME_BIN:-$(command -v google-chrome || command -v chromium || command -v chromium-browser || echo '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')}"
 CHROME_PROFILE="$WORK/chrome-profile"
@@ -35,7 +35,7 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$CHROME_PROFILE" "${HOME}/.aideos"
-echo '{"enabled":{"opencode":true}}' > "${HOME}/.aideos/connections.json"
+echo '{"enabled":{"agy":true,"opencode":true}}' > "${HOME}/.aideos/connections.json"
 
 (
   cd editor
@@ -95,10 +95,15 @@ const makeTake = async (takeKind: "long" | "short", spec: Array<[string, number,
     headers: { "content-type": "application/json", origin },
     body: JSON.stringify({ filmId: "hello-scene", takeKind, takeId, useWhisper: false }),
   });
-  if (!procRes.ok) throw new Error(`process ${takeKind} failed: ${procRes.status} ${await procRes.text()}`);
+  const procText = await procRes.text();
+  if (!procRes.ok) throw new Error(`process ${takeKind} failed: ${procRes.status} ${procText}`);
 
   const takeDir = path.join(filmDir, "voice-booth", "takes", takeId);
   const master = path.join(takeDir, "master.wav");
+  if (!fs.existsSync(master)) {
+    const entries = fs.existsSync(takeDir) ? fs.readdirSync(takeDir) : [];
+    throw new Error(`master.wav missing after process (${procRes.status}): entries=${JSON.stringify(entries)} body=${procText.slice(0, 300)}`);
+  }
   const words = spec.map(([w, start, end]) => ({ word: w.replace(/[^a-zA-Z]/g, "").toLowerCase(), punctuated_word: w, start, end }));
   fs.writeFileSync(path.join(takeDir, "words.json"), JSON.stringify({ masterSha256: sha256File(master), words }));
 
@@ -142,8 +147,14 @@ const measure = (label: string, filmPath: string, expected: typeof wideWords) =>
 measure("WIDE", path.join(filmDir, "film.json"), wideWords);
 measure("SHORT", path.join(filmDir, "reel", "film.json"), shortWords);
 
-await fetch(`${baseUrl}/api/connections/opencode/check`, { method: "POST", headers: { origin } });
-await fetch(`${baseUrl}/api/connections/opencode`, {
+const ocCheck = await fetch(`${baseUrl}/api/connections/opencode/check`, { method: "POST", headers: { origin } });
+const ocJson = (await ocCheck.json()) as { connection?: { state?: string; message?: string } };
+console.log(`OPENCODE_CHECK: state=${ocJson.connection?.state} message=${ocJson.connection?.message ?? ""}`);
+if (ocJson.connection?.state === "problem") throw new Error(`OpenCode probe returned problem: ${ocJson.connection?.message}`);
+
+const agyCheck = await fetch(`${baseUrl}/api/connections/agy/check`, { method: "POST", headers: { origin } });
+if (!agyCheck.ok) throw new Error(`agy check failed: ${agyCheck.status}`);
+await fetch(`${baseUrl}/api/connections/agy`, {
   method: "PUT",
   headers: { "content-type": "application/json", origin },
   body: JSON.stringify({ enabled: true }),
@@ -151,7 +162,7 @@ await fetch(`${baseUrl}/api/connections/opencode`, {
 await fetch(`${baseUrl}/api/agent`, {
   method: "POST",
   headers: { "content-type": "application/json", origin },
-  body: JSON.stringify({ agent: "opencode", model: "opencode/deepseek-v4.1-flash-free" }),
+  body: JSON.stringify({ agent: "agy", model: "gemini-4-carbon" }),
 });
 SETUP
 
@@ -292,13 +303,28 @@ const sendChat = async (text: string, expectedAnswered: number) => {
   })()`);
   await wait(150);
   await evalJs(`document.querySelector('[data-testid="film-chat"] button[aria-label="Send"]')?.click()`);
-  proofWait("start", "4");
+  proofWait("start", "8");
   try {
-    await waitFor(
-      `document.querySelectorAll('[data-chat-state="answered"]').length >= ${expectedAnswered}`,
-      `chat turn ${expectedAnswered} answered`,
-      90000,
-    );
+    const deadline = Date.now() + 240000;
+    let lastLog = Date.now();
+    while (Date.now() < deadline) {
+      const state = await evalJs<{ answered: number; failed: number; workingText: string }>(`(() => ({
+        answered: document.querySelectorAll('[data-chat-state="answered"]').length,
+        failed: document.querySelectorAll('[data-chat-state="failed"]').length,
+        workingText: (document.querySelector('[data-chat-state="working"]')?.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 140),
+      }))()`).catch(() => ({ answered: 0, failed: 0, workingText: "" }));
+      if (state.answered >= expectedAnswered) return;
+      if (state.failed > 0) {
+        const errText = await evalJs<string>(`(document.querySelector('[data-chat-state="failed"]')?.textContent || '').trim()`);
+        throw new Error(`chat turn ${expectedAnswered} failed: ${errText}`);
+      }
+      if (Date.now() - lastLog > 15000) {
+        mark(`waiting turn ${expectedAnswered}: ${state.workingText || "(idle)"}`);
+        lastLog = Date.now();
+      }
+      await wait(150);
+    }
+    throw new Error(`Timed out waiting for chat turn ${expectedAnswered} answered`);
   } finally {
     proofWait("end");
   }
