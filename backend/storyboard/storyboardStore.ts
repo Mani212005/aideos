@@ -148,6 +148,16 @@ export function enableStoryboardGate(filmId: string): void {
   });
 }
 
+/** Marks a newly started film in Auto mode so it runs past the storyboard stop straight to Export. */
+export function disableStoryboardGate(filmId: string): void {
+  if (!isSafeId(filmId)) throw new StoryboardRefusal(400, `"${filmId}" is not a valid film id.`);
+  writeJsonAtomic(gateFile(filmId), {
+    version: 1,
+    enabled: false,
+    createdAt: new Date().toISOString(),
+  });
+}
+
 /** True only for films started after this feature that are not raw-clip films. */
 export function hasStoryboardGate(filmId: string): boolean {
   if (!isSafeId(filmId)) return false;
@@ -668,8 +678,9 @@ export function skipStoryboard(filmId: string, format: StoryboardFormat): Storyb
   return saveStoryboardDoc(filmId, next);
 }
 
-/** Owner-only: retries drawing after a failure (keeps the failure count). */
+/** Owner-only: retries drawing after a failure (keeps the failure count), or starts drawing on an empty board. */
 export function retryStoryboard(filmId: string, format: StoryboardFormat): StoryboardDoc {
+  if (!hasStoryboardGate(filmId)) enableStoryboardGate(filmId);
   const doc = readStoryboard(filmId, format);
   const timing = storyboardTimingState(filmId, format);
   const next: StoryboardDoc = {

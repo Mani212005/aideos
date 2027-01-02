@@ -1444,4 +1444,22 @@ process.stdin.on("data", (d) => {
       assert.ok(!afterRestart.models.some((m) => m.id === "opencode/vanished-free"));
     });
   });
+
+  it("clears a transient probe problem back to connected after a real run succeeds", async () => {
+    await withTempDir(async (dir) => {
+      writeExecutable(dir, "opencode", "exit 0");
+      const manager = new ConnectionManager({
+        configFile: path.join(dir, "connections.json"),
+        env: { PATH: `${dir}:${process.env.PATH}` },
+        probe: async (id) =>
+          id === "opencode"
+            ? { state: "problem", message: "OpenCode did not answer in time.", models: [] }
+            : { state: "not_installed", models: [] },
+      });
+      await manager.list();
+      assert.equal(manager.snapshot().find((c) => c.id === "opencode")?.state, "problem");
+      manager.recordRunSuccess("opencode");
+      assert.equal(manager.snapshot().find((c) => c.id === "opencode")?.state, "connected");
+    });
+  });
 });

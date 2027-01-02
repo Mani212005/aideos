@@ -3,7 +3,7 @@
  * answer looks like. Every place that asks (the Studio start box, `aideos vision`, the MCP tool and the message of a
  * refused run) reads its questions from here.
  * Inputs and outputs: raw answers -> checked VisionAnswers, or an error that names each open question; answers -> plain text.
- * Used by: backend/vision/{store,cli}.ts, backend/mcp/visionTools.ts, backend/filmContext.ts, backend/server/routes/projects.ts, editor/src/components/shell/VisionForm.tsx.
+ * Used by: backend/vision/{store,cli}.ts, backend/mcp/visionTools.ts, backend/filmContext.ts, backend/server/routes/projects.ts, editor/src/components/shell/StartConversation.tsx.
  */
 
 import { z } from "zod";
@@ -55,14 +55,27 @@ export const MAX_ANSWER_CHARS = 2000;
 
 const answer = z.string().trim().min(1).max(MAX_ANSWER_CHARS);
 
+const voiceEnum = z.enum(Object.keys(VOICE_ANSWERS) as [VoiceAnswer, ...VoiceAnswer[]]);
+
 export const visionAnswersSchema = z.strictObject({
   channel: answer,
-  voice: z.enum(Object.keys(VOICE_ANSWERS) as [VoiceAnswer, ...VoiceAnswer[]]),
+  voice: voiceEnum,
+  /** Not a separate question: saved when Tall and Wide have different voices so each shape keeps its own voice. */
+  shortVoice: voiceEnum.optional(),
   feeling: answer, audience: answer, style: answer, music: answer, shape: answer, extra: answer,
   /** Not a question: saved when the owner brings it up. */
   ground: z.enum(GROUND_WISHES).optional(),
-} satisfies Record<VisionQuestionId | "ground", z.ZodType>);
+} satisfies Record<VisionQuestionId | "ground" | "shortVoice", z.ZodType>);
 export type VisionAnswers = z.infer<typeof visionAnswersSchema>;
+
+/** The voice the owner chose for one shape ("long" or "reel"). */
+export function voiceForShape(
+  answers: Pick<VisionAnswers, "voice" | "shortVoice"> | undefined,
+  shape: "long" | "reel" = "long",
+): VoiceAnswer | undefined {
+  if (!answers) return undefined;
+  return shape === "reel" && answers.shortVoice ? answers.shortVoice : answers.voice;
+}
 
 /** The one format the owner's answer about the shape asks for, or undefined when it names both or neither. */
 export function askedFormat({ shape }: Pick<VisionAnswers, "shape">): "long" | "reel" | undefined {
@@ -95,6 +108,7 @@ export function parseVisionAnswers(input: unknown): VisionAnswers {
 export function visionText(answers: VisionAnswers): string {
   return [
     ...VISION_QUESTION_IDS.map((id) => `- ${VISION_QUESTIONS[id].ask} ${id === "voice" ? VOICE_ANSWERS[answers.voice] : answers[id]}`),
+    ...(answers.shortVoice && answers.shortVoice !== answers.voice ? [`- Voice for the tall Short: ${VOICE_ANSWERS[answers.shortVoice]}`] : []),
     ...(answers.ground === "plain" ? ["- The ground: plain, the owner asked for it."] : []),
   ].join("\n");
 }

@@ -150,7 +150,7 @@ function Message({ takesOver: newcomer, message, activity, comments, filmId, nam
   const liveStep = working ? activeCommandLabel(activity, message.id) : null;
   const { change, moment } = message;
   const references = message.pictures.filter((picture) => picture.kind === "reference");
-  const quiet = message.state === "answered" && !message.toTeam && !change && !message.choices?.length && !message.spoken && !message.offered;
+  const quiet = message.state === "answered" && !message.toTeam && !change && !message.undid && !message.choices?.length && !message.spoken && !message.offered;
   return (
     <li className="flex flex-col gap-3" data-chat-state={message.state}>
       {newcomer ? <p data-testid="chat-takes-over" className="text-center font-sans text-xs text-ink-soft">{newcomer} answers from here</p> : null}
@@ -274,6 +274,7 @@ export interface FilmChatProps {
   onUndoWork: (work: Work) => void;
   /** Shows the words that wait for a yes. */
   onWords: () => void;
+  onOpenStoryboard?: () => void;
   onExport: () => void;
   maker: MakerAndWish;
   /** The makers the owner can give the work to. */
@@ -294,7 +295,7 @@ export interface FilmChatProps {
   onClose: () => void;
 }
 
-export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndoWork, onWords, onExport, maker, connections, onSeat, film, comments, onSee, onOpenScript, onWatch, onUndo, onRecord, onClose }: FilmChatProps) {
+export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndoWork, onWords, onOpenStoryboard, onExport, maker, connections, onSeat, film, comments, onSee, onOpenScript, onWatch, onUndo, onRecord, onClose }: FilmChatProps) {
   const { name, seat, trouble, connecting, missing, wish: open, asking, teamWorks, chatTone, word } = maker;
   const { busy } = chat;
   const activity = useLiveActivity(film.id);
@@ -478,6 +479,7 @@ export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndo
                 onCheckAgain={(work) => void run(team.checkAgain(work.id))}
                 onAgain={(missing) => void run(again(entry.wish, missing))}
                 onWords={onWords}
+                onOpenStoryboard={onOpenStoryboard}
                 onRecord={onRecord}
                 onExport={() => { void run(team.agree(entry.wish.lead.id)); onExport(); }}
               />

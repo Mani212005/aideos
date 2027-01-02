@@ -34,6 +34,7 @@ export interface FilmProcessingScreenProps {
   ownClip?: boolean;
   view: FilmProcessingView;
   onGoToScript: () => void;
+  onOpenStoryboard?: () => void;
   onSelectFormat: (format: "long" | "reel") => void;
   onWatchRoughDraft: () => void;
   onWatchFinished: () => void;
@@ -121,6 +122,7 @@ export function FilmProcessingScreen({
   ownClip,
   view,
   onGoToScript,
+  onOpenStoryboard,
   onSelectFormat,
   onWatchRoughDraft,
   onWatchFinished,
@@ -138,9 +140,9 @@ export function FilmProcessingScreen({
   const readOnly = useStudioReadOnly();
   const [reelOpen, setReelOpen] = useState(false);
   const roomShort = useRoomShort();
-  const working = view.kind === "working" && !view.asking && !view.stuck;
-  const elapsed = useElapsed(view.startedAt, view.kind === "working");
-  const showElapsed = view.kind === "working" && Boolean(view.startedAt);
+  const working = view.kind === "working" && !view.asking && !view.stuck && !view.needsRoom;
+  const elapsed = useElapsed(view.startedAt, working);
+  const showElapsed = working && Boolean(view.startedAt);
 
   return (
     <div
@@ -184,6 +186,20 @@ export function FilmProcessingScreen({
                 {view.detail}
               </p>
 
+              {view.needsRoom && onCheckAgain ? (
+                <div className="mt-3 flex min-w-0 flex-wrap gap-2" data-testid="processing-needs-room">
+                  <Button
+                    size="sm"
+                    tone="primary"
+                    disabled={readOnly}
+                    data-testid="processing-check-again"
+                    onClick={() => onCheckAgain(view.needsRoom!.work)}
+                  >
+                    Check again
+                  </Button>
+                </div>
+              ) : null}
+
               {/* Only shown when a real running FilmCheck reports a measured percent; never invented. */}
               {view.checkPercent !== undefined ? (
                 <div className="mt-3">
@@ -213,30 +229,6 @@ export function FilmProcessingScreen({
             <Note tone="danger" role="alert" data-testid="processing-error">
               {view.errorDetail}
             </Note>
-          ) : null}
-
-          {view.needsRoom ? (
-            <div
-              role="status"
-              data-testid="processing-needs-room"
-              className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-warn bg-sunken p-3.5 font-sans text-sm"
-            >
-              <p className="font-semibold text-ink">Not enough disk space</p>
-              <p className="whitespace-pre-line break-words text-ink-soft">{view.needsRoom.reason}</p>
-              {onCheckAgain ? (
-                <div className="flex min-w-0 flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    tone="primary"
-                    disabled={readOnly}
-                    data-testid="processing-check-again"
-                    onClick={() => onCheckAgain(view.needsRoom!.work)}
-                  >
-                    Check again
-                  </Button>
-                </div>
-              ) : null}
-            </div>
           ) : null}
 
           {view.stuck ? (
@@ -273,9 +265,22 @@ export function FilmProcessingScreen({
               data-testid="processing-question"
               className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-select bg-sunken p-3.5 font-sans text-sm"
             >
-              <p className="font-semibold text-ink">{view.asking.jobLabel} asks</p>
+              <p className="font-semibold text-ink">
+                {view.asking.work.storyboard ? "Your storyboard is ready" : `${view.asking.jobLabel} asks`}
+              </p>
               <p className="whitespace-pre-line break-words text-ink">{view.asking.question}</p>
-              {view.asking.choices.length > 0 ? (
+              {view.asking.work.storyboard && onOpenStoryboard ? (
+                <div className="flex min-w-0 flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    tone="primary"
+                    onClick={onOpenStoryboard}
+                    data-testid="processing-open-storyboard"
+                  >
+                    Open storyboard
+                  </Button>
+                </div>
+              ) : view.asking.choices.length > 0 ? (
                 <div className="flex min-w-0 flex-wrap gap-2">
                   {view.asking.choices.map((choice, idx) => (
                     <Button

@@ -8,6 +8,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { plainStoryboardError } from "../../../src/storyboard/storyboardSlots";
 import type { StoryboardFormat, StoryboardPin } from "../../../src/storyboard/storyboardTypes";
 import { agentRunner } from "../../agentRun/runner";
+import { packageDir } from "../../pipeline/filmStore";
 import { ownerStoryboardFilePath, readOwnerStoryboard } from "../../storyboard/ownerStoryboard";
 import {
   approveStoryboard,
@@ -26,6 +27,7 @@ import { isSafeId, readJsonBody, safeDecodeURIComponent } from "../../studioRequ
 import { resolveStoryboardFormat, storyboardStop } from "../../team/storyboardStop";
 import { teamRunner } from "../../team/studioTeam";
 import type { TeamRunner } from "../../team/teamRunner";
+import { resolvePackageDir } from "../../videoPackageLoader";
 
 interface StoryboardActivity {
   /** True when a team task (including maker-held) or chat turn is open for this film. */
@@ -65,13 +67,27 @@ function sendStoryboardError(deps: StoryboardRouteDeps, res: ServerResponse, err
 
 // Inspects the live Studio runners to tell whether anything is truly drawing this film's storyboard right now.
 function liveFilmWorkActivity(filmId: string, format: StoryboardFormat): StoryboardActivity {
+  // Read-only built-in example films have no personal folder, chat history, or active drawing work.
+  if (resolvePackageDir(filmId) !== packageDir(filmId)) {
+    return { live: false, working: false };
+  }
   const status = agentRunner().status();
-  const chatMessages = readConversation(filmId).messages;
+  let chatMessages: ReturnType<typeof readConversation>["messages"];
+  try {
+    chatMessages = readConversation(filmId).messages;
+  } catch {
+    return { live: false, working: false };
+  }
   const chatWorking =
     status.running?.filmId === filmId ||
     (status.queued > 0 && chatMessages.some((m) => m.state === "waiting" || m.state === "working"));
 
-  const teamWork = teamRunner().list(filmId);
+  let teamWork: ReturnType<TeamRunner["list"]>;
+  try {
+    teamWork = teamRunner().list(filmId);
+  } catch {
+    teamWork = [];
+  }
   const matchingTeam = teamWork.filter((w) => {
     const ownerLead = w.by ? teamWork.find((other) => other.id === w.by) : w;
     const shape = resolveStoryboardFormat(filmId, ownerLead?.makes ?? w.makes, ownerLead?.what ?? w.what);

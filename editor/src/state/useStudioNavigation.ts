@@ -10,8 +10,8 @@ import type { Stage } from "../components/shell/StudioPath";
 /** What the surface shows: one page of the film, or the start page with the films. */
 export type View = Stage | "films";
 
-/** The pages of a film in the order of the keys 1 to 2. */
-export const STAGES: Stage[] = ["cut", "script"];
+/** The pages of a film in the order of the keys 1 to 3. */
+export const STAGES: Stage[] = ["script", "storyboard", "cut"];
 
 /** Old links that now open the page that took over their work. */
 const LEGACY_STAGE_HASH: Record<string, Stage> = {

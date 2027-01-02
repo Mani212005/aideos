@@ -148,8 +148,13 @@ export function isStudioRestarted(work: Pick<Work, "state" | "result">): boolean
   return work.state === "stopped" && Boolean(work.result?.startsWith(STUDIO_CLOSED_PREFIX));
 }
 
-/** Short plain sentence shown in chat when the owner starts production from an accepted script and voice. Team instructions go in backend/team/jobPrompt.ts, never here. */
-export function makeFilmWishPrompt(format: Format, shortOnly: boolean): string {
+/** Short plain sentence shown in chat when the owner starts production from an accepted script (with or without voice). Team instructions go in backend/team/jobPrompt.ts, never here. */
+export function makeFilmWishPrompt(format: Format, shortOnly: boolean, voiceOff = false): string {
+  if (voiceOff) {
+    if (shortOnly) return "Make my Short from my script.";
+    if (format === "reel") return "Make the Short from my script.";
+    return "Make the film from my script.";
+  }
   if (shortOnly) return "Make my Short from my script and my voice.";
   if (format === "reel") return "Make the Short from my script and my voice.";
   return "Make the film from my script and my voice.";
@@ -396,8 +401,16 @@ function describeRunningActivity(wish: Wish): {
 
   if (asking) {
     return {
-      headline: asking.work.solo ? "Your turn" : `${asking.jobLabel} needs your answer`,
-      detail: asking.choices.length > 0 ? "Choose an answer below, or write your own." : "Write your answer below.",
+      headline: asking.work.storyboard
+        ? "Your storyboard is ready"
+        : asking.work.solo
+          ? "Your turn"
+          : `${asking.jobLabel} needs your answer`,
+      detail: asking.work.storyboard
+        ? "Open the Storyboard tab to review the pictures before filming."
+        : asking.choices.length > 0
+          ? "Choose an answer below, or write your own."
+          : "Write your answer below.",
       activeJobLabel: asking.jobLabel,
       asking,
       stuck,
@@ -407,7 +420,7 @@ function describeRunningActivity(wish: Wish): {
   if (needsRoom) {
     return {
       headline: "Not enough disk space",
-      detail: "Free up space on this Mac, then check again.",
+      detail: needsRoom.reason,
       activeJobLabel: needsRoom.work.solo ? "All jobs" : JOB_LABEL[needsRoom.work.job],
       needsRoom,
     };

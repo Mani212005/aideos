@@ -251,10 +251,10 @@ journey("Test Swim: popups hidden, chat moment & playhead preserved, export whil
     page = await StudioPage.open(chrome);
     await page.goto(`${server.url}?film=${slug}#cut`);
 
-    // 1. Film | Script tabs are always visible in the header, Check page is gone, Test swim sits beside Export.
+    // 1. Script | Storyboard | Film tabs are always visible in the header, Check page is gone, Test swim sits beside Export.
     await page.waitFor(`document.querySelector('[data-testid="header-test-swim"]')`, "Test swim header button");
     const tabLabels = await page.eval<string[]>(`[...document.querySelectorAll('[aria-label="Pages of this film"] [role="tab"]')].map(el => el.textContent.trim())`);
-    assert.deepEqual(tabLabels, ["Film", "Script"]);
+    assert.deepEqual(tabLabels, ["Script", "Storyboard", "Film"]);
 
     // 2. Open a timeline comment popup -> opening Test Swim must immediately dismiss it, and the start screen on a fresh Mac omits made-up time.
     await page.eval(`document.querySelector('[data-testid="timeline-pane"] button[data-from]')?.click()`);

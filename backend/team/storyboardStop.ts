@@ -28,7 +28,9 @@ function activeStoryboardFormat(filmId: string, what = ""): StoryboardFormat {
   const film = readPackageFilm(filmId);
   const shortOnly = film?.production?.formats?.length === 1 && film.production.formats[0] === "reel";
   if (shortOnly) return "reel";
-  return /\bshort\b|\breel\b|\btall\b/i.test(what) ? "reel" : "long";
+  const asksShort = /\bshort\b|\breel\b|\btall\b/i.test(what);
+  const asksWide = /\bwide\b|\b16:9\b|\bboth\b/i.test(what);
+  return asksShort && !asksWide ? "reel" : "long";
 }
 
 /** Resolves the shape for a caller (job or chat moment), always keeping Short-only films on "reel". */
