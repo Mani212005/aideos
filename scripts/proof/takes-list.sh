@@ -37,8 +37,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir -p "$CHROME_PROFILE" "${HOME}/.aideos"
-echo '{"enabled":{"opencode":true,"agy":true}}' > "${HOME}/.aideos/connections.json"
+mkdir -p "$CHROME_PROFILE"
+if [[ -n "${RUNNER_TEMP:-}" && "${HOME}" == "${RUNNER_TEMP}"* ]]; then
+  mkdir -p "${HOME}/.aideos"
+  echo '{"enabled":{"opencode":true,"agy":true}}' > "${HOME}/.aideos/connections.json"
+fi
 
 # Prepare hello-scene for real export (paper-white ground, spoken-only with music/sfx/captions off) and left-panel-demo for the left-panel stop.
 bun - "$PWD" "$AIDEOS_VIDEOS_DIR" <<'PREP'
