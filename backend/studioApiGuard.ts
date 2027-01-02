@@ -329,17 +329,31 @@ export function guardStudioApiRequest(
   const method = (req.method ?? "GET").toUpperCase();
   if (method === "OPTIONS") return { allow: true };
 
-  // Safe read methods remain open to read (CORS allowlist still prevents foreign web pages from reading them).
-  if (SAFE_HTTP_METHODS.has(method)) {
-    return { allow: true };
-  }
-
   const originRefused: StudioGuardDecision = {
     allow: false,
     status: 403,
     code: "origin_not_allowed",
     error: "Origin is not allowed by Aideos Studio.",
   };
+
+  // The external Studio Control MCP endpoint (/api/mcp/studio) is strictly for local non-browser apps
+  // presenting the Mac-local Bearer secret (backend/agentRun/mcpRoute.ts). Any browser page - even same-origin - is refused.
+  // Note: Node's undici fetch() sends bare sec-fetch-mode without Origin/Sec-Fetch-Site/Sec-Fetch-Dest.
+  if (pathname === "/api/mcp/studio") {
+    if (
+      singleHeader(req.headers, "origin") ||
+      singleHeader(req.headers, "sec-fetch-site") ||
+      singleHeader(req.headers, "sec-fetch-dest")
+    ) {
+      return originRefused;
+    }
+    return { allow: true };
+  }
+
+  // Safe read methods remain open to read (CORS allowlist still prevents foreign web pages from reading them).
+  if (SAFE_HTTP_METHODS.has(method)) {
+    return { allow: true };
+  }
 
   // The aideos MCP endpoint is called by agent processes (which send no Origin). Its route answers only a process on the
   // studio's own machine (backend/agentRun/mcpRoute.ts); here a foreign browser Origin is refused as well.

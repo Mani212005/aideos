@@ -25,8 +25,8 @@ function imageMime(file: string): "image/png" | "image/jpeg" | "image/webp" {
   return "image/png";
 }
 
-/** Registers storyboard MCP tools (`aideos_get_storyboard`, `aideos_storyboard_brief`, `aideos_write_storyboard_frame`, `aideos_finish_storyboard`). */
-export function registerStoryboardTools(server: McpServer): void {
+/** Registers the read-only storyboard viewer tool (`aideos_get_storyboard`). */
+export function registerReadStoryboardTool(server: McpServer): void {
   server.registerTool(
     "aideos_get_storyboard",
     {
@@ -113,6 +113,11 @@ export function registerStoryboardTools(server: McpServer): void {
         return reply(content);
       }),
   );
+}
+
+/** Registers storyboard MCP tools (`aideos_get_storyboard`, `aideos_storyboard_brief`, `aideos_write_storyboard_frame`, `aideos_finish_storyboard`). */
+export function registerStoryboardTools(server: McpServer): void {
+  registerReadStoryboardTool(server);
 
   server.registerTool(
     "aideos_storyboard_brief",

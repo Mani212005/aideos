@@ -5,6 +5,7 @@
  */
 
 import { BrandBook } from "./BrandBook";
+import { ClaudeControlSection } from "./ClaudeControlSection";
 import { useEffect, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { useStudioTheme } from "../../state/useStudioTheme";
@@ -77,6 +78,18 @@ export function StudioSettings({ open, filmTitle, onClose, onOpenTeam, onOpenCon
           <div className="flex flex-wrap items-center gap-2.5">
             <Button size="md" onClick={() => { onClose(); onOpenTeam(); }}>Who makes your films</Button>
             <Button tone="ghost" size="md" onClick={() => { onClose(); onOpenConnections(); }}>Subscriptions</Button>
+          </div>
+        </section>
+
+        <section className="st-settings-sec">
+          <div>
+            <h2 className="text-sm font-semibold text-ink">Use AIDeos from Claude</h2>
+            <p className="mt-1 text-xs leading-relaxed text-ink-soft">
+              Control this Studio from Claude Code on this Mac. Only apps with this key can connect.
+            </p>
+          </div>
+          <div>
+            <ClaudeControlSection />
           </div>
         </section>
 

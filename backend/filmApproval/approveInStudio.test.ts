@@ -19,6 +19,7 @@ import { initChannelProfile } from "../channels/store";
 import { environment } from "../env";
 import { createChatMcpServer } from "../mcp/chatTools";
 import { createMcpServer } from "../mcp/server";
+import { createStudioControlMcpServer } from "../mcp/studioControlServer";
 import { packageDir } from "../pipeline/filmStore";
 import { readBody, sendJson } from "../server/http";
 import { handleTeamRoute } from "../team/routes";
@@ -109,15 +110,18 @@ test("only the Studio's own page can approve or change: every other request is r
 
 test("no tool of an agent approves a film, also not by writing the record", async (t) => {
   const { record } = await studio(t, "approve-none");
-  for (const make of [() => createMcpServer(), () => createChatMcpServer("approve-none")] as Array<() => McpServer>) {
+  for (const make of [() => createMcpServer(), () => createChatMcpServer("approve-none"), () => createStudioControlMcpServer()] as Array<() => McpServer>) {
     const server = make(), client = new Client({ name: "approve", version: "1.0.0" });
     const [near, far] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(far), client.connect(near)]);
-    const names = (await client.listTools()).tools.map(({ name }) => name).filter((name) => /approv/.test(name));
+    const allTools = (await client.listTools()).tools.map(({ name }) => name);
+    const names = allTools.filter((name) => /approv/i.test(name));
     assert.ok(names.every((name) => name === "aideos_propose_film_approval"), names.join());
-    const forged = JSON.stringify({ ...record, approval: { by: "owner", at: new Date().toISOString() } });
-    const written = await client.callTool({ name: "aideos_write_file", arguments: { filmId: "approve-none", path: "approval.json", content: forged } });
-    assert.equal(written.isError, true, JSON.stringify(written));
+    if (allTools.includes("aideos_write_file")) {
+      const forged = JSON.stringify({ ...record, approval: { by: "owner", at: new Date().toISOString() } });
+      const written = await client.callTool({ name: "aideos_write_file", arguments: { filmId: "approve-none", path: "approval.json", content: forged } });
+      assert.equal(written.isError, true, JSON.stringify(written));
+    }
     assert.deepEqual(readFilmApproval("approve-none"), record);
     await client.close();
     await server.close();

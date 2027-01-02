@@ -381,7 +381,7 @@ export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndo
           {word === "ready" ? null : (
             <>
               <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", chatTone)} />
-              <span className="truncate first-letter:uppercase" title={word}>{open ? `Your team ${word}` : word}</span>
+              <span className="truncate first-letter:uppercase" title={word}>{open ? (open.lead.solo ? word : `Your team ${word}`) : word}</span>
             </>
           )}
         </div>
@@ -472,11 +472,11 @@ export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndo
 
       <ApprovalCard filmId={film.id} />
       <Composer key={film.id} film={film} agentName={name} disabled={connecting || missing} busy={busy} comments={comments} onSend={send}
-        forTeam={who === "alone" ? null : asking ? (needsReading(asking) ? "Or say it: make it funnier, shorter..." : "Or answer in your own words") : "Tell your team what you want"}
+        forTeam={who === "alone" ? null : asking ? (needsReading(asking) ? "Or say it: make it funnier, shorter..." : "Or answer in your own words") : open?.lead.solo ? "Tell the model what you want" : "Tell your team what you want"}
         picker={seat ? (
           <TeamButton
             compact
-            who={who}
+            who={open?.lead.solo ? "alone" : who}
             seat={seat}
             team={team.team}
             trouble={trouble}

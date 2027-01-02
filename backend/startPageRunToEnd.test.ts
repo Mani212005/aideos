@@ -1,6 +1,6 @@
 /**
- * File Description: Server-level tests with fake agents proving every start-page "run to the end" promise (a through d): one model starts work by itself, Auto + pasted script + cloned/Studio voice synthesizes voice automatically and runs straight to Export, Auto + own idea stops once at script (and own recording stops for script and recording) then runs to Export with no storyboard stop, and Tall + Wide with two different voices honor each shape independently in both directions without ever synthesizing an own-recording shape.
- * Inputs and outputs: real HTTP requests to /api/projects/new, /api/films/:film/team, /api/films/:film/work, /api/generate-voiceover, /api/voice-booth/attach, and /api/mcp with deterministic fake agents -> assertions on work states, seats, voice synthesis calls, refusals, and final Export stops.
+ * File Description: Server-level tests with fake agents proving every start-page "run to the end" promise (a through d) with the real one-worker session (#1161): one model starts work by itself without adopting a multi-model team, Auto + pasted script + cloned/Studio voice synthesizes voice automatically and runs straight to Export, Auto + own idea stops once at script (and own recording stops for script and recording) then runs to Export with no storyboard stop, and Tall + Wide with two different voices honor each shape independently in both directions without ever synthesizing an own-recording shape.
+ * Inputs and outputs: real HTTP requests to /api/projects/new, /api/films/:film/team, /api/films/:film/work, /api/generate-voiceover, /api/voice-booth/attach, and /api/mcp with deterministic fake agents -> assertions on work states, seats, solo sessions, voice synthesis calls, refusals, and final Export stops.
  * Used by: npm test and CI unit job (backend/**\/*.test.ts).
  */
 
@@ -38,10 +38,10 @@ import { storyboardStop } from "./team/storyboardStop";
 import { TeamRunner } from "./team/teamRunner";
 import { TeamStore } from "./team/teamStore";
 import type { Seat, Shape, Work } from "./team/types";
-import { getVideosDir } from "./videoPackageLoader";
 import { voiceWav } from "./testSupport/designedFilm";
 import { rpc } from "./testSupport/teamDesk";
 import { removeFilmPackage } from "./testSupport/writeFixtureFilm";
+import { getVideosDir } from "./videoPackageLoader";
 
 type Outcome = Awaited<ReturnType<typeof runSeat>>;
 
@@ -64,11 +64,6 @@ const FINISHED_SCRIPT_LINES = [
   "So the next time your phone points north, remember you are standing on a giant magnet.",
 ];
 const FINISHED_SCRIPT = FINISHED_SCRIPT_LINES.join("\n\n");
-
-const IDEA_SCRIPT_LINES = [
-  "The harbor is quiet before dawn arrives over the bay.",
-  "A keeper climbs the stone tower and lights the old brass lamp.",
-];
 
 const scriptOf = (...lines: string[]) =>
   lines.map((line, i) => `## Scene ${i + 1}\n\n[NARRATION]\n${line}\n`).join("\n").trim() + "\n";
@@ -105,7 +100,7 @@ function writeFakeComputerVoice(filmId: string, shape: Shape, voiceAnswer: Exclu
     const existing = readReelFilm(filmId) ?? readStoredFilm(filmId)!.film;
     writeReelFilm(filmId, {
       ...existing,
-      voiceover: { src: `videos/${filmId}/reel/voiceover.wav`, durationSec: clock, voice: voiceId, words },
+      voiceover: { src: `videos/${filmId}/reel/voiceover.wav`, volume: 1, durationSec: clock, voice: voiceId },
     });
     return;
   }
@@ -117,7 +112,7 @@ function writeFakeComputerVoice(filmId: string, shape: Shape, voiceAnswer: Exclu
     filmId,
     {
       ...stored.film,
-      voiceover: { src: `videos/${filmId}/voiceover.wav`, durationSec: clock, voice: voiceId, words },
+      voiceover: { src: `videos/${filmId}/voiceover.wav`, volume: 1, durationSec: clock, voice: voiceId },
     },
     { owner: false, baseRev: stored.rev },
   );
@@ -266,84 +261,32 @@ async function startFakeServer(
     throw new Error(`Timed out waiting for work on ${filmId}: ${JSON.stringify(runner.list(filmId))}`);
   };
 
-  const waitForTurn = async (workId: string, timeoutMs = 4000): Promise<FakeTurn> => {
+  const waitForTurn = async (workId: string, minCount = 1, timeoutMs = 4000): Promise<FakeTurn> => {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      const found = turns.filter((turn) => turn.workId === workId).at(-1);
-      if (found) return found;
+      const matching = turns.filter((turn) => turn.workId === workId);
+      if (matching.length >= minCount) return matching[matching.length - 1];
       await new Promise((r) => setTimeout(r, 15));
     }
-    throw new Error(`Timed out waiting for turn of work ${workId}`);
+    throw new Error(`Timed out waiting for turn #${minCount} of work ${workId}`);
   };
 
-  // Drives a fake Lead through pictures (writing a real visual file) -> flow -> review without stopping.
-  const runPicturesFlowReview = async (filmId: string, leadId: string, shape: Shape = "long") => {
-    let leadTurn = await waitForTurn(leadId);
-    const picGive = await leadTurn.call("aideos_give_job", { filmId, job: "pictures", what: `Draw ${shape} scenes.` });
-    assert.equal(picGive.isError, false, `pictures job should be allowed: ${picGive.text}`);
-    leadTurn.end("Gave pictures.");
-
-    const withPic = await waitForWork(
-      filmId,
-      (all) => all.some((w) => w.by === leadId && w.job === "pictures" && w.state === "working"),
-    );
-    const picWork = withPic.find((w) => w.by === leadId && w.job === "pictures" && w.state === "working")!;
-    const picTurn = await waitForTurn(picWork.id);
-    const wrote = await picTurn.call("aideos_write_file", {
+  // Drives a solo one-worker directly through drawing visuals without stopping at storyboard.
+  const finishSoloVisuals = async (filmId: string, leadId: string, shape: Shape = "long", turnNumber = 1) => {
+    const turn = await waitForTurn(leadId, turnNumber);
+    const wrote = await turn.call("aideos_write_file", {
       filmId,
       path: shape === "reel" ? "visuals/short-card.svg" : "visuals/wide-card.svg",
       content: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='30' fill='#e07a5f'/></svg>",
     });
-    assert.equal(wrote.isError, false, `write visual failed: ${wrote.text}`);
-    picTurn.end("Painted scenes.");
-
-    const prevTurns = turns.filter((turn) => turn.workId === leadId).length;
-    await waitForWork(filmId, (all) => all.find((w) => w.id === leadId)?.state === "working");
-    while (turns.filter((turn) => turn.workId === leadId).length === prevTurns) {
-      await new Promise((r) => setTimeout(r, 10));
-    }
-    leadTurn = turns.filter((turn) => turn.workId === leadId).at(-1)!;
-    const flowGive = await leadTurn.call("aideos_give_job", { filmId, job: "flow", what: `Move ${shape} camera.` });
-    assert.equal(flowGive.isError, false, `flow job should be allowed without storyboard stop: ${flowGive.text}`);
-    leadTurn.end("Gave flow.");
-
-    const withFlow = await waitForWork(
-      filmId,
-      (all) => all.some((w) => w.by === leadId && w.job === "flow" && w.state === "working"),
-    );
-    const flowWork = withFlow.find((w) => w.by === leadId && w.job === "flow" && w.state === "working")!;
-    (await waitForTurn(flowWork.id)).end("Timed camera.");
-
-    const prevTurns2 = turns.filter((turn) => turn.workId === leadId).length;
-    await waitForWork(filmId, (all) => all.find((w) => w.id === leadId)?.state === "working");
-    while (turns.filter((turn) => turn.workId === leadId).length === prevTurns2) {
-      await new Promise((r) => setTimeout(r, 10));
-    }
-    leadTurn = turns.filter((turn) => turn.workId === leadId).at(-1)!;
-    const revGive = await leadTurn.call("aideos_give_job", { filmId, job: "review", what: `Check ${shape} film.` });
-    assert.equal(revGive.isError, false, `review job should be allowed: ${revGive.text}`);
-    leadTurn.end("Gave review.");
-
-    const withRev = await waitForWork(
-      filmId,
-      (all) => all.some((w) => w.by === leadId && w.job === "review" && w.state === "working"),
-    );
-    const revWork = withRev.find((w) => w.by === leadId && w.job === "review" && w.state === "working")!;
-    (await waitForTurn(revWork.id)).end("Checked cleanly.");
-
-    const prevTurns3 = turns.filter((turn) => turn.workId === leadId).length;
-    await waitForWork(filmId, (all) => all.find((w) => w.id === leadId)?.state === "working");
-    while (turns.filter((turn) => turn.workId === leadId).length === prevTurns3) {
-      await new Promise((r) => setTimeout(r, 10));
-    }
-    leadTurn = turns.filter((turn) => turn.workId === leadId).at(-1)!;
-    leadTurn.end(`Finished ${shape} film.`);
+    assert.equal(wrote.isError, false, `solo write visual should be allowed without storyboard stop: ${wrote.text}`);
+    turn.end(`Finished ${shape} film.`);
   };
 
-  return { videosDir, runner, turns, synthesized, postJson, getJson, waitForWork, waitForTurn, runPicturesFlowReview };
+  return { videosDir, runner, turns, synthesized, postJson, getJson, waitForWork, waitForTurn, finishSoloVisuals };
 }
 
-test("a. One model chosen starts work by itself on Make the film without adopting a multi-model team", async (t) => {
+test("a. One model chosen starts work by itself on Make the film as a single worker without adopting a multi-model team", async (t) => {
   // Verify StartConversation hands the wish whenever a maker is connected (not only when who === "team").
   const src = fs.readFileSync(
     path.join(process.cwd(), "editor", "src", "components", "shell", "StartConversation.tsx"),
@@ -376,6 +319,7 @@ test("a. One model chosen starts work by itself on Make the film without adoptin
   const started = await srv.postJson("/api/films/case-a-one-model/work", { text: `Make a film from this:\n\n${sub.teamWish}` });
   assert.equal(started.status, 200);
   const lead = started.body.work as Work;
+  assert.equal(lead.solo, true, "one chosen model runs as a single worker in one session");
 
   const teamInfo = await srv.getJson("/api/films/case-a-one-model/team");
   assert.equal(teamInfo.body.chosen, false, "one-model film must not adopt a multi-model team");
@@ -384,8 +328,10 @@ test("a. One model chosen starts work by itself on Make the film without adoptin
 
   await srv.waitForWork("case-a-one-model", (all) => all[0]?.id === lead.id && all[0]?.state === "working");
   const leadTurn = await srv.waitForTurn(lead.id);
-  assert.deepEqual(leadTurn.seat, soloSeat, "one-model Lead must run on the single chosen model");
-  leadTurn.end("Started on one model.");
+  assert.deepEqual(leadTurn.seat, soloSeat, "one-model worker must run on the single chosen model");
+  await srv.finishSoloVisuals("case-a-one-model", lead.id, "long", 1);
+  const done = await srv.waitForWork("case-a-one-model", (all) => all[0]?.state === "needs_you");
+  assert.equal(done[0].readyToExport, true);
 });
 
 test("b. Auto + finished pasted script + cloned or Studio voice synthesizes voice automatically and runs straight to Export", async (t) => {
@@ -424,7 +370,7 @@ test("b. Auto + finished pasted script + cloned or Studio voice synthesizes voic
     assert.equal(started.status, 200);
     const lead = started.body.work as Work;
 
-    // Voice was synthesized automatically before Lead started, with zero script stop.
+    // Voice was synthesized automatically before the worker started, with zero script stop.
     assert.ok(
       srv.synthesized.some((s) => s.filmId === filmId && s.shape === "long" && s.voice === expectedVoice),
       `expected automatic voice synthesis for ${expectedVoice}`,
@@ -433,18 +379,17 @@ test("b. Auto + finished pasted script + cloned or Studio voice synthesizes voic
 
     await srv.waitForWork(filmId, (all) => all.find((w) => w.id === lead.id)?.state === "working");
     const firstTurn = await srv.waitForTurn(lead.id);
-    // Script job must be refused because scriptAccepted=true.
-    const refusedScript = await firstTurn.call("aideos_give_job", { filmId, job: "script", what: "Rewrite script." });
+    // Rewriting the pasted script must be refused because scriptAccepted=true.
+    const refusedScript = await firstTurn.call("aideos_write_script", { filmId, content: scriptOf("Rewritten line.") });
     assert.equal(refusedScript.isError, true, "pasted script in Auto mode must refuse script rewrites");
 
-    await srv.runPicturesFlowReview(filmId, lead.id, "long");
+    await srv.finishSoloVisuals(filmId, lead.id, "long", 1);
 
     const finalWork = await srv.waitForWork(filmId, (all) => all.find((w) => w.id === lead.id)?.state === "needs_you");
     const finalLead = finalWork.find((w) => w.id === lead.id)!;
     assert.equal(finalLead.readyToExport, true, "Auto + pasted script must run straight to Export stop");
     assert.equal(finalLead.script, undefined, "must not pause at script");
     assert.equal(finalLead.storyboard, undefined, "must not pause at storyboard");
-    assert.equal(finalWork.some((w) => w.job === "script"), false, "script job must never run");
   }
 });
 
@@ -478,15 +423,21 @@ test("c. Auto + own idea stops once at script then runs to Export; Auto + own re
   const ideaLead = ideaStart.body.work as Work;
   await srv.waitForWork(ideaId, (all) => all[0]?.state === "working");
 
-  const ideaLeadTurn = await srv.waitForTurn(ideaLead.id);
-  const giveScript = await ideaLeadTurn.call("aideos_give_job", { filmId: ideaId, job: "script", what: "Write the script." });
-  assert.equal(giveScript.isError, false);
-  ideaLeadTurn.end("Gave script.");
-
-  const withScript = await srv.waitForWork(ideaId, (all) => all.some((w) => w.job === "script" && w.state === "working"));
-  const scriptWork = withScript.find((w) => w.job === "script")!;
-  fs.writeFileSync(path.join(packageDir(ideaId), "script.md"), scriptOf(...IDEA_SCRIPT_LINES));
-  (await srv.waitForTurn(scriptWork.id)).end("Wrote script.");
+  const ideaTurn1 = await srv.waitForTurn(ideaLead.id, 1);
+  await ideaTurn1.call("aideos_read_file", { filmId: ideaId, path: "script.md" });
+  const wroteScript = await ideaTurn1.call("aideos_write_script", {
+    filmId: ideaId,
+    content: `## Scene 1\n\n[VISUAL]\nA tall lighthouse beam cutting through coastal fog.\n\n[NARRATION]\n${ideaState.text}\n`,
+  });
+  assert.equal(wroteScript.isError, false, wroteScript.text);
+  // Trying to draw visuals before the owner says yes to the script must be refused.
+  const refusedEarlyVisual = await ideaTurn1.call("aideos_write_file", {
+    filmId: ideaId,
+    path: "visuals/early.svg",
+    content: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'/>",
+  });
+  assert.equal(refusedEarlyVisual.isError, true, "must not draw before the owner says yes to the script");
+  ideaTurn1.end("Wrote script for your review.");
 
   const atScriptStop = await srv.waitForWork(ideaId, (all) => all.find((w) => w.id === ideaLead.id)?.state === "needs_you");
   const waitingIdea = atScriptStop.find((w) => w.id === ideaLead.id)!;
@@ -501,7 +452,7 @@ test("c. Auto + own idea stops once at script then runs to Export; Auto + own re
   assert.equal(yesRes.status, 200);
 
   await srv.waitForWork(ideaId, (all) => all.find((w) => w.id === ideaLead.id)?.state === "working");
-  await srv.runPicturesFlowReview(ideaId, ideaLead.id, "long");
+  await srv.finishSoloVisuals(ideaId, ideaLead.id, "long", 2);
 
   const ideaEnd = await srv.waitForWork(ideaId, (all) => all.find((w) => w.id === ideaLead.id)?.state === "needs_you");
   assert.equal(ideaEnd.find((w) => w.id === ideaLead.id)?.readyToExport, true, "after one script yes, runs straight to Export");
@@ -531,26 +482,27 @@ test("c. Auto + own idea stops once at script then runs to Export; Auto + own re
   const ownLead = ownStart.body.work as Work;
   await srv.waitForWork(ownId, (all) => all[0]?.state === "working");
 
-  const ownTurn = await srv.waitForTurn(ownLead.id);
-  await ownTurn.call("aideos_give_job", { filmId: ownId, job: "script", what: "Write lines to record." });
-  ownTurn.end("Gave script.");
-
-  const ownWithScript = await srv.waitForWork(ownId, (all) => all.some((w) => w.job === "script" && w.state === "working"));
-  fs.writeFileSync(path.join(packageDir(ownId), "script.md"), scriptOf(...IDEA_SCRIPT_LINES));
-  (await srv.waitForTurn(ownWithScript.find((w) => w.job === "script")!.id)).end("Script ready to record.");
+  const ownTurn1 = await srv.waitForTurn(ownLead.id, 1);
+  await ownTurn1.call("aideos_read_file", { filmId: ownId, path: "script.md" });
+  const wroteOwnScript = await ownTurn1.call("aideos_write_script", {
+    filmId: ownId,
+    content: `## Scene 1\n\n[VISUAL]\nA harbor keeper lighting the brass lamp before dawn.\n\n[NARRATION]\n${ownState.text}\n`,
+  });
+  assert.equal(wroteOwnScript.isError, false, wroteOwnScript.text);
+  ownTurn1.end("Script ready to record.");
 
   const atRecordingStop = await srv.waitForWork(ownId, (all) => all.find((w) => w.id === ownLead.id)?.state === "needs_you");
   assert.equal(atRecordingStop.find((w) => w.id === ownLead.id)?.script?.needs, "recording", "must stop for owner recording");
 
   // Owner records and attaches take via /api/voice-booth/attach -> resumes and runs straight to Export.
   const takeId = "long-20270102T100000Z-aaa111";
-  seedSilentTake(packageDir(ownId), takeId, IDEA_SCRIPT_LINES);
+  seedSilentTake(packageDir(ownId), takeId, [ownState.text]);
   const attached = await srv.postJson("/api/voice-booth/attach", { filmId: ownId, takeId, asSpoken: true });
   assert.equal(attached.status, 200, JSON.stringify(attached.body));
   assert.equal(attached.body.teamGoesOn, true);
 
   await srv.waitForWork(ownId, (all) => all.find((w) => w.id === ownLead.id)?.state === "working");
-  await srv.runPicturesFlowReview(ownId, ownLead.id, "long");
+  await srv.finishSoloVisuals(ownId, ownLead.id, "long", 2);
 
   const ownEnd = await srv.waitForWork(ownId, (all) => all.find((w) => w.id === ownLead.id)?.state === "needs_you");
   assert.equal(ownEnd.find((w) => w.id === ownLead.id)?.readyToExport, true, "after recording, runs straight to Export");
@@ -608,7 +560,7 @@ test("d. Tall and Wide with two different voices honor each shape independently 
     [["long", "cloned-voice"]],
   );
   await srv.waitForWork(dir1Id, (all) => all.find((w) => w.id === dir1WideLead.id)?.state === "working");
-  await srv.runPicturesFlowReview(dir1Id, dir1WideLead.id, "long");
+  await srv.finishSoloVisuals(dir1Id, dir1WideLead.id, "long", 1);
 
   // Once Wide finishes, TeamRunner automatically stops for the Short's recording (never synthesizes Short!).
   const dir1AfterWide = await srv.waitForWork(
@@ -624,7 +576,7 @@ test("d. Tall and Wide with two different voices honor each shape independently 
   );
   assert.equal(fs.existsSync(path.join(packageDir(dir1Id), "reel", "voiceover.wav")), false);
 
-  // Attaching the owner's Short recording resumes the Short Lead and finishes at Export.
+  // Attaching the owner's Short recording resumes the Short worker and finishes at Export.
   const shortTakeId = "short-20270102T100500Z-bbb111";
   seedSilentTake(packageDir(dir1Id), shortTakeId, FINISHED_SCRIPT_LINES);
   const attachShort = await srv.postJson("/api/voice-booth/attach", { filmId: dir1Id, takeId: shortTakeId, asSpoken: true });
@@ -632,7 +584,7 @@ test("d. Tall and Wide with two different voices honor each shape independently 
   assert.equal(attachShort.body.teamGoesOn, true);
 
   await srv.waitForWork(dir1Id, (all) => all.find((w) => w.id === dir1ShortLead.id)?.state === "working");
-  await srv.runPicturesFlowReview(dir1Id, dir1ShortLead.id, "reel");
+  await srv.finishSoloVisuals(dir1Id, dir1ShortLead.id, "reel", 1);
   const dir1Done = await srv.waitForWork(dir1Id, (all) => all.find((w) => w.id === dir1ShortLead.id)?.state === "needs_you");
   assert.equal(dir1Done.find((w) => w.id === dir1ShortLead.id)?.readyToExport, true);
 
@@ -693,7 +645,7 @@ test("d. Tall and Wide with two different voices honor each shape independently 
   assert.equal(attachWide.body.teamGoesOn, true);
 
   await srv.waitForWork(dir2Id, (all) => all.find((w) => w.id === dir2WideLead.id)?.state === "working");
-  await srv.runPicturesFlowReview(dir2Id, dir2WideLead.id, "long");
+  await srv.finishSoloVisuals(dir2Id, dir2WideLead.id, "long", 1);
 
   const dir2ShortWorking = await srv.waitForWork(
     dir2Id,
@@ -706,7 +658,7 @@ test("d. Tall and Wide with two different voices honor each shape independently 
     "only Short should be synthesized with cloned voice; Wide must stay the owner's recording",
   );
 
-  await srv.runPicturesFlowReview(dir2Id, dir2ShortLead.id, "reel");
+  await srv.finishSoloVisuals(dir2Id, dir2ShortLead.id, "reel", 1);
   const dir2Done = await srv.waitForWork(dir2Id, (all) => all.find((w) => w.id === dir2ShortLead.id)?.state === "needs_you");
   assert.equal(dir2Done.find((w) => w.id === dir2ShortLead.id)?.readyToExport, true);
 });
