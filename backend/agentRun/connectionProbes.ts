@@ -659,16 +659,14 @@ async function probeAgy(options: ProbeOptions): Promise<ProbeResult> {
   return { ...acpResult, ...(version ? { version } : {}) };
 }
 
-// Probes OpenCode via `opencode auth list` and `opencode acp` `session/new` under the permission file a run gets, keeping all chat models (free models marked and placed first) while excluding non-chat models.
+// Probes OpenCode via `opencode auth list --standalone` and `opencode acp` `session/new` under the permission file a run gets, keeping all chat models (free models marked and placed first) while excluding non-chat models.
 async function probeOpencode(options: ProbeOptions): Promise<ProbeResult> {
   const timeoutMs = options.timeoutMs ?? PROBE_TIMEOUT_MS;
   const env = withoutBrowserEnv(agentEnvironment("opencode", options.env));
   const launch = acpLaunchFor("opencode");
-  const authRes = await execCommand("opencode", ["auth", "list"], env, timeoutMs);
-  if (authRes.timedOut) {
-    return { state: "problem", message: "OpenCode did not answer in time.", models: [] };
-  }
-  const storedLabels = authRes.code === 0 ? parseOpencodeAuthList(authRes.stdout) : [];
+  // `--standalone` avoids waiting on another local OpenCode daemon; a slow auth-list never blocks the ACP probe itself.
+  const authRes = await execCommand("opencode", ["auth", "list", "--standalone"], env, Math.min(timeoutMs, 3_000));
+  const storedLabels = !authRes.timedOut && authRes.code === 0 ? parseOpencodeAuthList(authRes.stdout) : [];
   try {
     return await withScratchDir("aideos-opencode-probe-", (cwd) => {
       const ruled = { ...env, ...(launch ? writeLaunchConfig(launch, cwd) : {}) };
