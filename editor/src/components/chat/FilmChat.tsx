@@ -22,6 +22,8 @@ import { ApprovalCard } from "./ApprovalCard";
 import { CopyButton } from "./CopyButton";
 import { answerCopyText, errorCopyText, messageCopyText } from "./copyText";
 import { Composer, type FilmInView } from "./Composer";
+import { OrderCard } from "./OrderCard";
+import { isStartOrderWish } from "./orderCardModel";
 import { SentComments } from "./SentComments";
 import { useFollowDown } from "./useFollowDown";
 import { useElapsed } from "../../state/useElapsed";
@@ -304,6 +306,7 @@ export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndo
   const toldTo = (id: string) => chat.messages.filter(({ toTeam }) => toTeam === id);
 
   const latest = chat.messages[chat.messages.length - 1];
+  const openingWishId = chat.order ? wishes.find(({ lead }) => isStartOrderWish(lead.what))?.lead.id : undefined;
   const { log, content } = useFollowDown(`${latest?.id} ${wishes[wishes.length - 1]?.lead.id} ${asking?.id}`);
 
   /** Runs a request and shows its refusal. */
@@ -401,6 +404,15 @@ export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndo
             <Button size="md" tone="primary" onClick={() => openTankForChat("makers")}>Connect</Button>
           </div>
         ) : null}
+        {chat.order && !openingWishId ? (
+          <OrderCard
+            filmId={film.id}
+            order={chat.order}
+            seat={seat}
+            team={team.team}
+            connections={connections}
+          />
+        ) : null}
         {chat.messages.length === 0 && wishes.length === 0 && !missing ? (
           <div className="mt-auto flex flex-col gap-3">
             <p className="font-sans text-sm text-ink-soft">Click the film where something should be different, or write it here in your own words. {name} sees the moment you are at.</p>
@@ -412,8 +424,26 @@ export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndo
         <ul className="flex flex-col gap-6">
           {inOrder(chat.messages.filter(({ toTeam }) => !wishes.some(({ lead }) => lead.id === toTeam)), wishes).map((entry) => "wish" in entry ? (
             <li key={entry.wish.lead.id} className="flex flex-col gap-3">
-              {/* A wish made of a message alone is shown as that message. */}
-              {[...(toldTo(entry.wish.lead.id).some(({ text }) => entry.wish.lead.what.startsWith(text)) ? [] : [entry.wish.lead.what]), ...answersIn(entry.wish)].map((text, at) => <OwnWords key={at} copy={text}><p className="whitespace-pre-wrap break-words">{text}</p></OwnWords>)}
+              {entry.wish.lead.id === openingWishId && chat.order ? (
+                <OrderCard
+                  filmId={film.id}
+                  order={chat.order}
+                  wishWhat={entry.wish.lead.what}
+                  seat={entry.wish.lead.seat}
+                  team={team.team}
+                  jobs={entry.wish.jobs}
+                  connections={connections}
+                />
+              ) : null}
+              {/* A wish made of a message alone is shown as that message; the opening first-page wish is shown as the OrderCard above. */}
+              {[
+                ...(entry.wish.lead.id === openingWishId && chat.order
+                  ? []
+                  : toldTo(entry.wish.lead.id).some(({ text }) => entry.wish.lead.what.startsWith(text))
+                    ? []
+                    : [entry.wish.lead.what]),
+                ...answersIn(entry.wish),
+              ].map((text, at) => <OwnWords key={at} copy={text}><p className="whitespace-pre-wrap break-words">{text}</p></OwnWords>)}
               {toldTo(entry.wish.lead.id).length > 0 ? <ul className="flex flex-col gap-3">{toldTo(entry.wish.lead.id).map((message) => messageRow(message, chat.messages.indexOf(message)))}</ul> : null}
               <TeamCard
                 filmId={film.id}

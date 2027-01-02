@@ -30,6 +30,7 @@ import { copyScript, putScriptBack, readScriptText, writeScriptWithLog, type Scr
 import { openWords } from "../newWords";
 import { describeChange } from "./changes";
 import { commentsToSend, markSent, settleComments, showComments } from "./comments";
+import { readFilmOrder } from "./order";
 import { chatPrompt, chatRulesHash } from "./prompt";
 import { speaking } from "./speaking";
 import { ChatRefusal } from "./refusal";
@@ -532,7 +533,8 @@ export function viewChat(filmId: string, agent: AgentRunner = agentRunner()): Ch
       }
       return open ? { ...message, state: "failed" as const, error: "The Studio was closed while this was being done. Send it again." } : message;
   });
-  return { filmId, answers: agent.seated(session?.agent), messages: shown, ...showComments(filmId, shown) };
+  const order = readFilmOrder(filmId);
+  return { filmId, answers: agent.seated(session?.agent), ...(order ? { order } : {}), messages: shown, ...showComments(filmId, shown) };
 }
 
 /** Takes a message and hands it to the agent. A message that came before is not taken twice. */
