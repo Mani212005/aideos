@@ -119,6 +119,10 @@ export const productionControlsSchema = z.strictObject({
   voice: component.optional(),
   captions: component.optional(),
   narrator: narratorSchema.optional(),
+  /** Narrator for the tall Short when it differs from the wide film's narrator. */
+  shortNarrator: narratorSchema.optional(),
+  /** Voice switch for the tall Short when it differs from the wide film (for example wide voiced, Short silent). */
+  shortVoice: component.optional(),
   /** Moves cuts onto the beat of the library music, inside the silences between words (backend/beatTiming/). Absent means off. */
   cutOnBeat: component.optional(),
   background: z.union([
@@ -139,6 +143,23 @@ export const productionControlsSchema = z.strictObject({
 });
 
 export type ProductionControls = z.infer<typeof productionControlsSchema>;
+
+/** The narrator chosen for one shape ("long" or "reel"). */
+export function narratorForShape(
+  controls: Pick<ProductionControls, "narrator" | "shortNarrator"> | undefined,
+  shape: "long" | "reel" = "long",
+): Narrator | undefined {
+  return shape === "reel" && controls?.shortNarrator ? controls.shortNarrator : controls?.narrator;
+}
+
+/** True when a shape was explicitly set to have no voice. */
+export function voiceOffForShape(
+  controls: Pick<ProductionControls, "voice" | "shortVoice"> | undefined,
+  shape: "long" | "reel" = "long",
+): boolean {
+  if (shape === "reel" && controls?.shortVoice !== undefined) return controls.shortVoice === "off";
+  return controls?.voice === "off";
+}
 
 /** Studio can show the picture once it has either a recording or an authored shot clock. */
 export function filmHasTiming(film: { voiceover?: { src?: string }; production?: ProductionControls }): boolean {

@@ -63,12 +63,19 @@ function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
+/** Optional start-page run settings sent alongside the vision answers. */
+export interface StartFilmOptions {
+  /** Whether the film pauses for a storyboard review ("show", default) or runs straight to Export ("auto"). */
+  storyboardMode?: "show" | "auto";
+}
+
 /** Creates a film from the story (and optional owner storyboard pictures) and the owner's answers on the dev server and returns it. Throws an Error with a short message on failure. */
 export async function startFilm(
   story: string,
   vision: VisionAnswers,
   taken: readonly string[],
   storyboard: readonly File[] = [],
+  options: StartFilmOptions = {},
 ): Promise<Film> {
   const text = story.trim();
   if (!text && storyboard.length === 0) throw new Error("Add a story or your storyboard.");
@@ -87,6 +94,7 @@ export async function startFilm(
         script: text,
         autoCompile: true,
         vision,
+        ...(options.storyboardMode ? { storyboardMode: options.storyboardMode } : {}),
         ...(uploads.length > 0 ? { storyboard: uploads } : {}),
       }),
     );
