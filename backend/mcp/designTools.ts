@@ -17,7 +17,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Film } from "../../src/dl/schema";
 import { changeFilm, FILM_ID, packageDir, readFilm, VIDEOS_DIR } from "../pipeline/filmStore";
-import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
+import { hasExplicitEffects, hasExplicitMusic, prepareDefaultSoundtrack, primaryFormatFor } from "../defaultSoundtrack";
 import { parseSvgDocument, repeatedSvgIds } from "../../src/dl/scene/svgDocument";
 import { validateSceneWithNodeAssets } from "../scene/validateSceneNode";
 import { buildDesign, formatBuildStatus, type DesignBuildStatus } from "../designSpec/build";
@@ -243,7 +243,15 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       options.onBuild?.(status);
       const body = formatBuildStatus(filmId, status);
       if (status.state !== "passed") return reply(body, true);
-      const format = readFilm(filmId)?.soundtrack?.defaultScore?.format;
+      const saved = readFilm(filmId);
+      const needsScore = Boolean(
+        saved &&
+        (saved.soundtrack?.defaultScore ||
+          (!saved.soundtrack &&
+            ((saved.production?.music !== "off" && !hasExplicitMusic(saved)) ||
+              (saved.production?.sfx !== "off" && !hasExplicitEffects(saved))))),
+      );
+      const format = needsScore ? (saved!.soundtrack?.defaultScore?.format ?? primaryFormatFor(saved!)) : undefined;
       if (!format) return reply(body);
       // The music and effects AIDeos chose itself follow the new timing.
       const notes: string[] = [];

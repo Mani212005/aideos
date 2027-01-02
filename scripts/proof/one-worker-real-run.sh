@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# File Description: Real end-to-end one-worker Studio proof on macOS: empty invented film -> script -> script & voice approval -> Film processing screen -> storyboard -> storyboard approval -> pictures, movement, check -> real MP4 export and playback in one model session.
+# File Description: Real end-to-end one-worker Studio proof on macOS starting from the new conversational start page: topic -> Wide -> 20s -> Computer voice -> Paper look -> Show storyboard first -> Make the film -> script & real Kokoro voice + real offline Whisper pronunciation check -> storyboard -> visuals, movement & full film check -> real MP4 export and playback in one model session.
 # Stand-in: none
 # Inputs and outputs: Isolated AIDEOS_VIDEOS_DIR and signed-in real model (default agy/gemini-4-neon) -> continuous Studio walkthrough recorded by scripts/proof/record-mac.mjs, plus non-secret ACP session-id summary in $RUNNER_TEMP/one-worker-report.json.
 # Used by: scripts/proof/record-mac.mjs (--keep-home) for PR #1161, PR #1113, and fix/one-worker-real-run-bugs.
@@ -10,6 +10,7 @@ CDP_PORT="${PROOF_CDP_PORT:-9222}"
 AGENT="${PROOF_AGENT:-agy}"
 MODEL="${PROOF_MODEL:-gemini-4-neon}"
 CHROME_BIN="${PROOF_CHROME_BIN:-$(command -v google-chrome || command -v chromium || command -v chromium-browser || echo '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')}"
+
 RUNNER_TEMP_OWNED=0
 if [[ -z "${RUNNER_TEMP:-}" ]]; then
   RUNNER_TEMP="$(mktemp -d /tmp/aideos-one-worker-proof.XXXXXX)"
@@ -17,7 +18,20 @@ if [[ -z "${RUNNER_TEMP:-}" ]]; then
 fi
 export AIDEOS_VIDEOS_DIR="${AIDEOS_VIDEOS_DIR:-$RUNNER_TEMP/videos}"
 export AIDEOS_NARRATION_CLEANUP="${AIDEOS_NARRATION_CLEANUP:-off}"
-export AIDEOS_PRONUNCIATION_CHECK="${AIDEOS_PRONUNCIATION_CHECK:-off}"
+
+# Provide the real host read-only local Whisper weights & openai-whisper site-packages into the isolated HOME
+# so the standing offline pronunciation check runs for real (never turned off, never touches sign-in files).
+REAL_USER_HOME="/Users/$(id -un)"
+if [[ -d "$REAL_USER_HOME/.cache/whisper" && ! -e "$HOME/.cache/whisper" ]]; then
+  mkdir -p "$HOME/.cache"
+  ln -s "$REAL_USER_HOME/.cache/whisper" "$HOME/.cache/whisper"
+fi
+for py_site in "$REAL_USER_HOME"/Library/Python/*/lib/python/site-packages; do
+  if [[ -d "$py_site/whisper" ]]; then
+    export PYTHONPATH="$py_site${PYTHONPATH:+:$PYTHONPATH}"
+    break
+  fi
+done
 
 CHROME_PROFILE="$RUNNER_TEMP/one-worker-chrome"
 SERVER_LOG="$RUNNER_TEMP/one-worker-vite.log"
@@ -50,8 +64,8 @@ mkdir -p "$AIDEOS_VIDEOS_DIR" "$CHROME_PROFILE" "$WRAP_BIN"
 if [[ -z "${AIDEOS_RENDER_BIN:-}" ]]; then
   for cand in \
     "$(pwd)/native/target/release/aideos-render" \
-    "$HOME/.t3/worktrees/aideos/fm-touchscreen-film-b14b0583bbf737a2/native/target/release/aideos-render" \
-    "$HOME/.t3/worktrees/aideos/studio-try-claude/native/target/release/aideos-render"; do
+    "$REAL_USER_HOME/.t3/worktrees/aideos/fm-touchscreen-film-b14b0583bbf737a2/native/target/release/aideos-render" \
+    "$REAL_USER_HOME/.t3/worktrees/aideos/studio-try-claude/native/target/release/aideos-render"; do
     if [[ -x "$cand" ]]; then
       export AIDEOS_RENDER_BIN="$cand"
       break
@@ -116,10 +130,10 @@ child.on("exit", (c, s) => process.exit(c ?? (s ? 1 : 0)));
 }
 ' "$WRAP_BIN" "$TRACE_FILE"
 
-export PATH="$WRAP_BIN:$PATH:/opt/homebrew/bin:$HOME/.bun/bin:$HOME/.local/bin"
+export PATH="$WRAP_BIN:$PATH:/opt/homebrew/bin:$REAL_USER_HOME/.bun/bin:$REAL_USER_HOME/.local/bin"
 
-# Populate the isolated videos/.audio-library cache using the real fetchAudioItem verifier
-# (1 hook music track + 11 small foley items, ~7.5 MB total) in one fast pass so full film check and real export pass.
+# Pre-fetch 1 hook music track + 11 small foley items (~7.5 MB total) into the isolated videos/.audio-library
+# using the real fetchAudioItem verifier (named honestly in PR text; removed once the on-demand sounds PR lands).
 bunx tsx -e '
 import { fetchAudioItem, loadAudioLibrary } from "./backend/audioLibrary/library";
 (async () => {
@@ -127,6 +141,24 @@ import { fetchAudioItem, loadAudioLibrary } from "./backend/audioLibrary/library
   const items = loadAudioLibrary().items.filter((i) => want.has(i.id));
   await Promise.all(items.map((item) => fetchAudioItem(item)));
 })();
+'
+
+# Configure ONLY the chosen real model in this isolated Studio temp HOME (never touches owner's ~/.aideos).
+mkdir -p "$HOME/.aideos"
+AGENT="$AGENT" MODEL="$MODEL" node -e '
+const fs = require("node:fs");
+const path = require("node:path");
+const agent = process.env.AGENT;
+const model = process.env.MODEL;
+const dir = path.join(process.env.HOME, ".aideos");
+const enabled = { claude: false, codex: false, agy: false, opencode: false, [agent]: true };
+fs.writeFileSync(path.join(dir, "connections.json"), JSON.stringify({ enabled }, null, 2));
+fs.writeFileSync(path.join(dir, "agent.json"), JSON.stringify(model ? { agent, model } : { agent }, null, 2));
+const seat = model ? { agent, model } : { agent };
+fs.writeFileSync(path.join(dir, "team.json"), JSON.stringify({
+  team: { orchestrator: seat, script: seat, pictures: seat, flow: seat, review: seat },
+  stops: { afterScript: true, beforeExport: true },
+}, null, 2));
 '
 
 (
@@ -141,54 +173,6 @@ for _ in $(seq 1 80); do
   fi
   sleep 0.2
 done
-
-# Create a fresh empty invented film and pin per-film team.json to one real model in every seat.
-PORT="$PORT" AGENT="$AGENT" MODEL="$MODEL" node <<'NODE'
-const fs = require("node:fs");
-const path = require("node:path");
-const baseUrl = `http://127.0.0.1:${process.env.PORT}`;
-const agent = process.env.AGENT;
-const model = process.env.MODEL;
-const filmId = "paper-airplane-physics";
-(async () => {
-  const createRes = await fetch(`${baseUrl}/api/projects/new`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: baseUrl },
-    body: JSON.stringify({
-      id: filmId,
-      title: "Paper Airplane Physics",
-      script: "",
-      autoCompile: false,
-      vision: {
-        channel: "none",
-        voice: "other-voice",
-        feeling: "curious and amazed at everyday physics",
-        audience: "general curious viewers",
-        style: "clean warm paper editorial illustration",
-        music: "light atmospheric background music",
-        shape: "20 seconds, wide",
-        extra: "Keep it tight: 3 crisp scenes explaining lift, drag, and center of gravity.",
-      },
-    }),
-  });
-  if (!createRes.ok) throw new Error("POST /api/projects/new failed: " + (await createRes.text()));
-  // Enable the real maker in this isolated Studio's temp HOME so it can work (never touches owner's ~/.aideos).
-  const enableRes = await fetch(`${baseUrl}/api/connections/${agent}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json", Origin: baseUrl },
-    body: JSON.stringify({ enabled: true }),
-  });
-  if (!enableRes.ok) throw new Error(`POST /api/connections/${agent} failed: ` + (await enableRes.text()));
-  const seat = model ? { agent, model } : { agent };
-  fs.writeFileSync(
-    path.join(process.env.AIDEOS_VIDEOS_DIR, filmId, "team.json"),
-    JSON.stringify({
-      team: { orchestrator: seat, script: seat, pictures: seat, flow: seat, review: seat },
-      stops: { afterScript: true, beforeExport: true },
-    }, null, 2),
-  );
-})();
-NODE
 
 HEADLESS_FLAGS=(--headless=new)
 if [[ "${PROOF_MAC:-0}" != "1" && "$(uname -s)" != "Darwin" ]]; then
@@ -212,7 +196,7 @@ fi
   --user-data-dir="$CHROME_PROFILE" \
   --window-position=0,0 \
   --window-size=1280,720 \
-  "http://127.0.0.1:$PORT/?film=paper-airplane-physics#cut" \
+  "http://127.0.0.1:$PORT/#films" \
   >/dev/null 2>&1 &
 CHROME_PID=$!
 
@@ -232,7 +216,6 @@ const { execFileSync } = require("node:child_process");
 const port = process.env.PORT;
 const cdpPort = process.env.CDP_PORT;
 const baseUrl = `http://127.0.0.1:${port}`;
-const filmId = "paper-airplane-physics";
 const agent = process.env.AGENT;
 const model = process.env.MODEL;
 const videosDir = process.env.AIDEOS_VIDEOS_DIR;
@@ -290,6 +273,30 @@ async function connect() {
 (async () => {
   const { ws, send } = await connect();
   const js = async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result?.value;
+  const waitFor = async (expr, label, timeoutMs = 30_000) => {
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) {
+      if (await js(`Boolean(${expr})`)) return;
+      await wait(150);
+    }
+    const body = await js(`(document.body?.innerText ?? "").replace(/\\s+/g, " ").slice(0, 240)`);
+    throw new Error(`Timed out waiting for ${label}; page: ${body}`);
+  };
+  const setReactInput = async (selector, value) => {
+    await js(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) throw new Error("Missing " + ${JSON.stringify(selector)});
+      const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
+      setter.call(el, ${JSON.stringify(value)});
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+  };
+  const clickSel = async (selector) => {
+    await waitFor(`document.querySelector(${JSON.stringify(selector)})`, selector);
+    await js(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  };
   const clickButton = async (text) => Boolean(await js(`(() => {
     const b = [...document.querySelectorAll("button")].find((el) => el.offsetParent !== null && !el.disabled && el.innerText.trim() === ${JSON.stringify(text)});
     if (!b) return false;
@@ -298,20 +305,65 @@ async function connect() {
     return true;
   })()`));
 
-  for (let i = 0; i < 60; i++) {
-    if (await js('document.body.innerText.includes("Paper Airplane Physics")')) break;
-    await wait(250);
+  // Wait for the real maker connection to probe in this isolated Studio.
+  const connDeadline = Date.now() + 45_000;
+  while (Date.now() < connDeadline) {
+    const data = await fetch(`${baseUrl}/api/connections`).then((r) => r.json()).catch(() => ({}));
+    const conn = data.connections?.find((c) => c.id === agent);
+    if (conn?.state === "connected" && !conn.checking) break;
+    await wait(1000);
   }
-  await wait(2000);
 
-  const wish = "Write a crisp 3-scene script explaining why a paper airplane glides instead of dropping straight down (lift, drag, center of gravity), then make the storyboard, visuals, movement, and check the finished film.";
-  const started = await fetch(`${baseUrl}/api/films/${filmId}/work`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: baseUrl },
-    body: JSON.stringify({ text: wish }),
-  });
-  if (!started.ok) throw new Error("Failed to start work: " + (await started.text()));
-  log("Started real one-worker run from empty film.");
+  // Ensure the Start page is loaded cleanly with our real model active.
+  await waitFor(`document.querySelector("#start-story")`, "Start page input");
+  await wait(1500);
+
+  // 1x real speed: walk through the new conversational start page from an empty idea.
+  const topic = "Explain in 3 crisp scenes why a paper airplane glides instead of dropping straight down (lift, drag, and center of gravity).";
+  await setReactInput("#start-story", topic);
+  await wait(1200);
+  await clickSel(`[data-testid="start-submit-btn"]`);
+
+  await waitFor(`document.querySelector("[data-testid=start-shape-wide]")`, "Shape step");
+  await wait(900);
+  await clickSel(`[data-testid="start-shape-wide"]`);
+  await wait(500);
+  await clickSel(`[data-testid="start-continue-btn"]`);
+
+  // Set length to 20 seconds on the time step.
+  await waitFor(`document.querySelector("[data-testid=start-take-time-btn]")`, "Length step");
+  await wait(900);
+  await setReactInput(`[data-testid="start-say-input"]`, "20 seconds");
+  await wait(500);
+  await clickSel(`[data-testid="start-say-send"]`);
+
+  await waitFor(`document.querySelector("[data-testid=start-voice-studio]")`, "Voice step");
+  await wait(900);
+  await clickSel(`[data-testid="start-voice-studio"]`);
+
+  await waitFor(`document.querySelector("[data-testid=start-channel-none]")`, "Channel step");
+  await wait(800);
+  await clickSel(`[data-testid="start-channel-none"]`);
+
+  await waitFor(`document.querySelector("[data-testid=start-look-paper]")`, "Look step");
+  await wait(800);
+  await clickSel(`[data-testid="start-look-paper"]`);
+
+  await waitFor(`document.querySelector("[data-testid=start-guess-ok-btn]")`, "Defaults step");
+  await wait(800);
+  await clickSel(`[data-testid="start-guess-ok-btn"]`);
+
+  await waitFor(`document.querySelector("[data-testid=start-mode-show]")`, "Mode step");
+  await wait(1000);
+  await clickSel(`[data-testid="start-mode-show"]`);
+
+  await waitFor(`document.querySelector("[data-testid=start-order-card]")`, "Order card");
+  await wait(1800);
+  await clickSel(`[data-testid="start-make-film-btn"]`);
+  await waitFor(`location.hash === "#cut" || location.hash === "#script"`, "Film stage");
+  const filmId = await js(`localStorage.getItem("aideos_active_film_id") || ""`);
+  if (!filmId) throw new Error("New start page did not store active film id");
+  log(`Started real one-worker run from new start page: filmId=${filmId}`);
   await wait(2000);
 
   const stopsClicked = [];
@@ -323,7 +375,7 @@ async function connect() {
     const workResp = await fetch(`${baseUrl}/api/films/${filmId}/work`).then((r) => r.json()).catch(() => ({ work: [] }));
     const works = workResp.work || [];
     const lead = works[0];
-    const digest = lead ? `${lead.state}|${lead.now || ""}|${lead.readyToExport || ""}|${lead.storyboard?.state || ""}|${lead.checked || ""}` : "none";
+    const digest = lead ? `${lead.state}|${lead.now || ""}|${lead.readyToExport || ""}|${lead.storyboard?.state || ""}|${lead.check ? `${lead.check.state}:${lead.check.passed}` : ""}` : "none";
     if (digest !== lastDigest) {
       log(`WORK: ${digest} (entries=${works.length}, solo=${lead?.solo})`);
       lastDigest = digest;
@@ -348,11 +400,11 @@ async function connect() {
           log("Clicked 'Read the words'");
           await wait(1800);
           if (await clickButton("Yes, go on")) {
-            log("Clicked 'Yes, go on' (making voice and resuming same session)");
+            log("Clicked 'Yes, go on' (making real voice + real Whisper check and resuming same session)");
             stopsClicked.push({ stop: "script-and-voice", atSec: Number(elapsed()) });
             proofWait("start", 8);
             let leftScriptStop = false;
-            for (let w = 0; w < 60; w++) {
+            for (let w = 0; w < 90; w++) {
               const cur = await fetch(`${baseUrl}/api/films/${filmId}/work`).then((r) => r.json()).catch(() => ({ work: [] }));
               if (cur.work?.[0]?.state !== "needs_you") { leftScriptStop = true; break; }
               await wait(1000);
@@ -491,6 +543,7 @@ async function connect() {
   const traces = fs.readFileSync(traceFile, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
   const promptIds = [...new Set(traces.filter((e) => e.bin === agent && e.method === "session/prompt" && e.sessionId).map((e) => e.sessionId))];
   const report = {
+    filmId,
     agent,
     model,
     finalState,
