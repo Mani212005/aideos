@@ -26,6 +26,7 @@ export const PROOF_SYSTEM_FILES = new Set([
   "scripts/proof/definitions.mjs",
   "scripts/proof/record.sh",
   "scripts/proof/record-mac.mjs",
+  "scripts/proof/record-mac.ts",
   "scripts/proof/pr.test.ts",
 ]);
 
