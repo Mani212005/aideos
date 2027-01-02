@@ -1,5 +1,5 @@
-# File Description: Record a demonstration in a fresh GitHub runner with no personal desktop or Studio.
-# Inputs and outputs: A demo script from the selected commit -> an unpublished MP4 artifact.
+# File Description: Record a demonstration in a fresh GitHub runner with no personal desktop or Studio, attesting the MP4 with GitHub build provenance so only recorder films count.
+# Inputs and outputs: A demo script from the selected commit -> an attested MP4 artifact.
 # Used by: Authors before opening a feature PR.
 name: Record proof
 on:
@@ -11,15 +11,17 @@ on:
         required: true
   push:
     branches-ignore: [main]
-    paths: [scripts/proof/pr.mjs, scripts/proof/definitions.mjs, scripts/proof/record.sh, scripts/proof/demo.sh, .github/workflows/record-proof.yml]
+    paths: [scripts/proof/pr.mjs, scripts/proof/scenario.mjs, scripts/proof/definitions.mjs, scripts/proof/record.sh, scripts/proof/demo.sh, .github/workflows/record-proof.yml]
 
 permissions:
   contents: read
+  id-token: write
+  attestations: write
 
 jobs:
   record:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -33,6 +35,12 @@ jobs:
         with:
           packages: ffmpeg xvfb xauth xterm xdotool fonts-dejavu-core
       - uses: ./.github/actions/install-dependencies
+      - name: Install OpenCode for real-model proof runs
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          curl -fsSL https://opencode.ai/install | bash -s -- --no-modify-path
+          sudo install -m 0755 "$HOME/.opencode/bin/opencode" /usr/local/bin/opencode
+          opencode --version
       - uses: ./.github/actions/build-native
         if: github.event_name == 'workflow_dispatch'
       - name: Capture the demo
@@ -41,6 +49,10 @@ jobs:
         run: |
           git diff --exit-code HEAD
           xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' bash scripts/proof/record.sh "$DEMO"
+      - name: Attest proof recording
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: proof.mp4
       - uses: actions/upload-artifact@v7
         with:
           name: proof-${{ github.sha }}

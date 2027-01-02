@@ -23,6 +23,7 @@ concurrency:
 
 permissions:
   contents: read
+  attestations: read
 
 env:
   CI: "true"
