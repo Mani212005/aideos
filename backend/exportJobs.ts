@@ -30,6 +30,8 @@ export interface ExportJobInput {
   deliver?: boolean;
   prepare?: (film: Film) => Promise<Film>;
   onMaster?: (master: MasterResult, film: Film) => string | void;
+  /** Runs ONLY after the export job finishes cleanly (never on failure or cancellation). */
+  onDone?: () => void;
   cleanup?: () => void;
 }
 
@@ -153,6 +155,16 @@ export function createExportJobs(deps: ExportJobDeps = {}) {
             if (notice) snapshot.notice = notice;
           },
           onState: (state) => {
+            if (state === "done") {
+              read(pending);
+              try {
+                input.onDone?.();
+              } catch {
+                /* Post-export cleanup must never spoil a finished export. */
+              }
+              snapshot.progress = 1;
+              snapshot.downloadUrl = input.downloadUrl;
+            }
             snapshot.status =
               state === "queued"
                 ? "preparing"
@@ -161,11 +173,6 @@ export function createExportJobs(deps: ExportJobDeps = {}) {
                   : state;
             if (["done", "failed", "cancelled"].includes(state))
               snapshot.finishedAt = Date.now();
-            if (state === "done") {
-              read(pending);
-              snapshot.progress = 1;
-              snapshot.downloadUrl = input.downloadUrl;
-            }
           },
         },
       );

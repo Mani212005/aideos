@@ -14,7 +14,7 @@ import { type BoothChild } from "../audio/voiceBooth/childRun";
 import { followVoiceStatus, getReadyToFollow, hearVoice, stopFollowing } from "../audio/voiceBooth/followVoice";
 import { recogniseInBackground, setRecognitionAside } from "../audio/voiceBooth/takeWords";
 import { allLinesToRecord, shortLines } from "../audio/voiceBooth/filmLines";
-import { pendingRawTake } from "../audio/voiceBooth/recordedTakes";
+import { pendingRawTake, shapeTakes } from "../audio/voiceBooth/recordedTakes";
 import { VoiceBoothNarrationNotFoundError, cleanFilmNarration, cleaningNow, processSavedVoiceBoothTake, processVoiceBoothTake, restoreRestart, saveVoiceBoothTake, takeFolder } from "../audio/voiceBooth/cleanTake";
 import { VoiceBoothTakeNotFoundError, attachVoiceBoothTake, hearTake, whatWasSaid } from "../audio/voiceBooth/attachTake";
 import { TAKE_ID } from "../audio/voiceBooth/boothTypes";
@@ -105,6 +105,8 @@ export function handleVoiceBoothRoute(
       shortLines: shortLines(pkgDir),
       rawTake: pendingRawTake(pkgDir, filmId, "long"),
       shortRawTake: pendingRawTake(pkgDir, filmId, "short"),
+      takes: shapeTakes(pkgDir, filmId, "long"),
+      shortTakes: shapeTakes(pkgDir, filmId, "short"),
     });
     return true;
   }

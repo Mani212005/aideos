@@ -8,6 +8,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { ensureEndCardVoice } from "../../endCard/voice";
+import { pruneUnusedTakesAfterExport } from "../../audio/voiceBooth/pruneTakes";
+import { isRecordingFilm } from "../../preview/voiceBoothRoutes";
 import { createExportJobs } from "../../exportJobs";
 import { testSwimRunner } from "../../filmCheck/testSwimRunner";
 import { acceptanceCheck, acceptanceCheckForFilm, hashFileOrNull } from "../../filmAcceptance/store";
@@ -90,6 +92,12 @@ export function startStudioExport(
       writeDescriptionCredits(rendersDir, [renderedFilm]);
       if (master.status === 'skipped') endCardNotice = [endCardNotice, `Master skipped: ${master.reason}`].filter(Boolean).join('; ');
       return endCardNotice;
+    },
+    onDone: () => {
+      pruneUnusedTakesAfterExport(path.join(videosDir, postedFilm.id), outFormat === 'reel' ? 'short' : 'long', {
+        filmId: postedFilm.id,
+        isRecording: isRecordingFilm,
+      });
     },
   });
 }

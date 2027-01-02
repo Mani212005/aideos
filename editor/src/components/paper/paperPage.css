@@ -520,6 +520,71 @@
 }
 
 /* Take review bar (replaces footer content inside the same 84px height) */
+.pp-takes-tray {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 10px);
+  transform: translateX(-50%);
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 24px);
+  padding: 5px;
+  border-radius: 12px;
+  border: var(--pp-hair);
+  background: color-mix(in srgb, var(--nb-paper) 92%, var(--nb-paper-2));
+  box-shadow:
+    0 2px 8px color-mix(in srgb, var(--nb-ink) 8%, transparent),
+    0 8px 24px color-mix(in srgb, var(--nb-ink) 8%, transparent);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.pp-takes-tray::-webkit-scrollbar {
+  display: none;
+}
+
+.pp-take-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--nb-ink-soft);
+  font-size: 12.5px;
+  font-weight: 520;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.pp-take-pill:hover {
+  background: var(--nb-sunken);
+  color: var(--nb-ink);
+}
+
+.pp-take-pill.is-selected {
+  border-color: var(--nb-select);
+  background: var(--nb-select-tint);
+  color: var(--nb-ink);
+  font-weight: 600;
+}
+
+.pp-take-pill-meta {
+  font-size: 11.5px;
+  color: var(--pp-quiet);
+  font-variant-numeric: tabular-nums;
+}
+
+.pp-take-pill.is-selected .pp-take-pill-meta {
+  color: var(--nb-ink-soft);
+}
+
 .pp-take {
   grid-column: 1 / -1;
   width: 100%;
