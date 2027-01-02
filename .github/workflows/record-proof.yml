@@ -1,6 +1,6 @@
-# File Description: Record a demonstration in a fresh GitHub runner with no personal desktop or Studio.
-# Inputs and outputs: A demo script from the selected commit -> an unpublished MP4 artifact.
-# Used by: Authors before opening a feature PR.
+# File Description: Record a demonstration in a fresh GitHub runner with no personal desktop or Studio, attesting the MP4 in a separate job so demo code never holds signing tokens.
+# Inputs and outputs: A demo script from the selected commit -> an attested MP4 artifact.
+# Used by: Authors who choose to record on the GitHub runner.
 name: Record proof
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ on:
         required: true
   push:
     branches-ignore: [main]
-    paths: [scripts/proof/pr.mjs, scripts/proof/definitions.mjs, scripts/proof/record.sh, scripts/proof/demo.sh, .github/workflows/record-proof.yml]
+    paths: [scripts/proof/pr.mjs, scripts/proof/scenario.mjs, scripts/proof/definitions.mjs, scripts/proof/record.sh, scripts/proof/record-mac.mjs, scripts/proof/record-mac.ts, scripts/proof/demo.sh, .github/workflows/record-proof.yml]
 
 permissions:
   contents: read
@@ -19,7 +19,9 @@ permissions:
 jobs:
   record:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -47,3 +49,21 @@ jobs:
           path: proof.mp4
           if-no-files-found: error
           retention-days: 3
+
+  attest:
+    needs: record
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: proof-${{ github.sha }}
+          path: out
+      - name: Attest proof recording
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: out/proof.mp4
