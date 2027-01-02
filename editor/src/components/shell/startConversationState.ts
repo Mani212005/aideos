@@ -535,6 +535,9 @@ export function buildStartSubmission(
   const primaryFormat: StartShape = formats.includes("wide") ? "wide" : "tall";
   const primaryVoice: StartVoice = state.answers[primaryFormat === "tall" ? "voice_tall" : "voice_wide"] ?? "own";
   const visionVoice: VoiceAnswer = VOICE_TO_VISION[primaryVoice];
+  const shortVoiceValue: StartVoice | undefined = two ? state.answers.voice_tall ?? primaryVoice : undefined;
+  const shortVisionVoice: VoiceAnswer | undefined =
+    shortVoiceValue && VOICE_TO_VISION[shortVoiceValue] !== visionVoice ? VOICE_TO_VISION[shortVoiceValue] : undefined;
   const storyboardMode: StartMode = state.answers.mode ?? "show";
 
   const extraParts: string[] = [];
@@ -557,6 +560,7 @@ export function buildStartSubmission(
   const vision: VisionAnswers = {
     channel: channelSlug,
     voice: visionVoice,
+    ...(shortVisionVoice ? { shortVoice: shortVisionVoice } : {}),
     shape: shapeText,
     style: styleText,
     audience: state.guess.who.trim() || YOU_DECIDE,
@@ -579,7 +583,8 @@ export function buildStartSubmission(
   wishLines.push(`Look: ${lookOption?.label ?? "Cinematic 3D"}.`);
   wishLines.push(storyboardMode === "auto" ? "Mode: Auto, run to the end and wait at Export." : "Mode: Show me the storyboard once before drawing.");
 
-  const scriptAccepted = state.script && storyboardMode === "auto" && visionVoice === "no-voice";
+  // A pasted finished script in Auto mode never stops for script approval: computer voice is synthesized automatically, and own-voice stops only for recording.
+  const scriptAccepted = state.script && storyboardMode === "auto";
 
   return {
     vision,

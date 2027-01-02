@@ -11,6 +11,7 @@ import type { Seat, Team } from "../../../../backend/team/types";
 import type { Film } from "../../../../src/dl/schema";
 import { MAX_ANSWER_CHARS, NO_CHANNEL } from "../../../../src/vision";
 import { startFilm } from "../../state/startFilm";
+import { followVoiceOnDevice, readFollowStatus } from "../../utils/followVoice";
 import { Goldfish } from "../Goldfish";
 import { TeamButton, type Who } from "../team/TeamButton";
 import { Note, Spinner } from "../ui";
@@ -49,29 +50,6 @@ import {
   type StartVoice,
 } from "./startConversationState";
 import "./startConversation.css";
-
-interface BrowserSpeechRecognition {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onresult: ((ev: { results: ArrayLike<{ 0?: { transcript?: string }; isFinal?: boolean }> }) => void) | null;
-  onerror: ((ev: { error?: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
-
-type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
-
-// Returns the browser SpeechRecognition constructor when supported (same API Studio already uses in Voice Booth).
-function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
-  if (typeof window === "undefined") return null;
-  const win = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionCtor;
-    webkitSpeechRecognition?: SpeechRecognitionCtor;
-  };
-  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
-}
 
 export interface StartConversationResultOptions {
   scriptAccepted?: boolean;
@@ -158,14 +136,29 @@ export function StartConversation({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
+  const [followAvailable, setFollowAvailable] = useState(false);
 
-  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const stopFollowRef = useRef<(() => void) | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const heardTextRef = useRef("");
   const frontRef = useRef<HTMLElement | null>(null);
-  const speechSupported = useMemo(() => getSpeechRecognitionCtor() !== null, []);
 
   // Move focus out of the hidden StartBox textarea into the conversation so keyboard shortcuts (1-4) work immediately.
   useEffect(() => {
     frontRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  // Show the microphone only when Studio's own on-device recognizer is available (no cloud browser speech fallback).
+  useEffect(() => {
+    let active = true;
+    const hasMicApi = typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
+    if (!hasMicApi) return;
+    void readFollowStatus().then((status) => {
+      if (active) setFollowAvailable(status.available === true);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
   const shownWho: Who = who === "team" && teamPicked ? "team" : "alone";
 
@@ -202,13 +195,23 @@ export function StartConversation({
     };
   }, [initialText]);
 
-  // Stop speech recognition if the component unmounts.
+  // Stops the on-device recognizer and releases the microphone stream cleanly.
+  const stopOnDeviceListening = useCallback(() => {
+    stopFollowRef.current?.();
+    stopFollowRef.current = null;
+    if (micStreamRef.current) {
+      for (const track of micStreamRef.current.getTracks()) track.stop();
+      micStreamRef.current = null;
+    }
+    setListening(false);
+  }, []);
+
+  // Stop on-device listening if the component unmounts.
   useEffect(() => {
     return () => {
-      recognitionRef.current?.stop();
-      recognitionRef.current = null;
+      stopOnDeviceListening();
     };
-  }, []);
+  }, [stopOnDeviceListening]);
 
   const allSteps = useMemo(() => stepsFor(state, channels), [state, channels]);
   const currentStep = useMemo(() => nextStep(state, channels), [state, channels]);
@@ -405,48 +408,46 @@ export function StartConversation({
     [channels, currentStep],
   );
 
-  // Toggles real browser speech recognition when supported.
-  const toggleSpeech = useCallback(() => {
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) return;
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setListening(false);
+  // Toggles Studio's on-device speech recognizer (/api/voice-booth/follow); no audio leaves this computer.
+  const toggleSpeech = useCallback(async () => {
+    if (!followAvailable) return;
+    if (listening) {
+      const heard = heardTextRef.current.trim();
+      heardTextRef.current = "";
+      stopOnDeviceListening();
+      if (heard) submitSayText(heard);
       return;
     }
     try {
-      const rec = new Ctor();
-      rec.continuous = false;
-      rec.interimResults = true;
-      rec.lang = "en-US";
-      let latest = "";
-      rec.onresult = (ev) => {
-        let transcript = "";
-        for (let i = 0; i < ev.results.length; i++) {
-          const piece = ev.results[i]?.[0]?.transcript;
-          if (piece) transcript += piece;
-        }
-        latest = transcript.trim();
-        setSayText(latest);
-        setLiveChars((n) => n + 3);
-      };
-      rec.onerror = () => {
-        setListening(false);
-        recognitionRef.current = null;
-      };
-      rec.onend = () => {
-        setListening(false);
-        recognitionRef.current = null;
-        if (latest) submitSayText(latest);
-      };
-      recognitionRef.current = rec;
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      micStreamRef.current = stream;
+      heardTextRef.current = "";
       setListening(true);
-      rec.start();
-    } catch {
-      setListening(false);
-      recognitionRef.current = null;
+      stopFollowRef.current = followVoiceOnDevice(
+        stream,
+        () => {
+          setListening(true);
+        },
+        (words) => {
+          const clean = words.trim();
+          if (!clean) return;
+          heardTextRef.current = clean;
+          setSayText(clean);
+          setLiveChars((n) => n + 3);
+        },
+        (reason) => {
+          stopOnDeviceListening();
+          setState((prev) => ({ ...prev, note: reason }));
+        },
+      );
+    } catch (err) {
+      stopOnDeviceListening();
+      setState((prev) => ({
+        ...prev,
+        note: err instanceof Error ? err.message : "Could not open the microphone.",
+      }));
     }
-  }, [listening, submitSayText]);
+  }, [followAvailable, listening, stopOnDeviceListening, submitSayText]);
 
   // Number keys 1-4 select cards on card-based steps when not typing in an input.
   useEffect(() => {
@@ -491,9 +492,10 @@ export function StartConversation({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [channels, currentStep, pickChannel, pickLook, pickMode, pickSingleVoice, toggleShape]);
 
-  // Hands all collected answers over to /api/projects/new and the film worker.
+  // Hands all collected answers over to /api/projects/new and starts work for both one-model and team setups.
   const handleMakeFilm = useCallback(async () => {
     if (submitting) return;
+    stopOnDeviceListening();
     setSubmitting(true);
     setError(null);
     try {
@@ -501,7 +503,7 @@ export function StartConversation({
       const created = await startFilm(state.text, submission.vision, filmIds, storyboardFiles, {
         storyboardMode: submission.storyboardMode,
       });
-      await onStarted(created, agent && who === "team" ? submission.teamWish : null, "story", {
+      await onStarted(created, agent ? submission.teamWish : null, "story", {
         scriptAccepted: submission.scriptAccepted,
         storyboardMode: submission.storyboardMode,
         isPastedScript: submission.isPastedScript,
@@ -511,7 +513,7 @@ export function StartConversation({
     } finally {
       setSubmitting(false);
     }
-  }, [agent, channels, filmIds, onStarted, state, storyboardFiles, submitting, who]);
+  }, [agent, channels, filmIds, onStarted, state, stopOnDeviceListening, storyboardFiles, submitting]);
 
   const dockFormats = state.formats;
   const liveTick = Math.floor(liveChars / 9);
@@ -1068,15 +1070,15 @@ export function StartConversation({
                 setLiveChars((n) => n + 1);
               }}
             />
-            {speechSupported ? (
+            {followAvailable ? (
               <button
                 type="button"
                 className={`sc-spk${listening ? " is-live" : ""}`}
                 aria-label={listening ? "Stop listening" : "Speak"}
-                title={listening ? "Stop listening" : "Speak"}
+                title={listening ? "Stop listening" : "Speak on this computer"}
                 aria-pressed={listening}
                 data-testid="start-speak-btn"
-                onClick={toggleSpeech}
+                onClick={() => void toggleSpeech()}
               >
                 <Mic className="h-4 w-4" aria-hidden="true" />
               </button>

@@ -22,7 +22,7 @@ import { speaking } from "../studioChat/speaking";
 import { interruptStoryboardDraw } from "../storyboard/storyboardStore";
 import { listVideoPackages, resolvePackageDir } from "../videoPackageLoader";
 import { jobPrompt } from "./jobPrompt";
-import { TeamRunner, type SeatRefusal } from "./teamRunner";
+import { TeamRunner, type SeatRefusal, type TeamRunnerDeps } from "./teamRunner";
 import { TeamStore } from "./teamStore";
 import type { Seat } from "./types";
 
@@ -31,6 +31,12 @@ const CHECKERS: AgentId[] = ["agy", "claude", "codex"];
 
 let store: TeamStore | null = null;
 let runner: TeamRunner | null = null;
+let autoVoiceSynthesizer: TeamRunnerDeps["synthesizeVoice"];
+
+/** Registers the Studio server's voice synthesizer so Auto + pasted script can make computer voices without a circular import. */
+export function setAutoVoiceSynthesizer(fn: TeamRunnerDeps["synthesizeVoice"]): void {
+  autoVoiceSynthesizer = fn;
+}
 
 /** The Studio server's team store: until the owner chooses a team, the model they picked does every job of a film. */
 export function teamStore(): TeamStore {
@@ -87,6 +93,9 @@ export function teamRunner(): TeamRunner {
     busyWith,
     prompt: jobPrompt,
     checkFilm,
+    synthesizeVoice: async (film, shape, voice) => {
+      if (autoVoiceSynthesizer) await autoVoiceSynthesizer(film, shape, voice);
+    },
     roomShort: (film, format) => lastCheckWaitsSentence(filmSeconds(film, format)),
   });
   return runner;

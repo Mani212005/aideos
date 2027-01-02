@@ -211,9 +211,21 @@ test("real /api/vision/channels and /api/projects/new carry every start-page ans
   const showFilm = readPackageFilm("compass-show");
   assert.equal(showFilm?.production?.formats, undefined, "both shapes should leave formats open for both");
   assert.equal(showFilm?.production?.narrator, "cloned");
+  assert.equal(showFilm?.production?.shortNarrator, "owner");
   const showContext = filmContextText("compass-show");
   assert.match(showContext, /Dark glass/);
   assert.match(showContext, /Short \(9:16\): as long as the pasted script, I record it/);
   assert.match(showContext, /Wide film \(16:9\): as long as the pasted script, My cloned voice/);
   assert.match(showContext, /keep every spoken word exactly as written/);
+});
+
+test("start conversation microphone uses Studio on-device recognizer only and never falls back to browser SpeechRecognition", () => {
+  const src = fs.readFileSync(
+    path.join(process.cwd(), "editor", "src", "components", "shell", "StartConversation.tsx"),
+    "utf8",
+  );
+  assert.match(src, /followVoiceOnDevice/);
+  assert.match(src, /readFollowStatus/);
+  assert.match(src, /followAvailable \?/);
+  assert.doesNotMatch(src, /SpeechRecognition|webkitSpeechRecognition/);
 });

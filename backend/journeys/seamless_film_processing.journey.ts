@@ -166,36 +166,30 @@ journey("Seamless Film Flow: Use take auto-starts team with zero toasts, plain c
     await page.goto(`${server.url}#films`);
     await page.waitFor(`document.querySelector('[data-testid="films-home"]')`, "Films home");
 
-    // 1. Start a new film with own voice in One-agent mode so it opens on Script.
-    await page.focus("#start-story");
-    await page.typeText(LINES.join("\n\n"));
-    await page.eval(`document.querySelector('[data-testid="team-button"]')?.click()`);
-    await page.waitFor(`document.querySelector('[data-testid="fish-tank"]')`, "Fish tank");
-    await page.eval(`[...document.querySelectorAll('[data-testid="fish-tank"] button')].find((b) => b.textContent?.includes("One agent"))?.click()`);
-    await page.key("Escape");
-    await page.waitFor(`!document.querySelector('[data-testid="fish-tank"]')`, "Fish tank closed");
-    await page.clickButton("Start", { exact: true });
-    await page.waitFor(`document.querySelector('[data-testid="start-conversation"]')`, "Start conversation");
-    await page.eval(`document.querySelector('[data-testid="start-shape-wide"]')?.click()`);
-    await page.eval(`document.querySelector('[data-testid="start-continue-btn"]')?.click()`);
-    await page.waitFor(`document.querySelector('[data-testid="start-take-time-btn"]')`, "Length wheel");
-    await page.eval(`document.querySelector('[data-testid="start-take-time-btn"]')?.click()`);
-    await page.waitFor(`document.querySelector('[data-testid="start-voice-own"]')`, "Voice choices");
-    await page.eval(`document.querySelector('[data-testid="start-voice-own"]')?.click()`);
-    await page.waitFor(`document.querySelector('[data-testid="start-channel-none"]')`, "Channel choices");
-    await page.eval(`document.querySelector('[data-testid="start-channel-none"]')?.click()`);
-    await page.waitFor(`document.querySelector('[data-testid="start-look-cine"]')`, "Look choices");
-    await page.eval(`document.querySelector('[data-testid="start-look-cine"]')?.click()`);
-    await page.waitFor(`document.querySelector('[data-testid="start-guess-ok-btn"]')`, "Defaults card");
-    await page.eval(`document.querySelector('[data-testid="start-guess-ok-btn"]')?.click()`);
-    await page.waitFor(`document.querySelector('[data-testid="start-mode-show"]')`, "Mode choices");
-    await page.eval(`document.querySelector('[data-testid="start-mode-show"]')?.click()`);
-    await page.waitFor(`document.querySelector('[data-testid="start-make-film-btn"]')`, "Order card");
-    await page.eval(`document.querySelector('[data-testid="start-make-film-btn"]')?.click()`);
+    // 1. Create a new own-voice film with no running team yet and open it on Script so step 2 tests Use auto-starting a fresh team.
+    const createRes = await fetch(`${server.url}api/projects/new`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "The harbor is quiet before",
+        id: "harbor-quiet",
+        script: LINES.join("\n\n"),
+        autoCompile: true,
+        vision: {
+          channel: "none",
+          voice: "own-recording",
+          shapes: ["long"],
+          shape: "Wide film (16:9)",
+          style: "Cinematic 3D",
+        },
+      }),
+    });
+    assert.equal(createRes.status, 200, "expected /api/projects/new to create the own-voice film");
+    const created = (await createRes.json()) as { film?: { id: string } };
+    const filmId = created.film?.id ?? "";
+    assert.ok(filmId, "expected created film id");
+    await page.goto(`${server.url}?film=${encodeURIComponent(filmId)}#script`);
     await page.waitFor(`document.querySelector('[data-testid="paper-page"]')`, "Paper page");
-
-    const filmId = await page.eval<string>(`localStorage.getItem("aideos_active_film_id")`);
-    assert.ok(filmId, "expected active film id");
     const pkgDir = path.join(videosDir, filmId);
     const takeId = "long-20261230T120000Z-abc123";
     const { metrics } = seedSilentTake(pkgDir, takeId);

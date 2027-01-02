@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { NO_CHANNEL, VISION_QUESTIONS, VOICE_ANSWERS, YOU_DECIDE, parseVisionAnswers, questionList, visionAnswersSchema, type VisionAnswers } from "../../src/vision";
+import { NO_CHANNEL, VISION_QUESTIONS, VOICE_ANSWERS, YOU_DECIDE, parseVisionAnswers, questionList, visionAnswersSchema, voiceForShape, type VisionAnswers } from "../../src/vision";
 import { listChannelProfiles } from "../channels/store";
 import { writeJsonAtomic } from "../fsAtomic";
 import { errorMessage, isFileNotFound } from "../fsErrors";
@@ -88,15 +88,17 @@ export interface VoiceRequest {
   named: Speaker;
   fromChannel: Speaker;
   silent: boolean;
+  /** Which shape this run is speaking ("long" by default, "reel" for the tall Short). */
+  shape?: "long" | "reel";
 }
 
 // Returns the voice that fits the owner's answer, or refuses a run that would use another one.
-export function voiceForVision(vision: FilmVision | undefined, { named, fromChannel, silent }: VoiceRequest): Speaker & { notice?: string } {
+export function voiceForVision(vision: FilmVision | undefined, { named, fromChannel, silent, shape = "long" }: VoiceRequest): Speaker & { notice?: string } {
   const refuse = (problem: string) => new ProductionError("intake", `The owner's answer about the voice does not fit this run: ${problem} If the owner changed their mind, save it: aideos vision ${vision?.film} --voice <answer>.`);
   // The channel's voice belongs to the channel's synthesizer.
   const speaker = (backend = named.backend ?? fromChannel.backend): Speaker =>
     ({ backend, voice: named.voice ?? (backend === fromChannel.backend ? fromChannel.voice : undefined) });
-  const wanted = vision?.answers.voice;
+  const wanted = voiceForShape(vision?.answers, shape);
   if (!wanted) return speaker();
   if (silent !== (wanted === "no-voice")) {
     throw refuse(silent

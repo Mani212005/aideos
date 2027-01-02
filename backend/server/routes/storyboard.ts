@@ -66,12 +66,22 @@ function sendStoryboardError(deps: StoryboardRouteDeps, res: ServerResponse, err
 // Inspects the live Studio runners to tell whether anything is truly drawing this film's storyboard right now.
 function liveFilmWorkActivity(filmId: string, format: StoryboardFormat): StoryboardActivity {
   const status = agentRunner().status();
-  const chatMessages = readConversation(filmId).messages;
+  let chatMessages: ReturnType<typeof readConversation>["messages"];
+  try {
+    chatMessages = readConversation(filmId).messages;
+  } catch {
+    return { live: false, working: false };
+  }
   const chatWorking =
     status.running?.filmId === filmId ||
     (status.queued > 0 && chatMessages.some((m) => m.state === "waiting" || m.state === "working"));
 
-  const teamWork = teamRunner().list(filmId);
+  let teamWork: ReturnType<TeamRunner["list"]>;
+  try {
+    teamWork = teamRunner().list(filmId);
+  } catch {
+    teamWork = [];
+  }
   const matchingTeam = teamWork.filter((w) => {
     const ownerLead = w.by ? teamWork.find((other) => other.id === w.by) : w;
     const shape = resolveStoryboardFormat(filmId, ownerLead?.makes ?? w.makes, ownerLead?.what ?? w.what);
