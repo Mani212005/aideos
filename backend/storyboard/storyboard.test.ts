@@ -52,6 +52,8 @@ import {
   formatOrderRanges,
   missingStoryboardOrders,
   plainStoryboardError,
+  STORYBOARD_STALL_NOTICE_MS,
+  storyboardStallNotice,
   styleReferenceFrameId,
 } from "../../src/storyboard/storyboardSlots";
 import type { StoryboardFrame, StoryboardPlannedScene, StoryboardState } from "../../src/storyboard/storyboardTypes";
@@ -907,6 +909,53 @@ test("buildStoryboardSlots property: never duplicates numbers, places empty slot
     plainStoryboardError("The Studio was restarted while the storyboard was drawing."),
     "The Studio closed before drawing finished.",
   );
+
+  // Stall notice appears plainly after 90s without drawing progress and disappears when not working.
+  const baseMs = Date.parse("2027-01-02T10:00:00.000Z");
+  assert.equal(
+    storyboardStallNotice({
+      state: "drawing",
+      working: true,
+      updatedAt: "2027-01-02T10:00:00.000Z",
+      nowMs: baseMs + STORYBOARD_STALL_NOTICE_MS - 1000,
+      safeCount: 0,
+      totalPlanned: 16,
+    }),
+    null,
+  );
+  assert.match(
+    storyboardStallNotice({
+      state: "drawing",
+      working: true,
+      updatedAt: "2027-01-02T10:00:00.000Z",
+      nowMs: baseMs + 180_000,
+      safeCount: 0,
+      totalPlanned: 16,
+    })!,
+    /has not drawn a picture yet \(quiet for 3 minutes\).*press Stop/i,
+  );
+  assert.match(
+    storyboardStallNotice({
+      state: "drawing",
+      working: true,
+      updatedAt: "2027-01-02T10:00:00.000Z",
+      nowMs: baseMs + 125_000,
+      safeCount: 4,
+      totalPlanned: 16,
+    })!,
+    /No new picture has arrived for 2 minutes\. 4 of 16 pictures are safe\./,
+  );
+  assert.equal(
+    storyboardStallNotice({
+      state: "failed",
+      working: false,
+      updatedAt: "2027-01-02T10:00:00.000Z",
+      nowMs: baseMs + 300_000,
+      safeCount: 4,
+      totalPlanned: 16,
+    }),
+    null,
+  );
 });
 
 test("Dead drawing work settles cleanly, retry draws only missing scenes, and owner pictures never start or replace a storyboard", async (t) => {
@@ -1028,6 +1077,91 @@ test("Dead drawing work settles cleanly, retry draws only missing scenes, and ow
     );
     assert.match(promptWithRef, /never start or replace a storyboard/i);
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("storyboardChanged queues revise/approve while solo worker is still finishing its turn after aideos_finish_storyboard", async (t) => {
+  const slug = "sb-revise-race";
+  const dir = makeFilmDir(slug, { gated: true, voiceOff: true, withVoice: false });
+  let releaseClosingWords!: () => void;
+  const holdClosingWords = new Promise<void>((resolve) => {
+    releaseClosingWords = resolve;
+  });
+  let turnCount = 0;
+  let sawReviseInSecondTurn = false;
+  const desk = await teamDesk(t, slug, {
+    runSeat: async ({ prompt }) => {
+      turnCount += 1;
+      if (turnCount === 1) {
+        // Solo worker draws 2 frames and calls finishStoryboardDraw, then pauses before returning its closing summary.
+        await writeStoryboardFrame(slug, "long", {
+          id: "f1",
+          order: 1,
+          source: "drawn",
+          svg: wideSvg("First 1"),
+          scriptLine: "Opening hook on the sunlit table.",
+          fromSec: 0,
+          toSec: 3,
+          plannedCount: 2,
+        });
+        await writeStoryboardFrame(slug, "long", {
+          id: "f2",
+          order: 2,
+          source: "drawn",
+          svg: wideSvg("First 2"),
+          scriptLine: "A close look at the gears turning inside.",
+          fromSec: 3,
+          toSec: 7,
+          plannedCount: 2,
+        });
+        finishStoryboardDraw(slug, "long");
+        await holdClosingWords;
+        return { ok: true, output: "Storyboard is ready for review.", cancelled: false, stop: "end_turn", exitCode: 0 };
+      }
+      // Second turn in the same session MUST receive the queued revision note and redraw ONLY f2.
+      sawReviseInSecondTurn = /redraw only those exact picture ids \(f2\)/i.test(prompt);
+      await writeStoryboardFrame(slug, "long", {
+        id: "f2",
+        order: 2,
+        source: "drawn",
+        svg: wideSvg("Redrawn 2", "#2e8fd6"),
+        scriptLine: "A close look at the gears turning inside.",
+        fromSec: 3,
+        toSec: 7,
+        plannedCount: 2,
+      });
+      finishStoryboardDraw(slug, "long");
+      return { ok: true, output: "Redrew f2 only.", cancelled: false, stop: "end_turn", exitCode: 0 };
+    },
+  }, { solo: true });
+  try {
+    await desk.runner.start(slug, "orchestrator", "Make the wide film.", undefined, { scriptAccepted: true });
+    // Wait until turn 1 has written review state while still in "working" state.
+    const deadline = Date.now() + 5000;
+    while (readStoryboard(slug, "long")?.state !== "review" && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.equal(readStoryboard(slug, "long")?.state, "review");
+
+    // Owner comments on f2 and clicks "Change 1 picture" BEFORE turn 1 finishes streaming its closing words!
+    setStoryboardComment(slug, "long", "f2", "Make the gears larger", { x: 50, y: 50 });
+    const { commented } = requestStoryboardRevision(slug, "long");
+    const changed = await desk.runner.storyboardChanged(slug, "long", "revising", commented);
+    assert.equal(changed.teamResumed, true, "revising while worker is still wrapping up must queue onto the open worker");
+
+    // Now turn 1 finishes its closing words -> must immediately run turn 2 to redraw f2 instead of dying!
+    releaseClosingWords();
+    await desk.runner.whenIdle();
+
+    assert.equal(turnCount, 2, "worker must run a second turn for the queued revision");
+    assert.equal(sawReviseInSecondTurn, true, "second turn must receive the revision instructions");
+    const finalDoc = readStoryboard(slug, "long")!;
+    assert.equal(finalDoc.state, "review", "revision must complete in review state, never failed");
+    assert.equal(finalDoc.round, 2);
+  } finally {
+    releaseClosingWords();
+    desk.runner.stopAll(slug);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
