@@ -53,8 +53,8 @@ export function useStudioShortcuts({
         if (!e.shiftKey && !e.repeat) askUndo();
         return;
       }
-      // An open window has the other keys for itself.
-      if (target?.closest?.('[role="dialog"]')) return;
+      // An open window or the conversational start page has the navigation keys for itself.
+      if (target?.closest?.('[role="dialog"]') || document.querySelector('[data-testid="start-conversation"]')) return;
       if (e.key === "]" || e.key === "[") {
         e.preventDefault();
         const idx = STAGES.findIndex((s) => s === stage);

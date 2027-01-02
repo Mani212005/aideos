@@ -76,7 +76,7 @@ export function jobPrompt(film: string, work: Work): string {
     const soloAcceptedRule = work.scriptAccepted
       ? sb.required && sb.needs !== "ready"
         ? `\n- The owner has already approved the script and voice. Keep their spoken words in script.md exactly as written. Do not rewrite the script or ask for script approval again.${shapeRule} First draw the storyboard for format "${shape}", then end your turn so the owner can review it.`
-        : `\n- The owner has already approved the script and voice. Keep their spoken words in script.md exactly as written. Do not rewrite the script or ask for script approval again.${shapeRule} Go straight to pictures, movement, and a full check before ending so the film is checked before the owner watches or exports.`
+        : `\n- The owner has already approved the script and voice. Keep their spoken words in script.md exactly as written. Do not rewrite the script or ask for script approval again.${shapeRule} Auto mode skips the storyboard: do not call storyboard tools. Go straight to pictures, movement, and a full check before ending so the film is checked before the owner watches or exports.`
       : "";
     return `You are the one model making the film "${title}" (film id: ${film}) in the AIDeos Studio.
 

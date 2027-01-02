@@ -120,6 +120,9 @@ export function settleFilm(
   const hasCard = brand?.endCard && (brand.endCard.handle || Object.keys(brand.endCard).some(key => key !== "handle"));
   const channelCadence = profile?.visual.cadence;
   const fallbackCadence = channelCadence && canApplyFallbackCadence(channelCadence, options?.manifestFps) ? channelCadence : undefined;
+  const shortVoiceDiffers = Boolean(answers.shortVoice && answers.shortVoice !== answers.voice);
+  const shortNarrator = shortVoiceDiffers && answers.shortVoice ? NARRATORS[answers.shortVoice] : undefined;
+  const shortVoice = shortVoiceDiffers ? (answers.shortVoice === "no-voice" ? ("off" as const) : ("on" as const)) : undefined;
   return {
     controls: {
       ...UNFORCED,
@@ -130,6 +133,8 @@ export function settleFilm(
       ...settings,
       ...(brand?.look === "cinematic-3d" ? { direction: "canvas", chapterRail: asked?.chapterRail ?? "off" } as const : {}),
       narrator: NARRATORS[answers.voice],
+      ...(shortNarrator ? { shortNarrator } : {}),
+      ...(shortVoice ? { shortVoice } : {}),
     },
     notes,
   };

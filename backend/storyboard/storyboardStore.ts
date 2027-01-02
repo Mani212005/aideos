@@ -148,6 +148,16 @@ export function enableStoryboardGate(filmId: string): void {
   });
 }
 
+/** Marks a newly started film in Auto mode so it runs past the storyboard stop straight to Export. */
+export function disableStoryboardGate(filmId: string): void {
+  if (!isSafeId(filmId)) throw new StoryboardRefusal(400, `"${filmId}" is not a valid film id.`);
+  writeJsonAtomic(gateFile(filmId), {
+    version: 1,
+    enabled: false,
+    createdAt: new Date().toISOString(),
+  });
+}
+
 /** True only for films started after this feature that are not raw-clip films. */
 export function hasStoryboardGate(filmId: string): boolean {
   if (!isSafeId(filmId)) return false;

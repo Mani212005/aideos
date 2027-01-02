@@ -165,6 +165,8 @@ export interface ChatMessage {
   /** The parts of the film where its change met an edit of the owner, who was asked which version they want. */
   clashes?: string[];
   change?: ChatChange;
+  /** True when this message only undid an earlier agent change (so it has no new change card of its own, yet did change the film back). */
+  undid?: true;
   spoken?: SpokenProposal;
   /** A script shown without being written, which the owner can put in with a button. */
   offered?: ScriptOffer;

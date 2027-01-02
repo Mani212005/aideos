@@ -6,7 +6,7 @@
 
 import { StringDecoder } from "node:string_decoder";
 import { agentCommand } from "./agents";
-import type { AgentDriver, RunEvent, RunOutcome } from "./driver";
+import type { AgentDriver, RunEvent, RunOutcome, RunTokens } from "./driver";
 import { execOnce } from "./oneShotDriver";
 import { isToolResultError } from "./toolResultError";
 
@@ -22,6 +22,11 @@ interface StreamLine {
   session_id?: string;
   is_error?: boolean;
   result?: string;
+  usage?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    cache_read_input_tokens?: number;
+  };
   event?: { type?: string; delta?: { type?: string; text?: string; thinking?: string } };
   message?: {
     content?: Array<{
@@ -55,6 +60,16 @@ function extractToolOutput(content: unknown): string | undefined {
     return parts.join("\n").trim().slice(0, TOOL_OUTPUT_KEEP) || undefined;
   }
   return undefined;
+}
+
+// Extracts reported token counts from Claude's result line when present.
+function extractClaudeTokens(usage: StreamLine["usage"]): RunTokens | undefined {
+  if (!usage) return undefined;
+  const tokens: RunTokens = {};
+  if (typeof usage.input_tokens === "number") tokens.inputTokens = usage.input_tokens;
+  if (typeof usage.output_tokens === "number") tokens.outputTokens = usage.output_tokens;
+  if (typeof usage.cache_read_input_tokens === "number") tokens.cachedTokens = usage.cache_read_input_tokens;
+  return Object.keys(tokens).length > 0 ? tokens : undefined;
 }
 
 /** Drives Claude Code for the film chat. */
@@ -114,7 +129,16 @@ export const claudeChatDriver: AgentDriver = {
     const instead = [...plain, ran.timedOut ? ran.output.split("\n").pop() : ran.stderr.trim()].filter(Boolean).join("\n");
     const errorText = ok || cancelled ? undefined : final?.is_error ? (final.result ?? ran.stderr) : ran.stderr;
     const lost = session && errorText && /no conversation found/i.test(errorText);
-    return { ...(lost ? { sessionLost: true } : {}), ok, stop: cancelled ? "cancelled" : ran.timedOut ? "timeout" : ok ? "end_turn" : "error", exitCode: ran.code, output: final?.result ?? (ok ? "" : instead), ...(errorText ? { errorText } : {}) };
+    const tokens = extractClaudeTokens(final?.usage);
+    return {
+      ...(lost ? { sessionLost: true } : {}),
+      ok,
+      stop: cancelled ? "cancelled" : ran.timedOut ? "timeout" : ok ? "end_turn" : "error",
+      exitCode: ran.code,
+      output: final?.result ?? (ok ? "" : instead),
+      ...(errorText ? { errorText } : {}),
+      ...(tokens ? { tokens } : {}),
+    };
   },
 };
 

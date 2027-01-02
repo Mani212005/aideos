@@ -26,6 +26,7 @@ import { Button, Card, Panel, SegmentedTabs, Skeleton, cn } from "../ui";
 import { FilmPicture } from "../FilmPicture";
 import { StateChip } from "../StateChip";
 import { StartBox, type StartBoxProps } from "./StartBox";
+import { StartConversation, type StartConversationResultOptions } from "./StartConversation";
 
 export interface FilmsHomeProps {
   view: "list" | "calendar";
@@ -38,6 +39,8 @@ export interface FilmsHomeProps {
   onSyncFilms: (nextIds: string[], opts?: { deletedId?: string; restoredId?: string }) => Promise<void>;
   /** Monotonic signal bumped on films_changed SSE events to refresh pending agent deletion requests. */
   filmListVersion: number;
+  /** Bumped when the user presses Films in the header so an open start conversation returns to the Films list. */
+  resetSeq?: number;
   notify: NotifyFn;
   /** The one agent by name, or null when nobody is connected. */
   agent: string | null;
@@ -83,6 +86,7 @@ export function FilmsHome({
   onStarted,
   onSyncFilms,
   filmListVersion,
+  resetSeq = 0,
   notify,
   agent,
   who,
@@ -96,6 +100,8 @@ export function FilmsHome({
   const readOnly = useStudioReadOnly();
   const states = useFilmStates(filmIds, true);
   const [idea, setIdea] = useState<number | null>(null);
+  const [conversation, setConversation] = useState<{ text: string; storyboardFiles: readonly File[] } | null>(null);
+  const [startBoxResetKey, setStartBoxResetKey] = useState(0);
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [removingRows, setRemovingRows] = useState<Record<string, RemovingRow>>({});
   const [deletionRequests, setDeletionRequests] = useState<PendingFilmDeletion[]>([]);
@@ -114,6 +120,27 @@ export function FilmsHome({
       timers.clear();
     };
   }, []);
+
+  useEffect(() => {
+    if (resetSeq > 0) setConversation(null);
+  }, [resetSeq]);
+
+  const handleConversationStarted = useCallback(
+    async (
+      newFilm: Parameters<StartBoxProps["onStarted"]>[0],
+      forTeam: string | null,
+      source: "clip" | "story",
+      options?: StartConversationResultOptions,
+    ) => {
+      const opened = await onStarted(newFilm, forTeam, source, options);
+      if (opened) {
+        setConversation(null);
+        setStartBoxResetKey((n) => n + 1);
+      }
+      return opened;
+    },
+    [onStarted],
+  );
 
   // Load any pending agent deletion requests on mount and whenever the server broadcasts a change.
   useEffect(() => {
@@ -293,13 +320,43 @@ export function FilmsHome({
 
   return (
     <div className="nb-night relative flex min-h-0 flex-1 flex-col" data-testid="films-home">
-      <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-10 sm:px-workspace">
+      {!readOnly && conversation ? (
+        <StartConversation
+          initialText={conversation.text}
+          storyboardFiles={conversation.storyboardFiles}
+          filmIds={filmIds}
+          agent={agent}
+          who={who}
+          teamPicked={teamPicked}
+          seat={seat}
+          team={team}
+          trouble={trouble}
+          connections={connections}
+          onOpenTeam={onOpenTeam}
+          onExit={() => setConversation(null)}
+          onStarted={handleConversationStarted}
+        />
+      ) : null}
+      <div className={cn("relative flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-10 sm:px-workspace", !readOnly && conversation && "hidden")}>
       <div className="mx-auto w-full max-w-[760px]">
         {!readOnly ? (
           <section className="pb-12 pt-[clamp(104px,8vh,120px)] lg:pt-[clamp(24px,8vh,88px)]">
             <h1 className="text-balance text-center font-brand text-[clamp(36px,4.4vw,56px)] font-normal leading-[1.05] tracking-[-0.03em]">From an idea to a film</h1>
             <Panel className="mt-8 overflow-visible p-4 shadow-float focus-within:border-select">
-              <StartBox filmIds={filmIds} agent={agent} who={who} teamPicked={teamPicked} seat={seat} team={team} trouble={trouble} connections={connections} onStarted={onStarted} onOpenTeam={onOpenTeam} />
+              <StartBox
+                key={startBoxResetKey}
+                filmIds={filmIds}
+                agent={agent}
+                who={who}
+                teamPicked={teamPicked}
+                seat={seat}
+                team={team}
+                trouble={trouble}
+                connections={connections}
+                onStarted={onStarted}
+                onBeginConversation={(text, storyboardFiles) => setConversation({ text, storyboardFiles })}
+                onOpenTeam={onOpenTeam}
+              />
             </Panel>
           </section>
         ) : <div className="h-8" />}
@@ -428,7 +485,7 @@ export function FilmsHome({
         )}
       </div>
       </div>
-      {!readOnly ? (
+      {!readOnly && !conversation ? (
         <div className="absolute bottom-6 right-7 max-lg:bottom-auto max-lg:left-1/2 max-lg:right-auto max-lg:top-6 max-lg:-translate-x-1/2">
           <button type="button" onClick={() => setIdea((held) => (held === null ? 0 : (held + 1) % IDEAS.length))} className="group relative block rounded-full">
             <Goldfish looksAround className="h-[116px] w-[116px] motion-safe:transition-transform motion-safe:group-hover:scale-105 max-lg:h-16 max-lg:w-16" />

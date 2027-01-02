@@ -336,7 +336,7 @@ journey("live stream survives frozen tab, cancelled leave, back/forward cache, a
       });
     })()`);
     await tab2.goto(`${server.url}front/`, 300);
-    await tab2.waitFor(`document.readyState === "complete"`, "tab 2 on /front/", TAB_LOAD_TIMEOUT_MS);
+    await tab2.waitFor(`location.pathname === "/front/" && document.readyState === "complete"`, "tab 2 on /front/", TAB_LOAD_TIMEOUT_MS);
     await saveFilmTitle(server.url, "film-2", "Film 2 Changed While Away");
     await tab2.eval(`window.history.back()`);
     await tab2.waitFor(

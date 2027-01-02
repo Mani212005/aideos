@@ -12,6 +12,7 @@ import { ownerStoryboardFilePath, readOwnerStoryboard } from "../storyboard/owne
 import {
   beginStoryboardDraw,
   finishStoryboardDraw,
+  hasStoryboardGate,
   readStoryboard,
   storyboardBriefText,
   storyboardFrameImagePath,
@@ -133,6 +134,11 @@ export function registerStoryboardTools(server: McpServer): void {
     },
     ({ filmId, format, plannedCount }) =>
       guarded(() => {
+        if (!hasStoryboardGate(filmId)) {
+          return reply(
+            "Storyboard review is turned off for this film (Auto mode). Do not draw a storyboard; go straight to pictures, movement, and check.",
+          );
+        }
         const existing = readStoryboard(filmId, format);
         if (!existing || existing.state === "idle" || existing.state === "failed") {
           beginStoryboardDraw(filmId, format, plannedCount);

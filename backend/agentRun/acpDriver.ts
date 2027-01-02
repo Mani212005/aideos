@@ -26,7 +26,7 @@ import { AUTHENTICATE_WITHOUT_BROWSER, flattenSelectOptions, isSignInError, with
 import { agentEnvironment, RUN_AGENT_LABEL } from "./agents";
 import { parseAcpConfigOptions } from "./connectionProbes";
 import { CONNECTION_LABEL, isOpencodeFreeModel, orderOpencodeModels, preferredOpencodeFreeModel, type ConnectionModel, type RunStop } from "./connectionTypes";
-import type { AgentDriver, DriverRunOptions, RunEvent, RunOutcome } from "./driver";
+import type { AgentDriver, DriverRunOptions, RunEvent, RunOutcome, RunTokens } from "./driver";
 import { writeLaunchConfig } from "./launchConfig";
 import { acpLaunchFor, isOlderThan, type AcpLaunch } from "./launchTable";
 import { signalGroup, signalTree, tail, trackAgentStop } from "./processGroup";
@@ -219,6 +219,7 @@ export const acpDriver: AgentDriver = {
     let message = { id: "", text: "" };
     let actualModel: string | undefined = options.model;
     let sessionModels: ConnectionModel[] | undefined;
+    let tokens: RunTokens | undefined;
     const timers: { overall?: ReturnType<typeof setTimeout>; idle?: ReturnType<typeof setTimeout>; cancelWait?: ReturnType<typeof setTimeout>; escalation?: ReturnType<typeof setTimeout> } = {};
     const toolTitles = new Map<string, string>();
     let ctxRef: acp.ClientContext | null = null;
@@ -322,6 +323,13 @@ export const acpDriver: AgentDriver = {
             ...(input ? { input } : {}),
             ...(output ? { output } : {}),
           });
+          return;
+        }
+        case "usage_update": {
+          if (typeof update.used === "number" && Number.isFinite(update.used)) {
+            tokens = { ...tokens, totalTokens: update.used };
+            onEvent({ type: "tokens", tokens: { totalTokens: update.used } });
+          }
           return;
         }
         default:
@@ -451,8 +459,8 @@ export const acpDriver: AgentDriver = {
         }
         // An agent that ran out of allowance may end the turn as if it had answered, with its notice as the last message.
         const notice = stop === "end_turn" ? quotaNoticeIn(launch, message.text) : null;
-        if (notice) return { ok: false, stop: "error", exitCode: null, output: message.text, errorText: notice, ...(actualModel ? { actualModel } : {}), ...(sessionModels ? { sessionModels } : {}) };
-        return { ok: stop === "end_turn", stop, exitCode: null, output: message.text, ...(actualModel ? { actualModel } : {}), ...(sessionModels ? { sessionModels } : {}) };
+        if (notice) return { ok: false, stop: "error", exitCode: null, output: message.text, errorText: notice, ...(actualModel ? { actualModel } : {}), ...(sessionModels ? { sessionModels } : {}), ...(tokens ? { tokens } : {}) };
+        return { ok: stop === "end_turn", stop, exitCode: null, output: message.text, ...(actualModel ? { actualModel } : {}), ...(sessionModels ? { sessionModels } : {}), ...(tokens ? { tokens } : {}) };
       });
     } catch (error) {
       const failure = error instanceof Error ? error.message : String(error);

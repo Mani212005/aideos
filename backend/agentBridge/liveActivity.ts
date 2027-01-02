@@ -16,45 +16,13 @@ import {
   type LiveRunMeta,
   type LiveThoughtBlock,
 } from "./liveActivityTypes";
+import { formatRedactedArgs, redactText } from "./redact";
 
 const MAX_ENTRIES_PER_FILM = 80;
 const MAX_RUNS_PER_FILM = 12;
 const MAX_THOUGHT_CHARS = 4000;
 const MAX_DETAIL_CHARS = 2000;
 const THOUGHT_BROADCAST_THROTTLE_MS = 120;
-
-const SECRET_KEY_RE = /(?:api[_-]?key|token|secret|password|authorization|cookie|credential)/i;
-const SECRET_VALUE_RE = /\b(?:sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{20,}|Bearer\s+[A-Za-z0-9._-]{16,})\b/g;
-const DATA_URL_RE = /data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]{64,}/gi;
-
-// Redacts secret-like tokens and long base64 data URLs before text enters the live view.
-function sanitizeText(raw: string, maxChars = MAX_DETAIL_CHARS): string {
-  const cleaned = raw
-    .replace(DATA_URL_RE, "[image data omitted]")
-    .replace(SECRET_VALUE_RE, "[redacted]");
-  if (cleaned.length <= maxChars) return cleaned;
-  return `${cleaned.slice(0, maxChars - 3)}...`;
-}
-
-// Formats tool input safely with secret keys and huge inline blobs (such as raw SVG/base64) shortened.
-function formatArgs(input: Record<string, unknown> | undefined): string | undefined {
-  if (!input || Object.keys(input).length === 0) return undefined;
-  const scrubbed: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(input)) {
-    if (SECRET_KEY_RE.test(key)) {
-      scrubbed[key] = "[redacted]";
-    } else if (typeof value === "string" && value.length > 600) {
-      scrubbed[key] = `${sanitizeText(value, 500)} (${value.length} chars)`;
-    } else {
-      scrubbed[key] = value;
-    }
-  }
-  try {
-    return sanitizeText(JSON.stringify(scrubbed, null, 2), MAX_DETAIL_CHARS);
-  } catch {
-    return undefined;
-  }
-}
 
 export interface StartLiveRunInput {
   filmId: string;
@@ -176,7 +144,7 @@ export class LiveActivityStore {
         wishId: run.wishId,
         ...(run.job ? { job: run.job } : {}),
         kind: event.kind ?? (run.thinkingAvailability === "summary" ? "summary" : "full"),
-        text: sanitizeText(event.text, MAX_THOUGHT_CHARS),
+        text: redactText(event.text, MAX_THOUGHT_CHARS),
         startedAt: now,
         updatedAt: now,
       };
@@ -200,8 +168,8 @@ export class LiveActivityStore {
         (e): e is { entryKind: "command"; step: LiveCommandStep } => e.entryKind === "command" && e.step.id === stepId,
       );
       const described = describeLiveCommand(event.title, event.input);
-      const args = formatArgs(event.input);
-      const answer = event.output ? sanitizeText(event.output, MAX_DETAIL_CHARS) : undefined;
+      const args = formatRedactedArgs(event.input, MAX_DETAIL_CHARS);
+      const answer = event.output ? redactText(event.output, MAX_DETAIL_CHARS) : undefined;
       const mappedStatus: LiveCommandStep["status"] =
         event.status === "failed" || (event.status === "completed" && isToolResultError(event.output))
           ? "failed"

@@ -13,7 +13,8 @@ import { isDesigned } from "../scriptToFilm";
 import { hasVoice, unspokenLines } from "../spokenLine";
 import { scriptLines } from "../storyScript";
 import { readVision } from "../vision/store";
-import { withoutVoice } from "../../src/dl/productionControls";
+import { narratorForShape, voiceOffForShape, withoutVoice } from "../../src/dl/productionControls";
+import { voiceForShape } from "../../src/vision";
 import type { Film } from "../../src/dl/schema";
 import type { ScriptStop } from "./types";
 import { sha256Hex } from "../sha256";
@@ -48,27 +49,79 @@ export function markVoiceless(filmId: string): void {
 
 /**
  * Looks how the script of a film stands now, for the wish that makes one shape of it; without one, for the film itself. A film
- * wanted in both shapes never goes on to its wide film on the Short's voice alone.
+ * wanted in both shapes never goes on to its wide film on the Short's voice alone, and honors each shape's own chosen voice.
  */
 export function scriptStop(filmId: string, shape: "long" | "reel" = "long"): ScriptStop {
   const pkgDir = packageDir(filmId), film = readPackageFilm(filmId), script = readScriptText(pkgDir);
   const rev = scriptMark(script);
   const hasDesign = film !== null && isDesigned(film);
-  // Without a film there is only an idea, and a film that asked for no voice waits for none.
-  if (!film || film.production?.voice === "off" || askedForNoVoice(filmId, film)) return { rev, needs: "nothing", hasDesign, spoken: false };
+  const visionAnswers = readVision(filmId)?.answers;
+  // Without a film there is only an idea.
+  if (!film) return { rev, needs: "nothing", hasDesign, spoken: false };
   const waiting = recordedTakes(pkgDir);
   const reelFilm = readReelFilm(filmId);
   const shortOnly = film.production?.formats?.length === 1 && film.production.formats[0] === "reel";
-  const shortRecorded = Boolean(reelFilm?.voiceover?.src) && (ownVoiceState(pkgDir, "short") !== null || shortOnly);
-  const shortHasDesign = Boolean(reelFilm && isDesigned(reelFilm));
+  const effectiveShape: "long" | "reel" = shortOnly ? "reel" : shape;
+  const shapeVoice = voiceForShape(visionAnswers, effectiveShape);
+  const shapeNarrator = narratorForShape(film.production, effectiveShape);
+
+  // A Short-only film stores its primary voice on root film.json (when a wide-style take or voice was attached) or reel/film.json.
+  if (shortOnly) {
+    const shortHasDesign = hasDesign || Boolean(reelFilm && isDesigned(reelFilm));
+    const hasRootVoice = hasVoice(filmId);
+    const hasReelVoice = Boolean(reelFilm?.voiceover?.src);
+    if (film.production?.voice === "off" || voiceOffForShape(film.production, "reel") || (!hasRootVoice && !hasReelVoice && shapeVoice === "no-voice")) {
+      return { rev, needs: "nothing", hasDesign: shortHasDesign, spoken: false };
+    }
+    const unspoken = hasRootVoice ? unspokenLines(filmId) : [];
+    const rootSpoken = hasRootVoice && unspoken.length === 0;
+    const shortOwn = ownVoiceState(pkgDir, "short") !== null;
+    const rootOwn = ownVoiceState(pkgDir) !== null;
+    const takes = waiting.length ? { takes: waiting } : {};
+    if (shapeNarrator === "owner" || shapeVoice === "own-recording" || shortOwn || rootOwn) {
+      if (hasReelVoice && shortOwn) return { rev, needs: "nothing", hasDesign: shortHasDesign, spoken: true };
+      const lines = linesToRecord(pkgDir, scriptLines(script)).map(({ text }) => text);
+      if (rootSpoken && lines.length === 0) return { rev, needs: "nothing", hasDesign: shortHasDesign, spoken: true };
+      return { rev, needs: "recording", hasDesign: shortHasDesign, spoken: rootSpoken, ...(lines.length ? { lines } : {}), ...takes };
+    }
+    if (hasReelVoice || rootSpoken) return { rev, needs: "nothing", hasDesign: shortHasDesign, spoken: true };
+    return { rev, needs: "voice", hasDesign: shortHasDesign, spoken: false, ...(unspoken.length ? { lines: unspoken } : {}), ...takes };
+  }
+
+  // The Short of a both-shapes film always uses reel/film.json and its own Short voice setting, never wide voiceover.
+  if (effectiveShape === "reel") {
+    const shortHasDesign = Boolean(reelFilm && isDesigned(reelFilm));
+    if (voiceOffForShape(film.production, "reel") || (!reelFilm?.voiceover?.src && shapeVoice === "no-voice")) {
+      return { rev, needs: "nothing", hasDesign: shortHasDesign, spoken: false };
+    }
+    const shortVoiced = Boolean(reelFilm?.voiceover?.src);
+    const shortOwn = ownVoiceState(pkgDir, "short") !== null;
+    const shortTakes = waiting.filter(({ id }) => id.startsWith("short-"));
+    const shortTakesObj = shortTakes.length ? { takes: shortTakes } : {};
+    if (shapeNarrator === "owner" || shapeVoice === "own-recording" || shortOwn) {
+      if (shortVoiced && shortOwn) return { rev, needs: "nothing", hasDesign: shortHasDesign, spoken: true };
+      const lines = scriptLines(script);
+      return { rev, needs: "recording", hasDesign: shortHasDesign, spoken: false, ...(lines.length ? { lines } : {}), ...shortTakesObj };
+    }
+    if (shortVoiced) return { rev, needs: "nothing", hasDesign: shortHasDesign, spoken: true };
+    return { rev, needs: "voice", hasDesign: shortHasDesign, spoken: false, ...shortTakesObj };
+  }
+
+  // Wide shape ("long")
+  if (film.production?.voice === "off" || askedForNoVoice(filmId, film)) return { rev, needs: "nothing", hasDesign, spoken: false };
+  const shortRecorded = Boolean(reelFilm?.voiceover?.src) && ownVoiceState(pkgDir, "short") !== null;
   const voiced = hasVoice(filmId), unspoken = voiced ? unspokenLines(filmId) : [], spoken = voiced && unspoken.length === 0;
-  if (shortRecorded && (shortOnly || shape === "reel")) return { rev, needs: "nothing", hasDesign: shortHasDesign, spoken: true };
   // The Short's recordings are no help to a wide film once the Short has its voice.
   const wide = shortRecorded ? (waiting.filter(({ id }) => !id.startsWith("short-"))) : waiting;
   const takes = wide.length ? { takes: wide } : {};
-  if (ownVoiceState(pkgDir) || ownVoiceState(pkgDir, "short") || film.production?.narrator === "owner") {
+  const wideChosenNonOwner = film.production?.narrator === "cloned" || film.production?.narrator === "other";
+  const wideWantsOwner =
+    shapeNarrator === "owner" ||
+    shapeVoice === "own-recording" ||
+    ownVoiceState(pkgDir) !== null ||
+    (!wideChosenNonOwner && ownVoiceState(pkgDir, "short") !== null);
+  if (wideWantsOwner) {
     const lines = linesToRecord(pkgDir, scriptLines(script)).map(({ text }) => text);
-    // A wide film that speaks with a voice the owner chose for it is not asked for a recording because its Short has one.
     const chosen = film.production?.narrator !== "owner" && !ownVoiceState(pkgDir);
     if (spoken && (chosen || lines.length === 0)) return { rev, needs: "nothing", hasDesign, spoken };
     return { rev, needs: "recording", hasDesign, spoken, ...(lines.length ? { lines } : {}), ...takes, ...(shortRecorded ? { shortSpoken: true as const } : {}) };

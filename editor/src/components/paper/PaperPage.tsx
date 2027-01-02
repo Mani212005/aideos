@@ -26,9 +26,10 @@ import {
   X,
 } from "lucide-react";
 import type { ShownScript } from "../../state/useShownScript";
+import { narratorForShape } from "../../../../src/dl/productionControls";
 import type { Film } from "../../../../src/dl/schema";
 import type { LineToRecord } from "../../../../backend/ownVoice";
-import type { VoiceBoothAttachResult } from "../../../../backend/audio/voiceBooth/boothTypes";
+import type { VoiceBoothAttachResult, VoiceBoothSavedTake } from "../../../../backend/audio/voiceBooth/boothTypes";
 import { revisionOfFilm } from "../../../../backend/filmRevision";
 import type { RawClipCutlist } from "../../../../backend/rawClip/cutlist";
 import { getRawClipCutlist, toggleRawClipCutRequest } from "../../state/rawClipRequests";
@@ -251,16 +252,28 @@ export function PaperPage({
     setSavedLabelByShape({ long: null, reel: null });
     setLastAttachByShape({ long: null, reel: null });
     setTakeSerialByShape({ long: 0, reel: 0 });
+    takes.setLongTake(null);
+    takes.setShortTake(null);
     setRawCutlist(null);
     setCutError(null);
     setSelectedCutId(null);
     void fetch(`/api/voice-booth/lines?filmId=${encodeURIComponent(film.id)}`)
-      .then((r) => (r.ok ? (r.json() as Promise<{ linesToRecord?: LineToRecord[]; voiced?: boolean; shortVoiced?: boolean }>) : null))
+      .then((r) => (r.ok ? (r.json() as Promise<{ linesToRecord?: LineToRecord[]; voiced?: boolean; shortVoiced?: boolean; rawTake?: VoiceBoothSavedTake | null; shortRawTake?: VoiceBoothSavedTake | null }>) : null))
       .then((data) => {
         if (!alive || !data) return;
         setVoicedByShape({ long: data.voiced === true, reel: data.shortVoiced === true });
         if (Array.isArray(data.linesToRecord)) {
           takes.setLinesToRecord(data.linesToRecord);
+        }
+        if (data.rawTake) {
+          const restoredLong = { ...data.rawTake, state: "raw" as const };
+          takes.setLongTake((current) => current ?? restoredLong);
+          setTakeSerialByShape((prev) => ({ ...prev, long: Math.max(1, prev.long) }));
+        }
+        if (data.shortRawTake) {
+          const restoredShort = { ...data.shortRawTake, state: "raw" as const };
+          takes.setShortTake((current) => current ?? restoredShort);
+          setTakeSerialByShape((prev) => ({ ...prev, reel: Math.max(1, prev.reel) }));
         }
       })
       .catch(() => {});
@@ -409,7 +422,7 @@ export function PaperPage({
   });
 
   const activeTake = activeShape === "reel" ? takes.shortTake : takes.longTake;
-  const [voiceChoice, setVoiceChoice] = useVoiceChoice(film.id, activeShape, film.production?.narrator);
+  const [voiceChoice, setVoiceChoice] = useVoiceChoice(film.id, activeShape, narratorForShape(film.production, activeShape));
   const voiceName = madeVoiceName(scripts.selectedVoice, scripts.selectedVoiceLabel);
   const speaker = voiceName.speaks ?? voiceName.side;
   const noClonedVoice = useNoClonedVoice(!readOnly && voiceChoice === "voice" && scripts.selectedVoice.startsWith("vcd-"));
