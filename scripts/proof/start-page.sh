@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # File Description: Real-model proof demo for the conversational start page: opens an isolated Studio with a real free OpenCode model in every seat, pastes a finished script, chooses Wide, No voice, Clean diagrams, and Auto mode, clicks "Make the film", and lets the real model build and check the film straight to the Export stop.
-# Inputs and outputs: Clean isolated AIDEOS_VIDEOS_DIR and PROOF_CDP_PORT (when run under record-mac.mjs) -> real Studio walkthrough in headless Chrome ending at the Export stop.
+# Inputs and outputs: Isolated AIDEOS_VIDEOS_DIR, AIDEOS_CHANNELS_DIR, PROOF_CHROME_BIN, and PROOF_CDP_PORT from record-mac.mjs -> real Studio walkthrough in headless Chrome ending at the Export stop.
 # Used by: scripts/proof/record-mac.mjs and author verification for PR #1164.
 # Stand-in: none
 set -euo pipefail
 
 OPENCODE_MODEL="${OPENCODE_MODEL:-opencode/nemotron-3.5-lightning-free}"
-REAL_OPENCODE="${REAL_OPENCODE:-$(command -v opencode)}"
-export OPENCODE_MODEL REAL_OPENCODE
+export OPENCODE_MODEL
 
 bun - <<'EOF'
 import fs from "node:fs";
@@ -17,18 +16,15 @@ import { execFileSync, spawn } from "node:child_process";
 import { createBrand } from "./backend/channels/brands.ts";
 import { environment } from "./backend/env.ts";
 import { freePort } from "./backend/freePort.ts";
-import { findChromeBinary } from "./backend/scene/chromeBinary.ts";
+import { findChromeBinary, headlessChromeArgs } from "./backend/scene/chromeBinary.ts";
 import { startEditor, waitForHttp } from "./backend/testSupport/studioDriver.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const model = process.env.OPENCODE_MODEL!;
-const realOpencode = process.env.REAL_OPENCODE!;
+const underRecorder = process.env.PROOF_MAC === "1";
 const proofWait = (action: "start" | "end", speed = 8) => {
-  try {
-    execFileSync("proof-wait", action === "start" ? ["start", String(speed)] : ["end"], { stdio: "ignore" });
-  } catch {
-    // proof-wait is provided by record-mac.mjs when recording; harmless when run standalone.
-  }
+  if (!process.env.PROOF_WAIT_FILE) return;
+  execFileSync("proof-wait", action === "start" ? ["start", String(speed)] : ["end"], { stdio: "inherit" });
 };
 
 const FINISHED_SCRIPT = [
@@ -36,37 +32,24 @@ const FINISHED_SCRIPT = [
   "Deep beneath the ocean floor, churning liquid iron turns our whole planet into one giant magnet, gently pulling every compass needle straight toward the north pole.",
 ].join("\n\n");
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-proof-start-real-"));
+const tmp = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), "aideos-proof-start-real-"));
 const videosDir = process.env.AIDEOS_VIDEOS_DIR || path.join(tmp, "videos");
-const channelsDir = path.join(tmp, "channels");
-const tmpHome = path.join(tmp, "home");
-const shimBin = path.join(tmp, "bin");
+const channelsDir = process.env.AIDEOS_CHANNELS_DIR || path.join(tmp, "channels");
+const stateHome = underRecorder ? os.homedir() : path.join(tmp, "home");
 fs.mkdirSync(videosDir, { recursive: true });
 fs.mkdirSync(channelsDir, { recursive: true });
-fs.mkdirSync(path.join(tmpHome, ".aideos"), { recursive: true });
-fs.mkdirSync(shimBin, { recursive: true });
+fs.mkdirSync(path.join(stateHome, ".aideos"), { recursive: true });
 
-// Pass --standalone on non-acp subcommands so an already-running host OpenCode daemon port is never touched.
-// Always executes the real opencode binary and real free model with zero mocking or stand-ins.
 fs.writeFileSync(
-  path.join(shimBin, "opencode"),
-  `#!/bin/sh\nif [ "$1" = "acp" ]; then\n  exec "${realOpencode}" "$@"\nelse\n  exec "${realOpencode}" --standalone "$@"\nfi\n`,
-  { mode: 0o755 },
-);
-fs.writeFileSync(
-  path.join(tmpHome, ".aideos", "connections.json"),
+  path.join(stateHome, ".aideos", "connections.json"),
   JSON.stringify({ enabled: { claude: false, codex: false, agy: false, opencode: true } }, null, 2),
 );
 fs.writeFileSync(
-  path.join(tmpHome, ".aideos", "agent.json"),
+  path.join(stateHome, ".aideos", "agent.json"),
   JSON.stringify({ agent: "opencode", model }, null, 2),
 );
 
-const prevHome = process.env.HOME;
-const prevPath = process.env.PATH;
-const prevChannels = environment.AIDEOS_CHANNELS_DIR;
-
-// Fetch a minimal set of public CC0 audio library items into the isolated videosDir so default score + SFX pass check_film.
+// Fetch a minimal set of public CC0 audio library items into the isolated videosDir so default score + SFX are cached locally.
 for (const itemId of ["mk-615", "mk-1167", "whoosh-fast", "sweep-tech", "hit-soft", "pop-card", "reveal-sparkle", "click"]) {
   execFileSync("bun", ["backend/cli.ts", "audio", "fetch", "--item", itemId], {
     env: { ...process.env, AIDEOS_VIDEOS_DIR: videosDir },
@@ -74,43 +57,40 @@ for (const itemId of ["mk-615", "mk-1167", "whoosh-fast", "sweep-tech", "hit-sof
   });
 }
 
-process.env.HOME = tmpHome;
-process.env.PATH = `${shimBin}:${prevPath ?? ""}`;
+const prevHome = process.env.HOME;
+const prevChannels = environment.AIDEOS_CHANNELS_DIR;
+if (!underRecorder) process.env.HOME = stateHome;
 environment.AIDEOS_CHANNELS_DIR = channelsDir;
 createBrand({ displayName: "North Star", brand: { look: "cinematic-3d" } });
 createBrand({ displayName: "Chalk Lab", brand: {} });
 
 console.log("[start-page-proof] Starting isolated Studio with real model:", model);
 const server = await startEditor(videosDir);
-// Restore real HOME before launching Chrome so Chrome never triggers macOS keychain prompts.
-process.env.HOME = prevHome;
-process.env.PATH = prevPath;
+if (!underRecorder) process.env.HOME = prevHome;
 if (prevChannels === undefined) delete environment.AIDEOS_CHANNELS_DIR;
 else environment.AIDEOS_CHANNELS_DIR = prevChannels;
 
-const chrome = findChromeBinary();
+const chrome = process.env.PROOF_CHROME_BIN || findChromeBinary();
 if (!chrome) throw new Error("Chrome binary not found");
 const debugPort = Number(process.env.PROOF_CDP_PORT) || (await freePort());
 const profile = path.join(tmp, "chrome-profile");
-const headlessArgs = process.env.PROOF_MAC === "1" || process.env.PROOF_HEADLESS !== "0" ? ["--headless=new"] : [];
 const browser = spawn(
   chrome,
-  [
-    ...headlessArgs,
-    "--mute-audio",
-    "--use-mock-keychain",
-    "--password-store=basic",
+  headlessChromeArgs([
+    "--test-type",
     "--no-sandbox",
+    "--disable-gpu",
     "--disable-dev-shm-usage",
+    "--disable-extensions",
+    "--disable-background-networking",
     "--no-first-run",
     "--no-default-browser-check",
-    "--disable-extensions",
     "--window-position=0,0",
     "--window-size=1280,720",
     `--user-data-dir=${profile}`,
     `--remote-debugging-port=${debugPort}`,
-    "about:blank",
-  ],
+    `${server.url}#films`,
+  ]),
   { stdio: "ignore", detached: true },
 );
 
@@ -130,7 +110,7 @@ const evalJs = async <T = any>(expression: string): Promise<T> => {
   }
   return r?.result?.value as T;
 };
-const waitFor = async (expr: string, label: string, timeoutMs = 25_000) => {
+const waitFor = async (expr: string, label: string, timeoutMs = 30_000) => {
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
     if (await evalJs<boolean>(`Boolean(${expr})`)) return;
@@ -175,16 +155,16 @@ try {
   await send("Page.enable");
   await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
 
-  await send("Page.navigate", { url: `${server.url}#films` });
   await waitFor(`document.querySelector("#start-story")`, "Start box");
 
   // Wait for real OpenCode connection probe, then select the free model via PUT /api/agent.
+  const targetMaker = "opencode";
   const connDeadline = Date.now() + 45_000;
   let connected = false;
   while (Date.now() < connDeadline) {
     const res = await fetch(`${server.url}api/connections`);
     const data = (await res.json()) as { connections?: Array<{ id: string; state: string; models?: Array<{ id: string }> }> };
-    const oc = data.connections?.find((c) => c.id === "opencode");
+    const oc = data.connections?.find((c) => c.id === targetMaker);
     if (oc?.state === "connected" && (oc.models?.length ?? 0) > 0) {
       connected = true;
       break;
@@ -202,10 +182,11 @@ try {
 
   await send("Page.reload");
   await waitFor(`document.querySelector("#start-story")`, "Start box after reload");
-  await sleep(1200);
+  await sleep(1500);
 
+  // 1x real speed: walk through the conversational start page.
   await setReactInput("#start-story", FINISHED_SCRIPT);
-  await sleep(1000);
+  await sleep(1200);
   await clickSel(`[data-testid="start-submit-btn"]`);
 
   await waitFor(`document.querySelector("[data-testid=start-shape-wide]")`, "Shape cards");
@@ -243,10 +224,10 @@ try {
   await waitFor(`location.hash === "#cut" || location.hash === "#script"`, "Film stage");
   filmId = await evalJs<string>(`localStorage.getItem("aideos_active_film_id") || ""`);
   console.log("[start-page-proof] Created film:", filmId);
-  await sleep(1500);
+  await sleep(1800);
 
   proofWait("start", 8);
-  const deadline = Date.now() + 14 * 60 * 1000;
+  const deadline = Date.now() + 16 * 60 * 1000;
   let lastSummary = "";
   try {
     while (Date.now() < deadline) {
@@ -274,7 +255,12 @@ try {
     proofWait("end");
   }
 
-  await sleep(4000);
+  // Verify no account email address leaked onto the recorded Studio page under --keep-home.
+  const emailLeak = await evalJs<boolean>(`/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i.test(document.body?.innerText || "")`);
+  if (emailLeak) throw new Error("Account email address appeared on the recorded Studio page.");
+
+  // Hold at 1x real speed on the Export stop so the viewer can clearly see the finished film and Export button.
+  await sleep(4500);
   const workSec = Number(((Date.now() - makeAt) / 1000).toFixed(1));
   console.log(`[start-page-proof] Ended after ${workSec}s:`, JSON.stringify(finalWork, null, 2));
   if (!finalWork || finalWork.state !== "needs_you" || !finalWork.readyToExport) {
