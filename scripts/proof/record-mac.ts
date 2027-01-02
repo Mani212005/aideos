@@ -409,11 +409,21 @@ function readWaitFactor(waitStateFile: string): number {
   }
 }
 
+function freeDiskLabel(dir: string): string {
+  try {
+    const stat = fs.statfsSync(dir);
+    const bytes = Number(stat.bavail) * Number(stat.bsize);
+    return `${(bytes / (1024 ** 3)).toFixed(2)} GB (${Math.round(bytes / (1024 ** 2))} MB) free`;
+  } catch {
+    return "free disk unknown";
+  }
+}
+
 function startSegmentEncoder(segmentPath: string, stripPng: string): SegmentEncoder {
   const proc = spawn(
     "ffmpeg",
     [
-      "-loglevel", "error", "-nostdin", "-y",
+      "-loglevel", "warning", "-nostdin", "-y",
       "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", String(FPS), "-i", "-",
       "-loop", "1", "-framerate", String(FPS), "-i", stripPng,
       "-filter_complex",
@@ -422,14 +432,36 @@ function startSegmentEncoder(segmentPath: string, stripPng: string): SegmentEnco
       "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-color_range", "tv", "-movflags", "+faststart",
       segmentPath,
     ],
-    { stdio: ["pipe", "ignore", "inherit"] },
+    { stdio: ["pipe", "ignore", "pipe"] },
   );
-  proc.stdin?.on("error", () => { /* ignore EPIPE if ffmpeg exits early */ });
-  const done = new Promise<void>((resolve, reject) => {
-    proc.on("error", reject);
-    proc.on("exit", (code) => (code === 0 ? resolve() : reject(Error(`ffmpeg segment exited with code ${code}`))));
+  let stderrTail = "";
+  proc.stderr?.on("data", (chunk: Buffer) => {
+    stderrTail = (stderrTail + chunk.toString("utf8")).slice(-4000);
   });
-  return { proc, done, path: segmentPath, frames: 0 };
+  proc.stdin?.on("error", () => { /* ignore EPIPE if ffmpeg exits early */ });
+  const seg: SegmentEncoder = { proc, done: Promise.resolve(), path: segmentPath, frames: 0 };
+  seg.done = new Promise<void>((resolve, reject) => {
+    proc.on("error", reject);
+    proc.on("exit", (code, signal) => {
+      if (code === 0) return resolve();
+      const disk = freeDiskLabel(path.dirname(segmentPath));
+      const cleanStderr = stderrTail.trim();
+      const outOfSpace = /no space left on device|ENOSPC/i.test(cleanStderr);
+      const why = outOfSpace
+        ? `out of disk space (${disk}): ${cleanStderr}`
+        : cleanStderr
+          ? `stderr: ${cleanStderr} (${disk})`
+          : signal
+            ? `killed by signal ${signal} (${disk})`
+            : code === 255
+              ? `interrupted (code 255 with no stderr, usually an external signal or aborted write; ${disk})`
+              : `no stderr (${disk})`;
+      reject(Error(`ffmpeg segment exited with code ${code ?? "null"} after ${seg.frames} frame(s): ${why}`));
+    });
+  });
+  // Keep unexpected mid-segment exits from crashing Node as unhandled rejections before closeSegment/cleanup runs.
+  seg.done.catch(() => { /* handled when segment closes or fails */ });
+  return seg;
 }
 
 async function main(): Promise<void> {
@@ -655,6 +687,7 @@ async function main(): Promise<void> {
     let waitTick = 0;
     let switching = false;
     let totalFrames = 0;
+    let segmentError: Error | null = null;
 
     const openSegment = async (factor: number): Promise<void> => {
       const stripPng = factor === 1 ? normalStrip : await getStripPng(factor);
@@ -680,7 +713,7 @@ async function main(): Promise<void> {
     };
 
     pumpTimer = setInterval(() => {
-      if (!latestFrame || switching) return;
+      if (!latestFrame || switching || segmentError) return;
       const desiredFactor = readWaitFactor(waitStateFile);
       if (!captureState.currentSeg || desiredFactor !== activeFactor) {
         switching = true;
@@ -693,6 +726,8 @@ async function main(): Promise<void> {
               captureState.currentSeg.frames++;
               totalFrames++;
             }
+          } catch (err) {
+            segmentError = err instanceof Error ? err : Error(String(err));
           } finally {
             switching = false;
           }
@@ -722,6 +757,7 @@ async function main(): Promise<void> {
     while (switching) await wait(30);
     try { captureState.ws?.close(); } catch { /* ignore */ }
     await closeSegment();
+    if (segmentError) throw segmentError;
 
     if (timedOut) {
       throw Error(`Scenario ${scenarioRel} timed out after ${timeoutSec}s. Set PROOF_TIMEOUT_SEC for longer runs.`);

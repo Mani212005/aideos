@@ -422,12 +422,23 @@ async function connect() {
           await wait(1500);
         }
       } else if (lead.storyboard) {
-        if (!(await js('document.body.innerText.includes("Yes, make the film")'))) {
-          await clickButton("Open storyboard");
-          await wait(1800);
+        // #1175: Storyboard lives under the top-bar Storyboard tab (or "Open storyboard" button).
+        if (!(await js('Boolean(document.querySelector(\'[data-testid="storyboard-primary-action"]\'))'))) {
+          const openedTab = await js(`(() => {
+            const tab = document.querySelector('[data-testid="tab-storyboard"]');
+            if (tab) { tab.click(); return true; }
+            return false;
+          })()`);
+          if (!openedTab) await clickButton("Open storyboard");
+          await wait(2000);
         }
-        if (await clickButton("Yes, make the film")) {
-          log("Clicked 'Yes, make the film'");
+        const approved = await js(`(() => {
+          const btn = document.querySelector('[data-testid="storyboard-primary-action"]');
+          if (btn && !btn.disabled) { btn.scrollIntoView({ block: "center" }); btn.click(); return true; }
+          return false;
+        })()`) || await clickButton("Yes, make the film");
+        if (approved) {
+          log("Approved storyboard ('Yes, make the film')");
           stopsClicked.push({ stop: "storyboard", atSec: Number(elapsed()) });
           await wait(1800);
         }
