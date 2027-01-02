@@ -10,6 +10,7 @@ type ServerEventName =
   | "film_updated"
   | "films_changed"
   | "team_work"
+  | "live_activity"
   | "versions_changed"
   | "storyboard_updated"
   | "test_swim";
@@ -50,6 +51,7 @@ const SERVER_EVENTS: readonly ServerEventName[] = [
   "film_updated",
   "films_changed",
   "team_work",
+  "live_activity",
   "versions_changed",
   "storyboard_updated",
   "test_swim",

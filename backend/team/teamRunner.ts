@@ -734,9 +734,13 @@ export class TeamRunner {
       return { teamResumed: true, teamStarted: false };
     }
 
-    const alreadyOpen = this.openLeads(film).some(({ work }) => shapeOf(film, work) === format);
-    if (alreadyOpen) {
-      return { teamResumed: false, teamStarted: false };
+    const open = this.openLeads(film).find(({ work }) => shapeOf(film, work) === format);
+    if (open) {
+      open.next = [open.next, noteFor(open.work.solo === true)].filter(Boolean).join("\n\n");
+      open.unread ??= new Set();
+      open.unread.add(`storyboard:${action}:${Date.now()}`);
+      this.changed(film);
+      return { teamResumed: true, teamStarted: false };
     }
 
     try {

@@ -167,7 +167,21 @@ export function handleStoryboardRoute(
         if (action === "revise") {
           const { commented } = requestStoryboardRevision(filmId, format);
           const teamResult = await team.storyboardChanged(filmId, format, "revising", commented);
-          deps.sendJson(res, 200, { ok: true, stop: storyboardStop(filmId, format), ...teamResult });
+          const activity = resolveActivity(deps, filmId, format);
+          if (teamResult.refused || (!teamResult.teamResumed && !teamResult.teamStarted && activity && !activity.live)) {
+            interruptStoryboardDraw(
+              filmId,
+              format,
+              teamResult.refused || "Could not start redrawing right now.",
+              { countFailure: false },
+            );
+          }
+          const afterActivity = resolveActivity(deps, filmId, format);
+          deps.sendJson(res, 200, {
+            ok: true,
+            stop: storyboardStop(filmId, format, afterActivity ? { working: afterActivity.working } : {}),
+            ...teamResult,
+          });
           return;
         }
         if (action === "approve") {

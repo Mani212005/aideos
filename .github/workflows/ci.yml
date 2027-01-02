@@ -23,6 +23,7 @@ concurrency:
 
 permissions:
   contents: read
+  attestations: read
 
 env:
   CI: "true"
@@ -114,7 +115,14 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/proof/pr.mjs ci
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Always run the proof checker from the base branch so a PR cannot weaken its own check.
+          BASE_PROOF_DIR=$(mktemp -d "${RUNNER_TEMP:-/tmp}/base-proof-XXXXXX")
+          trap 'rm -rf "$BASE_PROOF_DIR"' EXIT
+          git archive "$PR_BASE_SHA" scripts/proof scripts/ciChanges.mjs | tar -x -C "$BASE_PROOF_DIR"
+          ln -s "$PWD/node_modules" "$BASE_PROOF_DIR/node_modules"
+          node "$BASE_PROOF_DIR/scripts/proof/pr.mjs" ci
       - name: Static checks
         run: |
           if [ "$AIDEOS_TOOLCHAIN" = npm ]; then
