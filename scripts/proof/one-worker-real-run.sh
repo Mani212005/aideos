@@ -173,7 +173,7 @@ const filmId = "paper-airplane-physics";
   if (!createRes.ok) throw new Error("POST /api/projects/new failed: " + (await createRes.text()));
   // Enable the real maker in this isolated Studio's temp HOME so it can work (never touches owner's ~/.aideos).
   const enableRes = await fetch(`${baseUrl}/api/connections/${agent}`, {
-    method: "POST",
+    method: "PUT",
     headers: { "Content-Type": "application/json", Origin: baseUrl },
     body: JSON.stringify({ enabled: true }),
   });
