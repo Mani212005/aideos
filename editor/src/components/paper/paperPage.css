@@ -523,7 +523,7 @@
 .pp-takes-tray {
   position: absolute;
   left: 50%;
-  bottom: 94px;
+  bottom: calc(100% + 10px);
   transform: translateX(-50%);
   z-index: 15;
   display: inline-flex;

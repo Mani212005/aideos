@@ -1208,35 +1208,34 @@ export function PaperPage({
           />
         )}
 
-        {/* Floating take switcher when 2+ takes of this shape wait (0 px footer shift, never pushes the script). */}
-        {!rawCutlist && !isRecording && !takes.saving && !takes.processing && activeTake && activeShapeTakes.length > 1 && (
-          <div className="pp-takes-tray" role="radiogroup" aria-label="Recorded takes" data-testid="pp-take-list">
-            {activeShapeTakes.map((item, idx) => {
-              const num = item.takeNumber ?? idx + 1;
-              const selected = item.takeId === activeTake.takeId;
-              const sec = isRawTake(item) ? item.rawDurationSec : item.metrics.masterDurationSec;
-              const polished = !isRawTake(item);
-              return (
-                <button
-                  key={item.takeId}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  data-testid={`pp-take-option-${num}`}
-                  data-take-id={item.takeId}
-                  className={`pp-take-pill${selected ? " is-selected" : ""}`}
-                  onClick={() => takes.selectTake(activeTakeKind, item.takeId)}
-                >
-                  <span className="pp-take-pill-num">Take {padLineNumber(num)}</span>
-                  <span className="pp-take-pill-meta">{formatClock(sec)}{polished ? " · Polish" : ""}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
         {/* Fixed-height bottom bar: Idle | Recording | Saving | Raw Review | Processing Steps | Take Review (0 px shift) */}
         <footer className={`pp-foot${rawCutlist || isRecording || activeTake || madeTake || takes.saving || takes.processing ? "" : " pp-foot-choice"}`} data-testid="paper-footer">
+          {/* Floating take switcher anchored to footer top when 2+ takes wait (0 px footer height change, never pushes the script). */}
+          {!rawCutlist && !isRecording && !takes.saving && !takes.processing && activeTake && activeShapeTakes.length > 1 && (
+            <div className="pp-takes-tray" role="radiogroup" aria-label="Recorded takes" data-testid="pp-take-list">
+              {activeShapeTakes.map((item, idx) => {
+                const num = item.takeNumber ?? idx + 1;
+                const selected = item.takeId === activeTake.takeId;
+                const sec = isRawTake(item) ? item.rawDurationSec : item.metrics.masterDurationSec;
+                const polished = !isRawTake(item);
+                return (
+                  <button
+                    key={item.takeId}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    data-testid={`pp-take-option-${num}`}
+                    data-take-id={item.takeId}
+                    className={`pp-take-pill${selected ? " is-selected" : ""}`}
+                    onClick={() => takes.selectTake(activeTakeKind, item.takeId)}
+                  >
+                    <span className="pp-take-pill-num">Take {padLineNumber(num)}</span>
+                    <span className="pp-take-pill-meta">{formatClock(sec)}{polished ? " · Polish" : ""}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {rawCutlist ? (
             <PaperCutBar
               cutlist={rawCutlist}
