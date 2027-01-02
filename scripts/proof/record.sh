@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# File Description: Capture a single-purpose Xvfb display with only the demo terminal and test browser, burning the commit SHA and Stand-in declaration into the whole film (with marked speed-up when a real-model wait runs past 58s).
-# Inputs and outputs: Bash scenario in the clean checkout -> continuous H.264 proof stamped with HEAD and scenario metadata.
+# File Description: Capture a single-purpose Xvfb display with only the demo terminal and test browser, burning the commit SHA (recorder) and Stand-in declaration into the whole film (with marked speed-up when a wait runs past 58s).
+# Inputs and outputs: Bash scenario in the clean checkout -> continuous H.264 proof stamped with HEAD and truthful recorder JSON metadata.
 # Used by: record-proof.yml, exclusively on a disposable runner.
 set -euo pipefail
 [[ ${RUNNER_ENVIRONMENT:-} == github-hosted && ${DISPLAY:-} == :[0-9]* ]] || exit 2
@@ -10,7 +10,7 @@ sha=$(git rev-parse HEAD)
 
 # Validate the scenario's `# Stand-in:` declaration before recording anything.
 stand_in=$(node scripts/proof/scenario.mjs "$1")
-printf 'aideos  %s\n' "$sha" > "$RUNNER_TEMP/stamp-sha.txt"
+printf 'aideos  %s  (recorder)\n' "$sha" > "$RUNNER_TEMP/stamp-sha.txt"
 printf 'Stand-in: %s\n' "$stand_in" > "$RUNNER_TEMP/stamp-standin.txt"
 
 export HOME="$RUNNER_TEMP/demo" AIDEOS_VIDEOS_DIR="$RUNNER_TEMP/demo/videos"
@@ -25,7 +25,7 @@ xdotool windowsize "$terminal" 1280 720 windowfocus "$terminal"
 
 raw="$RUNNER_TEMP/raw-proof.mp4"
 font="/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
-stamp_filter="drawtext=fontfile=${font}:textfile=$RUNNER_TEMP/stamp-standin.txt:reload=0:fontcolor=white:fontsize=16:box=1:boxcolor=black@0.85:boxborderw=6:x=16:y=h-64,drawtext=fontfile=${font}:textfile=$RUNNER_TEMP/stamp-sha.txt:reload=0:fontcolor=white:fontsize=18:box=1:boxcolor=black@0.85:boxborderw=6:x=16:y=h-34"
+stamp_filter="drawtext=fontfile=${font}:textfile=$RUNNER_TEMP/stamp-standin.txt:expansion=none:reload=0:fontcolor=white:fontsize=16:box=1:boxcolor=black@0.85:boxborderw=6:x=16:y=h-64,drawtext=fontfile=${font}:textfile=$RUNNER_TEMP/stamp-sha.txt:expansion=none:reload=0:fontcolor=white:fontsize=18:box=1:boxcolor=black@0.85:boxborderw=6:x=16:y=h-34"
 
 ffmpeg -loglevel error -nostdin -f x11grab -video_size 1280x720 -framerate 20 -i "$DISPLAY" \
   -vf "$stamp_filter" \
@@ -38,19 +38,23 @@ sleep 1
 kill -INT "$encoder"
 wait "$encoder" || [[ $? == 255 ]]
 
-duration=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$raw")
-meta_desc="demo=$1;stand-in=$stand_in"
+# Ensure the demo never modified tracked repository files during recording.
+git diff --exit-code HEAD
 
-# Keep real speed when under 58s; compress longer real-model waits into ~48s with an explicit speed label burned onto the video.
+duration=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$raw")
+
+# Keep real speed when under 58s; compress longer waits into ~48s with an explicit speed label burned onto the video.
 if node -e "process.exit(Number(process.argv[1]) > 58 ? 0 : 1)" "$duration"; then
   factor=$(node -e "console.log((Number(process.argv[1]) / 48).toFixed(2))" "$duration")
+  meta_desc=$(node -e 'console.log(JSON.stringify({ source: "recorder", demo: process.argv[1], standIn: process.argv[2], speed: process.argv[3] + "x" }))' "$1" "$stand_in" "$factor")
   printf 'Speed: %sx (real wait compressed from %ss)\n' "$factor" "$(node -e "console.log(Math.round(Number(process.argv[1])))" "$duration")" > "$RUNNER_TEMP/stamp-speed.txt"
   ffmpeg -loglevel error -nostdin -y -i "$raw" \
-    -vf "setpts=PTS/${factor},drawtext=fontfile=${font}:textfile=$RUNNER_TEMP/stamp-speed.txt:reload=0:fontcolor=yellow:fontsize=16:box=1:boxcolor=black@0.85:boxborderw=6:x=w-tw-16:y=16" \
+    -vf "setpts=PTS/${factor},drawtext=fontfile=${font}:textfile=$RUNNER_TEMP/stamp-speed.txt:expansion=none:reload=0:fontcolor=yellow:fontsize=16:box=1:boxcolor=black@0.85:boxborderw=6:x=w-tw-16:y=16" \
     -r 20 -c:v libx264 -preset veryfast -pix_fmt yuv420p -movflags +faststart \
-    -metadata comment="$sha" -metadata description="${meta_desc};speed=${factor}x" \
+    -metadata comment="$sha" -metadata description="$meta_desc" \
     proof.mp4
 else
+  meta_desc=$(node -e 'console.log(JSON.stringify({ source: "recorder", demo: process.argv[1], standIn: process.argv[2] }))' "$1" "$stand_in")
   ffmpeg -loglevel error -nostdin -y -i "$raw" -c copy -movflags +faststart \
     -metadata comment="$sha" -metadata description="$meta_desc" \
     proof.mp4

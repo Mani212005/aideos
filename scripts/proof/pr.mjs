@@ -1,7 +1,7 @@
 /**
- * File Description: Apply the same evidence rule before opening a PR and inside the required static job: require GitHub recorder provenance attestations, honest Stand-in declarations, PR honesty lines, and real-model proof for model changes.
- * Inputs and outputs: Base, head, author and Markdown -> a checked claim or a playable, recorder-attested video.
- * Used by: ci.yml, record-proof.yml and contributors.
+ * File Description: Apply the same evidence rule before opening a PR and inside the required static job: require honest source stamping (mac or verified recorder), Stand-in banners, "How this film shows the change" timed lines, Shown for real / Stand-in / Not shown lines, real-model scenarios for model changes, and proof-check changes in their own PR.
+ * Inputs and outputs: Base, head, author and Markdown -> a checked claim or a playable, verified video.
+ * Used by: ci.yml, record-proof.yml, record-mac.mjs and contributors.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -11,6 +11,7 @@ import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { publicChanges } from "./definitions.mjs";
 import {
+  assertProofChangesAlone,
   checkPrHonestyLines,
   checkScenarioSource,
   parseRecordingMeta,
@@ -25,6 +26,13 @@ const repo = () => process.env.GITHUB_REPOSITORY || gh("repo", "view", "--json",
 const sha = (ref) => git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}");
 
 const changed = (range) => git("diff", "--no-renames", "--name-only", "-z", range).split("\0").filter(Boolean);
+
+// True when the PR's diff to .github/workflows/ci.yml edits the PR proof verification step.
+function ciDiffTouchesProof(range, files) {
+  if (!files.includes(".github/workflows/ci.yml")) return false;
+  const diff = git("diff", "-U3", range, "--", ".github/workflows/ci.yml");
+  return /(?:scripts\/proof\/pr\.mjs|Verify PR proof|Install the video inspector|attestations:)/.test(diff);
+}
 
 // Compare both PR file sets so deleting or adding a feature file after recording also invalidates the proof.
 function currentRecording(recorded, head, base) {
@@ -48,23 +56,13 @@ function inspectVideoBytes(bytes, head, base = "origin/main") {
   if (!currentRecording(recorded, head, base)) throw Error("Record again from the current head " + head);
   const meta = parseRecordingMeta(info.format?.tags?.description);
   if (!meta) {
-    throw Error("Video is missing recorder scenario metadata (demo and Stand-in). Record with record-proof.yml.");
+    throw Error("Video is missing truthful recording metadata (source: mac or recorder, demo script, and Stand-in). Record with scripts/proof/record-mac.mjs or record-proof.yml.");
   }
   return { duration: video.duration, recorded, meta };
 }
 
-function inspect(bytes, head, base = "origin/main") {
-  const { duration, recorded, meta } = inspectVideoBytes(bytes, head, base);
-  const source = git("show", `${recorded}:${meta.demo}`);
-  const checked = checkScenarioSource(source, { file: meta.demo });
-  if (checked.standIn !== meta.standIn) {
-    throw Error(`Video Stand-in metadata ("${meta.standIn}") does not match ${meta.demo} ("${checked.standIn}").`);
-  }
-  console.log(`Verified ${duration}s recorded at ${recorded} (${meta.demo}, Stand-in: ${meta.standIn})\nSHA256 ${digest(bytes)}`);
-}
-
-// Verifies with GitHub's Sigstore provenance attestation that these exact bytes came from record-proof.yml of this repository at `recorded`.
-function verifyAttestation(bytes, recorded) {
+// Verifies with GitHub's Sigstore provenance attestation that a video claiming `source: "recorder"` really came from record-proof.yml (refuses Mac films stamped as recorder).
+function verifyRecorderAttestation(bytes, recorded) {
   const targetRepo = repo();
   const signerWorkflow = `${targetRepo}/.github/workflows/record-proof.yml`;
   const dir = mkdtempSync(path.join(tmpdir(), "aideos-proof-attest-"));
@@ -82,13 +80,33 @@ function verifyAttestation(bytes, recorded) {
     } catch (error) {
       const detail = error instanceof Error ? error.message.split("\n")[0] : String(error);
       throw Error(
-        `Recording has no valid provenance attestation from ${signerWorkflow} at ${recorded}. Only films recorded by record-proof.yml are accepted (${detail}).`,
+        `Video claims to be made by the GitHub recorder (${signerWorkflow} at ${recorded}), but has no valid provenance attestation. A film made on a Mac must be recorded with scripts/proof/record-mac.mjs and stamped as mac (${detail}).`,
         { cause: error },
       );
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+function verifyScenarioMatchesRecording(recorded, meta, requireRealModel) {
+  let source;
+  try {
+    source = git("show", `${recorded}:${meta.demo}`);
+  } catch (error) {
+    throw Error(`Scenario script "${meta.demo}" does not exist at commit ${recorded}. Commit the demo script before recording.`, { cause: error });
+  }
+  const checked = checkScenarioSource(source, { file: meta.demo, requireRealModel });
+  if (checked.standIn !== meta.standIn) {
+    throw Error(`Video Stand-in metadata ("${meta.standIn}") does not match ${meta.demo} ("${checked.standIn}").`);
+  }
+  return checked;
+}
+
+function inspect(bytes, head, base = "origin/main") {
+  const { duration, recorded, meta } = inspectVideoBytes(bytes, head, base);
+  verifyScenarioMatchesRecording(recorded, meta, false);
+  console.log(`Verified ${duration}s ${meta.source} recording at ${recorded} (${meta.demo}, Stand-in: ${meta.standIn})\nSHA256 ${digest(bytes)}`);
 }
 
 // Retry transient transfer failures only. The local recording is always read-only.
@@ -108,8 +126,8 @@ async function transfer(url, options, read) {
 }
 
 async function upload(bytes, head) {
-  const { recorded } = inspectVideoBytes(bytes, head);
-  verifyAttestation(bytes, recorded);
+  const { recorded, meta } = inspectVideoBytes(bytes, head);
+  if (meta.source === "recorder") verifyRecorderAttestation(bytes, recorded);
   inspect(bytes, head);
   const id = gh("api", "repos/" + repo(), "--jq", ".id");
   const url = new URL("https://uploads.github.com/user-attachments/assets");
@@ -124,6 +142,7 @@ async function upload(bytes, head) {
 }
 
 async function verifyVideo(body, head, base, files) {
+  // Check the PR text structure before fetching the video so missing sections fail fast.
   checkPrHonestyLines(body);
   const id = body.match(/^https:\/\/github\.com\/user-attachments\/assets\/([a-f0-9-]{36})\r?$/m)?.[1];
   const hash = body.match(/^SHA256 ([a-f0-9]{64})\r?$/m)?.[1];
@@ -142,14 +161,15 @@ async function verifyVideo(body, head, base, files) {
   });
   if (digest(bytes) !== hash) throw Error("Video digest differs from the PR.");
   const { duration, recorded, meta } = inspectVideoBytes(bytes, head, base);
-  verifyAttestation(bytes, recorded);
+  // Now verify every timestamp in "How this film shows the change:" sits inside the actual video length.
+  const honesty = checkPrHonestyLines(body, duration);
+  if (meta.source === "recorder") verifyRecorderAttestation(bytes, recorded);
   const requireRealModel = touchesModelCode(files);
-  const scenarioSource = git("show", `${recorded}:${meta.demo}`);
-  const checked = checkScenarioSource(scenarioSource, { file: meta.demo, requireRealModel });
-  if (checked.standIn !== meta.standIn) {
-    throw Error(`Video Stand-in metadata ("${meta.standIn}") does not match ${meta.demo} ("${checked.standIn}").`);
+  const checked = verifyScenarioMatchesRecording(recorded, meta, requireRealModel);
+  if (!checked.isNone && /^none\.?$/i.test(honesty.standIn)) {
+    throw Error(`PR text says "Stand-in: ${honesty.standIn}", but the recorded video declares "Stand-in: ${meta.standIn}".`);
   }
-  console.log(`Verified attested ${duration}s recording at ${recorded} (${meta.demo}, Stand-in: ${meta.standIn})\nSHA256 ${hash}`);
+  console.log(`Verified ${meta.source} ${duration}s recording at ${recorded} (${meta.demo}, Stand-in: ${meta.standIn})\nSHA256 ${hash}`);
 }
 
 function checkChangedScenarios(files, head, requireRealModel) {
@@ -176,6 +196,7 @@ async function check(body, base, head, author) {
   const range = sha(base) + "..." + head;
   const files = changed(range);
   if (!files.length) throw Error("No changed files to verify.");
+  assertProofChangesAlone(files, ciDiffTouchesProof(range, files));
   const requireRealModel = touchesModelCode(files);
   checkChangedScenarios(files, head, requireRealModel);
   if (/^https:\/\/github\.com\/user-attachments\/assets\//m.test(body)) {
@@ -183,7 +204,7 @@ async function check(body, base, head, author) {
   }
   if (automatic(files, author)) return console.log("Documentation, CI or dependency bot change verified from git.");
   if (requireRealModel) {
-    throw Error("Video required: changes to how models work (backend/team, backend/agentRun, backend/agentBridge, backend/storyboard, backend/studioChat) need an attested recording where a real model works.");
+    throw Error("Video required: changes to how models work (backend/team, backend/agentRun, backend/agentBridge, backend/storyboard, backend/studioChat) need a recording where a real model works.");
   }
   const { added, removed } = publicChanges(git, range);
   if (added.length) throw Error("Video required for new or changed " + added.slice(0, 4).join(", "));
@@ -214,12 +235,11 @@ async function main([action, file, base = "origin/main", ref = "HEAD"]) {
   if (action === "inspect") return inspect(readFileSync(file), head, base);
   if (action === "verify-file") {
     const bytes = readFileSync(file);
-    const { recorded, meta } = inspectVideoBytes(bytes, sha(ref), base);
-    verifyAttestation(bytes, recorded);
+    const { duration, recorded, meta } = inspectVideoBytes(bytes, sha(ref), base);
+    if (meta.source === "recorder") verifyRecorderAttestation(bytes, recorded);
     const files = changed(sha(base) + "..." + sha(ref));
-    const source = git("show", `${recorded}:${meta.demo}`);
-    checkScenarioSource(source, { file: meta.demo, requireRealModel: touchesModelCode(files) });
-    return console.log(`Verified attested recording ${meta.demo} at ${recorded} (Stand-in: ${meta.standIn})`);
+    verifyScenarioMatchesRecording(recorded, meta, touchesModelCode(files));
+    return console.log(`Verified ${meta.source} ${duration}s recording ${meta.demo} at ${recorded} (Stand-in: ${meta.standIn})`);
   }
   if (action === "attach") return upload(readFileSync(file), head);
   if (action === "check") return check(readFileSync(file, "utf8"), base, sha(ref));
