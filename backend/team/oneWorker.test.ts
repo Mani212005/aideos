@@ -14,6 +14,7 @@ import { approveStoryboard, enableStoryboardGate, readStoryboard, requestStorybo
 import { voiceWav } from "../testSupport/designedFilm";
 import { rpc, teamDesk } from "../testSupport/teamDesk";
 import { jobPrompt } from "./jobPrompt";
+import { resolveStoryboardFormat } from "./storyboardStop";
 import { isOneWorkerTeam, type Seat, type Team, type Work } from "./types";
 import { loadWork } from "./workStore";
 
@@ -436,4 +437,37 @@ test("One worker: needs_approval recording stop preserves solo mode", async (t) 
   assert.equal(work.state, "needs_you");
   assert.equal(work.solo, true, "needs_approval stop keeps solo mode");
   assert.match(work.question ?? "", /Use this take/);
+});
+
+test("One worker: wide-only film stays wide when wish says 'short', and empty no-voice film writes script before storyboard", async (t) => {
+  const filmId = "solo-wide-empty-novoice";
+  const { folder } = await teamDesk(t, filmId, { prompt: jobPrompt }, { solo: true });
+  const stored = readStoredFilm(filmId)!;
+  const { scene: _s, design: _d, voiceover: _v, ...plain } = stored.film;
+  writeFilm(
+    filmId,
+    { ...plain, production: { ...plain.production, voice: "off", formats: ["long"] } },
+    { owner: false, baseRev: stored.rev },
+  );
+  fs.writeFileSync(path.join(folder, "script.md"), "", "utf8");
+  enableStoryboardGate(filmId);
+
+  const wish = "Write a short 3-scene script explaining why paper airplanes glide.";
+  assert.equal(resolveStoryboardFormat(filmId, undefined, wish), "long", "wide-only film must not switch to reel on everyday word 'short'");
+
+  const emptyWork: Work = {
+    id: "w-empty-1",
+    job: "orchestrator",
+    solo: true,
+    seat: { agent: "agy", model: "gemini-4-neon" },
+    state: "working",
+    what: wish,
+  };
+  const promptBeforeScript = jobPrompt(filmId, emptyWork);
+  assert.doesNotMatch(promptBeforeScript, /Your step right now is ONLY the storyboard/, "must not jump straight to storyboard while script.md is empty");
+
+  // Once script.md has real lines, jobPrompt switches to the wide storyboard step.
+  fs.writeFileSync(path.join(folder, "script.md"), scriptOf("Air pushed under the wing creates lift."), "utf8");
+  const promptAfterScript = jobPrompt(filmId, emptyWork);
+  assert.match(promptAfterScript, /Your step right now is ONLY the storyboard for format "long"/);
 });

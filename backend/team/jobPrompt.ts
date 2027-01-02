@@ -8,7 +8,9 @@ import type { Job } from "../agentRun/connectionTypes";
 import fs from "node:fs";
 import path from "node:path";
 import { filmContextText } from "../filmContext";
+import { readScriptText } from "../narrationLog";
 import { packageDir, readFilm } from "../pipeline/filmStore";
+import { scriptLines } from "../storyScript";
 import { scriptStop } from "./scriptStop";
 import { resolveStoryboardFormat, storyboardStop } from "./storyboardStop";
 import type { Work } from "./types";
@@ -59,7 +61,8 @@ export function jobPrompt(film: string, work: Work): string {
     ? "\n- The owner's video is the film. Keep its picture and timing. Add words, drawings and motion over or beside it. Never replace it with drawn scenes unless the owner asks."
     : "";
   const sb = storyboardStop(film, shape);
-  const scriptReady = scriptStop(film, shape).needs === "nothing";
+  const hasScript = scriptLines(readScriptText(packageDir(film))).length > 0;
+  const scriptReady = hasScript && scriptStop(film, shape).needs === "nothing";
   const contextText = filmContextText(film, shape)
     .trim()
     .replace(/^## (What the owner wants|Rules of this channel|The owner's storyboard|Approved storyboard)$/gm, (_, heading: string) => heading.toUpperCase());

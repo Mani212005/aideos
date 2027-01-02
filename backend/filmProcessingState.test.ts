@@ -176,6 +176,33 @@ test("finished film shows 'Your film is ready' only when checked, and says so ho
   const checkStep = unchecked.view.steps.find((s) => s.id === "review")!;
   assert.equal(checkStep.detail, "Not checked yet");
   assert.notEqual(checkStep.detail, "Skipped");
+
+  // Regression (#1139): if a wish finished (readyToExport) without Pictures or Movement running and the film is still undesigned,
+  // Studio must NEVER say "Your film is built" while Pictures and Movement say "Not run".
+  const unbuiltTeamWish: Wish = {
+    lead: work({ state: "needs_you", readyToExport: true }),
+    jobs: [work({ id: "w-script", by: "w-lead", job: "script", state: "done" })],
+  };
+  const unbuiltTeam = deriveFilmScreen(baseInput({ film: simpleFilm(), openWish: unbuiltTeamWish, latestWish: unbuiltTeamWish }));
+  assert.equal(unbuiltTeam.mode, "processing");
+  assert.equal(unbuiltTeam.view.kind, "ready");
+  assert.doesNotMatch(unbuiltTeam.view.headline, /your film is built/i);
+  assert.doesNotMatch(unbuiltTeam.view.detail, /the scenes are built/i);
+  assert.match(unbuiltTeam.view.headline, /not built yet/i);
+  assert.equal(unbuiltTeam.view.steps.find((s) => s.id === "pictures")?.detail, "Not run");
+  assert.equal(unbuiltTeam.view.steps.find((s) => s.id === "flow")?.detail, "Not run");
+
+  // Solo worker whose wish finished without designing scenes must also never claim Pictures/Movement are Done or "Your film is built".
+  const unbuiltSoloWish: Wish = {
+    lead: work({ state: "needs_you", solo: true, readyToExport: true }),
+    jobs: [],
+  };
+  const unbuiltSolo = deriveFilmScreen(baseInput({ film: simpleFilm(), openWish: unbuiltSoloWish, latestWish: unbuiltSoloWish }));
+  assert.equal(unbuiltSolo.mode, "processing");
+  assert.equal(unbuiltSolo.view.kind, "ready");
+  assert.doesNotMatch(unbuiltSolo.view.headline, /your film is built/i);
+  assert.equal(unbuiltSolo.view.steps.find((s) => s.id === "pictures")?.detail, "Not run");
+  assert.equal(unbuiltSolo.view.steps.find((s) => s.id === "flow")?.detail, "Not run");
 });
 
 test("every non-working state has one clear kind and next action: no maker, lines missing, failed, disk full, stopped, Studio restarted, no voice", () => {

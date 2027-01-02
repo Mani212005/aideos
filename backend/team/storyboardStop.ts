@@ -26,20 +26,26 @@ import {
 // Decides which shape ("long" or "reel") a wish or film targets when no explicit shape was passed.
 function activeStoryboardFormat(filmId: string, what = ""): StoryboardFormat {
   const film = readPackageFilm(filmId);
-  const shortOnly = film?.production?.formats?.length === 1 && film.production.formats[0] === "reel";
+  const formats = film?.production?.formats;
+  const shortOnly = formats?.length === 1 && formats[0] === "reel";
   if (shortOnly) return "reel";
+  const wideOnly = formats?.length === 1 && formats[0] === "long";
+  if (wideOnly) return "long";
   return /\bshort\b|\breel\b|\btall\b/i.test(what) ? "reel" : "long";
 }
 
-/** Resolves the shape for a caller (job or chat moment), always keeping Short-only films on "reel". */
+/** Resolves the shape for a caller (job or chat moment), always keeping single-format films on their chosen shape. */
 export function resolveStoryboardFormat(
   filmId: string,
   preferred?: StoryboardFormat,
   what = "",
 ): StoryboardFormat {
   const film = readPackageFilm(filmId);
-  const shortOnly = film?.production?.formats?.length === 1 && film.production.formats[0] === "reel";
+  const formats = film?.production?.formats;
+  const shortOnly = formats?.length === 1 && formats[0] === "reel";
   if (shortOnly) return "reel";
+  const wideOnly = formats?.length === 1 && formats[0] === "long";
+  if (wideOnly) return "long";
   if (preferred === "long" || preferred === "reel") return preferred;
   return activeStoryboardFormat(filmId, what);
 }

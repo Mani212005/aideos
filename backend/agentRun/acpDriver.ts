@@ -339,7 +339,7 @@ export const acpDriver: AgentDriver = {
           throw error;
         }
         sessionId = session.sessionId;
-        if (launch.resumesSession && options.conversation) onEvent({ type: "session", id: session.sessionId });
+        if (launch.resumesSession && resumeAdvertised(init.agentCapabilities) && options.conversation) onEvent({ type: "session", id: session.sessionId });
         if (endReason) return { ok: false, stop: endReason, exitCode: null, output: message.text };
         const modes = session.modes;
         if (modes && modes.currentModeId !== launch.sessionMode) {
