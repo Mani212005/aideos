@@ -1,56 +1,175 @@
 #!/usr/bin/env bash
-# File Description: Continuous proof demo for #1168: records a synthetic microphone take on the Script page, shows the saved raw take in the footer, reloads the page to prove the exact raw take returns with Record again and Use this take, then clicks Use this take and processes it.
-# Inputs and outputs: Output MP4 path -> continuous 10-60s H.264 yuv420p MP4 stamped with HEAD.
-# Used by: local Mac proof recording (`bash scripts/proof/restore-raw-take-on-reload.sh out.mp4`).
+# File Description: Continuous proof demo for #1168: records a synthetic microphone take on the Script page, shows the saved raw take in the footer, leaves Script and reloads the browser, reopens Script to show the exact raw take restored with Record again and Use this take, then clicks Use this take to process it.
+# Stand-in: microphone input is a synthetic tone
+# Inputs and outputs: Isolated hello-scene copy in AIDEOS_VIDEOS_DIR -> Chrome CDP session on PROOF_CDP_PORT.
+# Used by: scripts/proof/record-mac.mjs (`node scripts/proof/record-mac.mjs scripts/proof/restore-raw-take-on-reload.sh out/proof.mp4`).
 set -euo pipefail
 
-OUT_MP4="${1:-}"
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/aideos-proof-1168-XXXXXX")
-TMPHOME="$WORK/home"
-VIDEOS="$WORK/videos"
-mkdir -p "$TMPHOME" "$VIDEOS"
-cp -R examples/hello-scene "$VIDEOS/hello-scene"
-export PATH="$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-SHA=$(git rev-parse HEAD)
+WORK_BASE="${RUNNER_TEMP:-$(mktemp -d "${TMPDIR:-/tmp}/aideos-proof-1168-XXXXXX")}"
+WORK="$WORK_BASE/proof-1168"
+mkdir -p "$WORK"
+if [[ -z "${AIDEOS_VIDEOS_DIR:-}" ]]; then
+  export AIDEOS_VIDEOS_DIR="$WORK/videos"
+  mkdir -p "$AIDEOS_VIDEOS_DIR"
+  cp -R examples/hello-scene "$AIDEOS_VIDEOS_DIR/hello-scene"
+fi
 
-trap 'rm -rf "$WORK"' EXIT
+PORT="${PROOF_STUDIO_PORT:-4185}"
+CDP_PORT="${PROOF_CDP_PORT:-9222}"
+CHROME_BIN="${PROOF_CHROME_BIN:-$(command -v google-chrome || command -v chromium || command -v chromium-browser || echo '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')}"
+CHROME_PROFILE="$WORK/chrome-profile"
+SERVER_LOG="$WORK/studio-vite.log"
+SERVER_PID=""
+CHROME_PID=""
 
-cat >"$WORK/run.ts" <<'TS'
-import fs from "node:fs";
-import path from "node:path";
-import { execFileSync } from "node:child_process";
+if [[ -z "${AIDEOS_RENDER_BIN:-}" && -x "$PWD/native/target/release/aideos-render" ]]; then
+  export AIDEOS_RENDER_BIN="$PWD/native/target/release/aideos-render"
+fi
 
-const [repo, work, videosDir, outMp4, sha] = process.argv.slice(2);
-const { chromeForJourney, startEditor, StudioPage } = await import(path.join(repo, "backend/testSupport/studioDriver.ts"));
+cleanup() {
+  if [[ -n "${PROOF_WAIT_FILE:-}" ]]; then proof-wait end 2>/dev/null || true; fi
+  [[ -n "$CHROME_PID" ]] && kill "$CHROME_PID" 2>/dev/null || true
+  [[ -n "$SERVER_PID" ]] && kill "$SERVER_PID" 2>/dev/null || true
+  if [[ -z "${RUNNER_TEMP:-}" ]]; then rm -rf "$WORK_BASE"; fi
+}
+trap cleanup EXIT
 
-const filmDir = path.join(videosDir, "hello-scene");
-fs.writeFileSync(
-  path.join(filmDir, "script.md"),
-  "[NARRATION]\nThe harbour is quiet before dawn.\n\n[NARRATION]\nA brass lamp glows above the pier.\n",
-);
+mkdir -p "$CHROME_PROFILE"
+cat > "$AIDEOS_VIDEOS_DIR/hello-scene/script.md" <<'SCRIPT'
+[NARRATION]
+The harbour is quiet before dawn.
 
-const chrome = chromeForJourney("proof #1168");
-if (!chrome) throw new Error("Chrome not found");
-const server = await startEditor(videosDir, path.join(repo, "editor"));
+[NARRATION]
+A brass lamp glows above the pier.
+SCRIPT
+
+(
+  cd editor
+  ./node_modules/.bin/vite --port "$PORT" --strictPort --host 127.0.0.1
+) >"$SERVER_LOG" 2>&1 &
+SERVER_PID=$!
+
+for _ in $(seq 1 120); do
+  if curl -sf "http://127.0.0.1:$PORT/api/films" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.15
+done
+
+HEADLESS_FLAGS=()
+if [[ "${PROOF_MAC:-0}" == "1" ]]; then
+  HEADLESS_FLAGS=(--headless=new)
+fi
+
+"$CHROME_BIN" \
+  "${HEADLESS_FLAGS[@]}" \
+  --test-type \
+  --remote-debugging-port="$CDP_PORT" \
+  --no-sandbox \
+  --disable-gpu \
+  --disable-dev-shm-usage \
+  --disable-extensions \
+  --disable-background-networking \
+  --mute-audio \
+  --no-first-run \
+  --no-default-browser-check \
+  --user-data-dir="$CHROME_PROFILE" \
+  --window-position=0,0 \
+  --window-size=1280,720 \
+  "http://127.0.0.1:$PORT/?film=hello-scene#script" \
+  >/dev/null 2>&1 &
+CHROME_PID=$!
+
+for _ in $(seq 1 80); do
+  targets=$(curl -sf "http://127.0.0.1:$CDP_PORT/json/list" 2>/dev/null || true)
+  if [[ "$targets" == *"webSocketDebuggerUrl"* ]]; then
+    break
+  fi
+  sleep 0.15
+done
+
+bun - "$CDP_PORT" <<'WALK'
+const [cdpPort] = process.argv.slice(2);
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-let page: InstanceType<typeof StudioPage> | undefined;
-let recording = false;
-const framesDir = path.join(work, "frames");
-fs.mkdirSync(framesDir, { recursive: true });
-const frameTimes: Array<{ file: string; at: number }> = [];
-let recordLoop: Promise<void> | undefined;
+
+async function connect() {
+  for (let i = 0; i < 60; i++) {
+    try {
+      const list = (await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json()) as Array<{ type: string; webSocketDebuggerUrl?: string }>;
+      const target = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
+      if (target?.webSocketDebuggerUrl) {
+        const ws = new WebSocket(target.webSocketDebuggerUrl);
+        await new Promise((resolve, reject) => {
+          ws.addEventListener("open", resolve, { once: true });
+          ws.addEventListener("error", reject, { once: true });
+        });
+        let seq = 0;
+        const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+        ws.addEventListener("message", (ev) => {
+          const msg = JSON.parse(String(ev.data)) as { id?: number; error?: { message: string }; result?: unknown };
+          if (msg.id && pending.has(msg.id)) {
+            const p = pending.get(msg.id)!;
+            pending.delete(msg.id);
+            if (msg.error) p.reject(new Error(msg.error.message));
+            else p.resolve(msg.result);
+          }
+        });
+        const send = (method: string, params: Record<string, unknown> = {}) =>
+          new Promise<Record<string, unknown>>((resolve, reject) => {
+            const id = ++seq;
+            const timer = setTimeout(() => {
+              if (pending.delete(id)) reject(new Error(`CDP ${method} timed out`));
+            }, 15000);
+            pending.set(id, {
+              resolve: (v) => { clearTimeout(timer); resolve(v as Record<string, unknown>); },
+              reject: (e) => { clearTimeout(timer); reject(e); },
+            });
+            ws.send(JSON.stringify({ id, method, params }));
+          });
+        const evalJs = async <T = unknown>(expression: string): Promise<T> => {
+          const r = await send("Runtime.evaluate", { expression, returnByValue: true }) as { exceptionDetails?: { text?: string }; result?: { value: T } };
+          if (r.exceptionDetails) throw new Error(r.exceptionDetails.text || "JS error");
+          return r.result?.value as T;
+        };
+        const waitFor = async (expr: string, label: string, timeoutMs = 20000) => {
+          const deadline = Date.now() + timeoutMs;
+          while (Date.now() < deadline) {
+            if (await evalJs<boolean>(`Boolean(${expr})`).catch(() => false)) return;
+            await wait(120);
+          }
+          throw new Error(`Timed out waiting for ${label}`);
+        };
+        const clickText = async (label: string) => {
+          const ok = await evalJs<boolean>(`(() => {
+            const b = Array.from(document.querySelectorAll('button')).find((el) => el.textContent?.trim() === ${JSON.stringify(label)} && !el.disabled);
+            if (!b) return false;
+            b.click();
+            return true;
+          })()`);
+          if (!ok) throw new Error(`Button "${label}" not found`);
+        };
+        return { ws, send, evalJs, waitFor, clickText };
+      }
+    } catch { /* retry */ }
+    await wait(120);
+  }
+  throw new Error("CDP page did not appear");
+}
+
+const { ws, send, evalJs, waitFor, clickText } = await connect();
+const startAt = Date.now();
+const mark = (msg: string) => console.log(`[${((Date.now() - startAt) / 1000).toFixed(1)}s] ${msg}`);
 
 try {
-  page = await StudioPage.open(chrome);
-  await page.goto(`${server.url}/?film=hello-scene#script`);
-  await page.waitFor(`Boolean(document.querySelector('[data-testid="pp-record-btn"]'))`, "Script page Record button");
-  await page.eval(`document.querySelector('[data-testid="pp-settings-btn"]').click()`);
-  await page.waitFor(`Boolean(document.querySelector('[data-testid="pp-settings-popover"]'))`, "Settings popover");
-  await page.clickButton("Set speed");
-  await page.eval(`document.querySelector('button[aria-label="Close settings"]').click()`);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+  await waitFor(`document.querySelector('[data-testid="pp-record-btn"]')`, "Script page Record button", 30000);
+  await evalJs(`document.querySelector('[data-testid="pp-settings-btn"]')?.click()`);
+  await waitFor(`document.querySelector('[data-testid="pp-settings-popover"]')`, "Settings popover");
+  await clickText("Set speed");
+  await evalJs(`document.querySelector('button[aria-label="Close settings"]')?.click()`);
 
   // Synthetic WebAudio tone stream as stand-in microphone input (never uses real mic or owner voice).
-  await page.eval(`(() => {
+  await evalJs(`(() => {
     AnalyserNode.prototype.getFloatTimeDomainData = (samples) => samples.fill(0.05);
     navigator.mediaDevices.getUserMedia = async () => {
       const context = new AudioContext();
@@ -66,124 +185,41 @@ try {
       return output.stream;
     };
   })()`);
-  await wait(300);
-
-  const recStart = Date.now();
-  const mark = (label: string) => console.log(`[${((Date.now() - recStart) / 1000).toFixed(1)}s] ${label}`);
-  if (outMp4) {
-    recording = true;
-    recordLoop = (async () => {
-      let n = 0;
-      while (recording) {
-        const at = Date.now();
-        try {
-          const buf = await page!.screenshot("body");
-          const file = path.join(framesDir, `f-${String(n++).padStart(5, "0")}.png`);
-          fs.writeFileSync(file, buf);
-          frameTimes.push({ file, at });
-        } catch {
-          if (!recording) break;
-        }
-        const elapsed = Date.now() - at;
-        if (elapsed < 120) await wait(120 - elapsed);
-      }
-    })();
-  }
-
-  mark("Script page open before recording");
   await wait(1200);
 
   mark("Start synthetic recording");
-  await page.key("r");
-  await page.waitFor(`Boolean(document.querySelector('[data-testid="pp-rec-timer"]')?.innerText.match(/0:0[2-9]/))`, "recording timer >= 0:02");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "r", text: "r", code: "KeyR" });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "r", code: "KeyR" });
+  await waitFor(`document.querySelector('[data-testid="pp-rec-timer"]')?.innerText.match(/0:0[2-9]/)`, "recording timer >= 0:02");
   mark("Stop recording");
-  await page.clickButton("Stop", { exact: true });
+  await clickText("Stop");
 
-  const rawWait = `Boolean(document.querySelector('[data-testid="pp-use-this-take"]') && /voice-booth\\/audio\\/.*\\/raw\\.wav$/.test(document.querySelector('[data-testid="pp-take-bar"] audio')?.getAttribute('src') || ''))`;
-  await page.waitFor(rawWait, "raw take bar before reload");
-  const beforeSrc = await page.eval<string>(`document.querySelector('[data-testid="pp-take-bar"] audio')?.getAttribute('src') ?? ""`);
+  const rawWait = `document.querySelector('[data-testid="pp-use-this-take"]') && /voice-booth\\/audio\\/.*\\/raw\\.wav$/.test(document.querySelector('[data-testid="pp-take-bar"] audio')?.getAttribute('src') || '')`;
+  await waitFor(rawWait, "raw take bar before reload");
+  const beforeSrc = await evalJs<string>(`document.querySelector('[data-testid="pp-take-bar"] audio')?.getAttribute('src') ?? ""`);
   mark(`Raw take saved before reload: ${beforeSrc}`);
   await wait(2000);
 
-  // Leave Script -> full browser reload -> reopen Script so reload and unmount are unmistakably visible.
   mark("Leave Script and reload browser");
-  await page.clickButton("Film", { exact: true });
-  await page.waitFor(`location.hash === "#cut"`, "Film page");
+  await clickText("Film");
+  await waitFor(`location.hash === "#cut"`, "Film page");
   await wait(1200);
-  await page.reload();
-  await page.waitFor(`Boolean(document.querySelector('a, button'))`, "reloaded Studio");
-  await page.clickButton("Script", { exact: true });
-  await page.waitFor(rawWait, "raw take bar restored after reload");
-  const afterSrc = await page.eval<string>(`document.querySelector('[data-testid="pp-take-bar"] audio')?.getAttribute('src') ?? ""`);
+  await send("Page.reload", {});
+  await wait(800);
+  await waitFor(`document.querySelector('a, button')`, "reloaded Studio");
+  await clickText("Script");
+  await waitFor(rawWait, "raw take bar restored after reload");
+  const afterSrc = await evalJs<string>(`document.querySelector('[data-testid="pp-take-bar"] audio')?.getAttribute('src') ?? ""`);
   mark(`Raw take restored after reload: ${afterSrc} (same=${beforeSrc === afterSrc})`);
   if (beforeSrc !== afterSrc) throw new Error(`Take mismatch after reload: ${beforeSrc} vs ${afterSrc}`);
-  await wait(2400);
-
-  mark("Click Use this take");
-  await page.eval(`document.querySelector('[data-testid="pp-use-this-take"]').click()`);
-  await page.waitFor(`Boolean(document.querySelector('[data-testid="pp-use-take"]'))`, "processed take bar");
-  mark("Processed take ready with Use for Hello Scene");
   await wait(2200);
 
-  recording = false;
-  await recordLoop;
-  mark("Recording stopped");
-
-  if (outMp4) {
-    const listPath = path.join(work, "frames.txt");
-    const lines: string[] = [];
-    for (let i = 0; i < frameTimes.length; i++) {
-      const durMs = i + 1 < frameTimes.length ? Math.max(40, frameTimes[i + 1].at - frameTimes[i].at) : 250;
-      lines.push(`file '${frameTimes[i].file}'`);
-      lines.push(`duration ${(durMs / 1000).toFixed(3)}`);
-    }
-    lines.push(`file '${frameTimes[frameTimes.length - 1].file}'`);
-    fs.writeFileSync(listPath, lines.join("\n") + "\n");
-
-    const badgeDataUrl = await page!.eval<string>(`(() => {
-      const label = "Stand-in: microphone input is a synthetic tone";
-      const c = document.createElement("canvas");
-      const ctx = c.getContext("2d");
-      const font = "600 15px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
-      ctx.font = font;
-      const padX = 12, padY = 6;
-      const tw = Math.ceil(ctx.measureText(label).width);
-      c.width = tw + padX * 2;
-      c.height = 18 + padY * 2;
-      ctx.fillStyle = "rgba(15, 17, 21, 0.86)";
-      ctx.fillRect(0, 0, c.width, c.height);
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
-      ctx.lineWidth = 1;
-      ctx.strokeRect(0.5, 0.5, c.width - 1, c.height - 1);
-      ctx.font = font;
-      ctx.fillStyle = "#ffffff";
-      ctx.textBaseline = "middle";
-      ctx.fillText(label, padX, c.height / 2 + 0.5);
-      return c.toDataURL("image/png");
-    })()`);
-    const badgePng = path.join(work, "badge-standin.png");
-    fs.writeFileSync(badgePng, Buffer.from(badgeDataUrl.replace(/^data:image\/png;base64,/, ""), "base64"));
-
-    fs.mkdirSync(path.dirname(path.resolve(outMp4)), { recursive: true });
-    execFileSync("ffmpeg", [
-      "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", listPath, "-i", badgePng,
-      "-filter_complex", "[0:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2[base];[base][1:v]overlay=14:58,format=yuv420p[out]",
-      "-map", "[out]",
-      "-r", "15", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-      "-movflags", "+faststart", "-metadata", `comment=${sha}`,
-      path.resolve(outMp4),
-    ], { stdio: "inherit" });
-    console.log(`WROTE_MP4: ${path.resolve(outMp4)} (${frameTimes.length} frames)`);
-  }
+  mark("Click Use this take");
+  await evalJs(`document.querySelector('[data-testid="pp-use-this-take"]')?.click()`);
+  await waitFor(`document.querySelector('[data-testid="pp-use-take"]')`, "processed take bar");
+  mark("Processed take ready with Use for Hello Scene");
+  await wait(2000);
 } finally {
-  recording = false;
-  await recordLoop?.catch(() => {});
-  await page?.close();
-  server.stop();
+  ws.close();
 }
-TS
-
-if [ -z "${AIDEOS_RENDER_BIN:-}" ] && [ -x "$PWD/native/target/release/aideos-render" ]; then
-  export AIDEOS_RENDER_BIN="$PWD/native/target/release/aideos-render"
-fi
-HOME="$TMPHOME" bun "$WORK/run.ts" "$PWD" "$WORK" "$VIDEOS" "$OUT_MP4" "$SHA"
+WALK
