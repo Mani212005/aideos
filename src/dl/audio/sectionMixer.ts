@@ -209,7 +209,11 @@ export function sectionEnvelope(section: MixedSection, frame: number): number {
   return entrance * exit;
 }
 
-// Normalizes an effect, holds its peak under the narration's, then applies the author's gain: a cut counts from the level the effect really plays at, or, in a film finished before that rule, from the level asked for. A boost can never lift it over the ceiling.
+// How far under mix.targetLufs a recorded foley effect sits at volume 1 (measured as loudest 50 ms RMS above 150 Hz):
+// -23 dB at 100% and -25.5 dB at default 75%, clearly audible in a gap and noticed under speech without covering a word.
+const EFFECT_RMS50_UNDER_TARGET_DB = 7;
+
+// Normalizes an effect, holds its peak under the ceiling, then applies the author's gain: a cut counts from the level the effect really plays at, or, in a film finished before that rule, from the level asked for. A boost can never lift it over the ceiling.
 export function effectGain(effect: SoundtrackSfx, mix: SoundtrackMix, narrationPeakDb: number): number {
   const item = soundtrackItem(effect.item, effect.sha256);
   if (item.kind !== "sfx") throw new Error(`${item.id} is not a sound effect`);
@@ -217,8 +221,15 @@ export function effectGain(effect: SoundtrackSfx, mix: SoundtrackMix, narrationP
   const volume = effect.volume ?? 1;
   if (volume === 0) return 0;
   const authoredDb = effect.gainDb + 20 * Math.log10(volume);
-  const normalizedDb = mix.targetLufs - item.loudness.integratedLufs;
-  const ceilingDb = narrationPeakDb - peakGap - item.loudness.truePeakDb;
+  const maxRms50Db = (item.loudness as { maxRms50Db?: number }).maxRms50Db;
+  const useRms50 = mix.effectLevel === "rms50" && maxRms50Db !== undefined && !item.roles.includes("ui");
+  const normalizedDb = useRms50
+    ? mix.targetLufs - EFFECT_RMS50_UNDER_TARGET_DB - maxRms50Db
+    : mix.targetLufs - item.loudness.integratedLufs;
+  // Crisp recorded foley carries 17-26 dB crest factors; hold its true peak under mix.maxTruePeakDb (-1 dBTP) so 50 ms loudness reaches the target without clipping even over compressed narration.
+  const ceilingDb = useRms50
+    ? (mix.maxTruePeakDb ?? -1) - item.loudness.truePeakDb
+    : narrationPeakDb - peakGap - item.loudness.truePeakDb;
   if (mix.effectCutsFrom === "request") return dbGain(Math.min(normalizedDb + authoredDb, ceilingDb));
   return dbGain(Math.min(normalizedDb + Math.max(0, authoredDb), ceilingDb) + Math.min(0, authoredDb));
 }

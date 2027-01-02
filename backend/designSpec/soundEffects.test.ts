@@ -9,19 +9,28 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import committedLibrary from "../../src/dl/audio/library.json";
 import { DEFAULT_SFX_VOLUME, findRealSoundEffect, isRealSoundEffect, realSoundEffects } from "../../src/dl/audio/foleyLibrary";
+import { effectGain } from "../../src/dl/audio/sectionMixer";
 import { deliveryTimeline } from "../../src/dl/delivery";
-import { parseFilm } from "../../src/dl/schema";
+import { normalizeFilmSoundtrack, parseFilm } from "../../src/dl/schema";
+import { effectHeardAt, measureStemFiles, voiceLevel } from "../exportGate/sound";
 import { withoutGenerated } from "../filmEdits";
+import { nativeJourneysRequired } from "../journeys/nativeFrames";
+import { nativeBinaryProblem } from "../nativeRenderer";
 import { readFilm } from "../pipeline/filmStore";
 import { resolveAudio } from "../renderIr/emitAudio";
+import { levels, mixStemNatively } from "../review/music";
 import { handleMediaRoute } from "../server/routes/media";
+import { prepareSoundtrack } from "../soundtrack";
 import { loadFixtureFilm } from "../testSupport/fixtureFilms";
 import { toolText, withMcpClient } from "../testSupport/mcpClient";
+import { tone } from "../testSupport/soundtrackTones";
 import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
 import { removeFilmPackage, writeFixtureFilm } from "../testSupport/writeFixtureFilm";
+import { resolvePackageDir } from "../videoPackageLoader";
 import { rebuildStudioSoundtrack } from "./soundtrackStudio";
 
 function seedPlainFilm(slug: string, extra?: Record<string, unknown>): void {
@@ -337,4 +346,125 @@ test("MCP edit tools expose cuts and real sound effects and let the model place,
     assert.equal(afterEdit?.soundtrack?.sfx[0].timeSec, 5.5);
     assert.equal(afterEdit?.soundtrack?.sfx[0].volume, 0.3);
   });
+});
+
+test("every real foley effect in the picker carries a measured 50 ms loudness and levels into one audible band under voice at default 75%", () => {
+  const catalog = realSoundEffects(committedLibrary.items);
+  const mix = normalizeFilmSoundtrack(parseFilm(loadFixtureFilm("fixture-canvas-a"))).mix;
+  assert.equal(mix.effectLevel, "rms50");
+  const narrationPeakDb = -5.0; // -16 LUFS mono narration after stereo panLaw
+
+  for (const entry of catalog) {
+    const raw = committedLibrary.items.find((item) => item.id === entry.id)!;
+    const maxRms50Db = (raw.loudness as { maxRms50Db?: number }).maxRms50Db;
+    assert.equal(typeof maxRms50Db, "number", `${entry.id} must record measured loudness.maxRms50Db`);
+    const gainDb = 20 * Math.log10(
+      effectGain({ item: entry.id, timeSec: 1, gainDb: 0, volume: DEFAULT_SFX_VOLUME }, mix, narrationPeakDb),
+    );
+    const mixedRms50Db = maxRms50Db! + gainDb;
+    const mixedTruePeakDb = raw.loudness.truePeakDb + gainDb;
+    assert.ok(
+      mixedRms50Db >= -30.5 && mixedRms50Db <= -24.5,
+      `${entry.id} at default 75% lands at ${mixedRms50Db.toFixed(1)} dB 50 ms RMS (expected -30.5 to -24.5 dB)`,
+    );
+    assert.ok(
+      mixedTruePeakDb <= -3.0,
+      `${entry.id} at default 75% peaks at ${mixedTruePeakDb.toFixed(1)} dBTP (must stay safely below -3.0 dBTP)`,
+    );
+  }
+});
+
+const nativeProblem = nativeBinaryProblem();
+const skipNativeMix = nativeProblem && !nativeJourneysRequired() ? nativeProblem : false;
+
+test("measured native mix: a sharp-crest foley click at default 75% is heard in a silent gap and under speech without covering the voice", { skip: skipNativeMix, timeout: 120000 }, async (t) => {
+  const slug = `sfx-measured-${Date.now().toString(36)}`;
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-sfx-level-"));
+  const pkg = resolvePackageDir(slug);
+  fs.mkdirSync(pkg, { recursive: true });
+  t.after(() => {
+    fs.rmSync(work, { recursive: true, force: true });
+    removeFilmPackage(slug);
+  });
+
+  // Speech-like -16 LUFS narration: speaks 0.5-3.0s, silent gap 3.0-5.5s, speaks 5.5-9.0s.
+  const voicePath = path.join(pkg, "voice.wav");
+  tone(voicePath, 440, 10, {
+    lufs: -16,
+    gate: "((gte(t,0.5)*lt(t,3.0))+(gte(t,5.5)*lt(t,9.0)))*pow(abs(sin(2*PI*3*t)),2)",
+  });
+
+  // Write a stereo 23 dB-crest click WAV matching typewriter-click's loudness (-5.8 dBTP peak, ~-28.7 dB 50 ms RMS >150 Hz).
+  // Mixkit recordings are stereo (no -3 dB mono panLaw upmix), so encode stereo PCM here too.
+  const sr = 48_000;
+  const frames = Math.round(0.22 * sr);
+  const peakAmp = 10 ** (-5.8 / 20);
+  const pcm = Buffer.alloc(44 + frames * 4);
+  pcm.write("RIFF", 0);
+  pcm.writeUInt32LE(36 + frames * 4, 4);
+  pcm.write("WAVEfmt ", 8);
+  pcm.writeUInt32LE(16, 16);
+  pcm.writeUInt16LE(1, 20);
+  pcm.writeUInt16LE(2, 22);
+  pcm.writeUInt32LE(sr, 24);
+  pcm.writeUInt32LE(sr * 4, 28);
+  pcm.writeUInt16LE(4, 32);
+  pcm.writeUInt16LE(16, 34);
+  pcm.write("data", 36);
+  pcm.writeUInt32LE(frames * 4, 40);
+  for (let i = Math.round(0.10 * sr); i < Math.round(0.13 * sr); i++) {
+    const dt = (i - Math.round(0.10 * sr)) / sr;
+    const sample = Math.max(-1, Math.min(1, peakAmp * Math.exp(-dt * 975) * Math.sin(2 * Math.PI * 1800 * dt)));
+    const int16 = Math.round(sample * 32767);
+    pcm.writeInt16LE(int16, 44 + i * 4);
+    pcm.writeInt16LE(int16, 44 + i * 4 + 2);
+  }
+  const clickPath = path.join(pkg, "sharp-click.wav");
+  fs.writeFileSync(clickPath, pcm);
+
+  const base = loadFixtureFilm("fixture-canvas-a");
+  const film = prepareSoundtrack(parseFilm({
+    ...base,
+    id: slug,
+    voiceover: { src: `videos/${slug}/voice.wav`, volume: 1 },
+    soundtrack: {
+      sections: [],
+      sfx: [
+        { item: "typewriter-click", src: `videos/${slug}/sharp-click.wav`, timeSec: 4.0, gainDb: 0, volume: DEFAULT_SFX_VOLUME, event: "hit" },
+        { item: "typewriter-click", src: `videos/${slug}/sharp-click.wav`, timeSec: 6.75, gainDb: 0, volume: DEFAULT_SFX_VOLUME, event: "hit" },
+      ],
+      mix: { targetLufs: -16, duckDb: -18, transitionDuckDb: 0, pauseGainDb: -10, musicOnlyGainDb: -8, effectCutsFrom: "played", effectStart: "file", effectLevel: "rms50" },
+    },
+    shots: base.shots.slice(0, 2).map((shot, idx) => ({ ...shot, id: `s${idx + 1}`, dur: 5 })),
+  }));
+  writeFixtureFilm(slug, film);
+
+  const fxWav = path.join(work, "effects.wav");
+  const voiceWav = path.join(work, "voice.wav");
+  const musicWav = path.join(work, "music.wav");
+  await mixStemNatively(film, "long", "effects", fxWav, work);
+  await mixStemNatively(film, "long", "narration", voiceWav, work);
+  await mixStemNatively(film, "long", "music", musicWav, work);
+
+  const stems = await measureStemFiles({ voice: voiceWav, music: musicWav, effects: fxWav });
+  const voiceMed = voiceLevel(stems)!;
+  const fxLevels = await levels(fxWav, 2400, { highpassHz: 150 });
+  const gapMax = Math.max(...fxLevels.slice(Math.floor(3.8 / 0.05), Math.ceil(4.6 / 0.05)));
+  const speechMax = Math.max(...fxLevels.slice(Math.floor(6.6 / 0.05), Math.ceil(7.4 / 0.05)));
+
+  assert.equal(effectHeardAt(stems, 4.0), true, `effect in silent gap must be heard (50 ms RMS=${gapMax.toFixed(1)} dB, voice=${voiceMed.toFixed(1)} dB)`);
+  assert.equal(effectHeardAt(stems, 6.75), true, `effect under speech must be noticed (50 ms RMS=${speechMax.toFixed(1)} dB, voice=${voiceMed.toFixed(1)} dB)`);
+  assert.ok(gapMax >= -31 && gapMax <= -22, `gap 50 ms RMS out of audible band: ${gapMax.toFixed(1)} dB`);
+  assert.ok(speechMax < voiceMed - 4, `effect under speech must stay below the voice (${speechMax.toFixed(1)} dB vs voice ${voiceMed.toFixed(1)} dB)`);
+
+  // Under the saved-film peak-cap rule, the exact same click stays quiet (< -35 dB), proving old films are unchanged.
+  const legacyFilm = parseFilm({
+    ...film,
+    soundtrack: { ...film.soundtrack!, mix: { ...film.soundtrack!.mix, effectLevel: "peak" } },
+  });
+  const legacyFxWav = path.join(work, "legacy-effects.wav");
+  await mixStemNatively(legacyFilm, "long", "effects", legacyFxWav, work);
+  const legacyMax = Math.max(...(await levels(legacyFxWav, 2400, { highpassHz: 150 })).slice(Math.floor(3.8 / 0.05), Math.ceil(4.6 / 0.05)));
+  assert.ok(legacyMax < -35, `saved-film peak rule should keep its older level, got ${legacyMax.toFixed(1)} dB`);
+  assert.ok(gapMax - legacyMax >= 9, `rms50 rule should lift sharp-crest click by at least 9 dB (got +${(gapMax - legacyMax).toFixed(1)} dB)`);
 });

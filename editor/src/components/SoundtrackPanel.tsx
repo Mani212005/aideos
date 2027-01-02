@@ -345,7 +345,6 @@ export function SoundtrackPanel({
                   Playhead
                 </Button>
               </div>
-              <p className="text-xs leading-relaxed text-ink-mute">Real recordings only, kept quiet under the voice. Click play to hear, or click a name to place it.</p>
               {!foleyCatalog.length ? (
                 <p className="text-xs text-ink-mute">No sound effects available in the library.</p>
               ) : (
@@ -390,7 +389,7 @@ export function SoundtrackPanel({
             </div>
           ) : null}
           {!effects.length ? (
-            <p className="text-xs text-ink-mute">No sound effects yet. Click Add effect to place one.</p>
+            <p className="text-xs text-ink-mute">No sound effects.</p>
           ) : (
             <div className="space-y-2">
               {effects.map((effect, index) => {

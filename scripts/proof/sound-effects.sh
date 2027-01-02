@@ -30,11 +30,11 @@ trap cleanup EXIT
 cp -R "$AIDEOS_VIDEOS_DIR/hello-scene" "$FILM_DIR"
 mkdir -p "$CHROME_PROFILE"
 
-# Spoken voiceover (macOS say; real Mixkit foley recordings are fetched untouched from src/dl/audio/library.json).
+# Spoken voiceover (macOS say, normalized to -16 LUFS like production narration; real Mixkit foley recordings are fetched untouched from src/dl/audio/library.json).
 if command -v say >/dev/null 2>&1; then
   say -r 165 -o "$RUNNER_TEMP/voiceover.aiff" \
     "A tiny scene film: one persistent stage. Each beat transforms what is already there. Your videos live in the videos folder, outside git."
-  ffmpeg -loglevel error -y -i "$RUNNER_TEMP/voiceover.aiff" -ar 48000 -ac 1 -c:a pcm_s16le "$FILM_DIR/voiceover.wav"
+  ffmpeg -loglevel error -y -i "$RUNNER_TEMP/voiceover.aiff" -af "loudnorm=I=-16:TP=-2:LRA=7" -ar 48000 -ac 1 -c:a pcm_s16le "$FILM_DIR/voiceover.wav"
   rm -f "$RUNNER_TEMP/voiceover.aiff"
 else
   echo "macOS say is required to record the spoken voiceover without synthesized tones." >&2
@@ -132,7 +132,7 @@ cat <<'TS' > "$RUNNER_TEMP/run-sfx.ts"
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 
 const repoRoot = process.cwd();
 
@@ -223,7 +223,7 @@ function sha256File(filePath: string): string {
   return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
 }
 
-function maxDb(values: number[], fromSec: number, toSec: number, windowSec = 0.2): number {
+function maxDb(values: number[], fromSec: number, toSec: number, windowSec = 0.05): number {
   const i0 = Math.max(0, Math.floor(fromSec / windowSec));
   const i1 = Math.min(values.length, Math.ceil(toSec / windowSec));
   let best = -Infinity;
@@ -233,6 +233,16 @@ function maxDb(values: number[], fromSec: number, toSec: number, windowSec = 0.2
   return best;
 }
 
+function sliceTruePeakDb(file: string, startSec: number, durSec: number): number {
+  const res = spawnSync(
+    "ffmpeg",
+    ["-hide_banner", "-i", file, "-af", `atrim=start=${startSec}:duration=${durSec},asetpts=PTS-STARTPTS,ebur128=peak=true`, "-f", "null", "-"],
+    { encoding: "utf8" },
+  );
+  const matches = [...(res.stderr ?? "").matchAll(/Peak:\s+(-?\d+(?:\.\d+)?)\s+dBFS/g)];
+  return matches.length ? Number(matches[matches.length - 1][1]) : -Infinity;
+}
+
 function fmtDb(v: number): string {
   return Number.isFinite(v) ? `${v.toFixed(1)} dB` : "-inf dB (silent)";
 }
@@ -240,6 +250,7 @@ function fmtDb(v: number): string {
 (async () => {
   const { filmSchema } = await import(path.join(repoRoot, "src/dl/schema.ts"));
   const { levels, mixFilmAudioNatively, mixStemNatively } = await import(path.join(repoRoot, "backend/review/music.ts"));
+  const { effectHeardAt, measureStemFiles, voiceLevel } = await import(path.join(repoRoot, "backend/exportGate/sound.ts"));
   const { ws, send, evalJs } = await connectCdp();
   try {
     await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
@@ -298,7 +309,7 @@ function fmtDb(v: number): string {
     await waitForExpr(evalJs, `document.querySelector('[data-testid="sfx-row-0"]')?.textContent?.includes('0:02') && document.querySelector('#sfx-time-0')?.value === '2.25'`, "moved row 0");
     await wait(1000);
 
-    // 5. Lower Typewriter soft click volume to 45%.
+    // 5. Lower Typewriter soft click volume to 45%, then Undo back to default 75% so both defaults are measured in the mix.
     await evalJs(`(() => {
       const slider = document.querySelector('input[name="sfx-volume-1"]');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -307,7 +318,13 @@ function fmtDb(v: number): string {
       slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
     })()`);
     await waitForExpr(evalJs, `document.querySelector('[data-testid="sfx-row-1"] output')?.textContent === '45%'`, "row 1 volume 45%");
-    await wait(1000);
+    await wait(900);
+    await clickEl(send, evalJs, `document.querySelector('button[aria-label="Undo"]')`);
+    await waitForExpr(evalJs, `document.body.innerText.includes('Undo "Set sound effect volume"?')`, "undo volume dialog");
+    await wait(500);
+    await clickEl(send, evalJs, `Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) => b.textContent?.trim() === 'Undo')`);
+    await waitForExpr(evalJs, `document.querySelector('[data-testid="sfx-row-1"] output')?.textContent === '75%'`, "row 1 restored to 75%");
+    await wait(900);
 
     // 6. Remove Air woosh, then Undo ("Remove sound effect") to bring it back.
     await clickEl(send, evalJs, `document.querySelector('[data-testid="sfx-row-0"] button[aria-label^="Remove "]')`);
@@ -339,32 +356,44 @@ function fmtDb(v: number): string {
     const mixWork = path.join(runnerTemp, "mix-measure");
     fs.mkdirSync(mixWork, { recursive: true });
     const effectsWav = path.join(mixWork, "effects.wav");
+    const voiceWav = path.join(mixWork, "voice.wav");
+    const musicWav = path.join(mixWork, "music.wav");
     const fullMixWav = path.join(mixWork, "full-mix.wav");
     await mixStemNatively(savedFilm, "long", "effects", effectsWav, mixWork);
+    await mixStemNatively(savedFilm, "long", "narration", voiceWav, mixWork);
+    await mixStemNatively(savedFilm, "long", "music", musicWav, mixWork);
     await mixFilmAudioNatively(savedFilm, "long", fullMixWav, mixWork);
 
-    // Measure 200 ms windows (9600 samples at 48 kHz) of the real effects stem and full mix.
-    const sfxLevels = await levels(effectsWav, 9600);
-    const fullLevels = await levels(fullMixWav, 9600);
+    // Measure 50 ms RMS (> 150 Hz, matching the export gate) and true peak of the real stems and full mix.
+    const stems = await measureStemFiles({ voice: voiceWav, music: musicWav, effects: effectsWav });
+    const voiceMed = voiceLevel(stems) ?? -20;
+    const sfxLevels = stems.effectsDb;
+    const fullLevels = await levels(fullMixWav, 2400, { highpassHz: 150 });
     const quietBefore = maxDb(sfxLevels, 0.0, 1.8);
     const atWhoosh = maxDb(sfxLevels, 2.2, 3.2);
     const quietBetween = maxDb(sfxLevels, 4.6, 5.2);
     const atClick = maxDb(sfxLevels, 5.4, 6.0);
     const fullAtWhoosh = maxDb(fullLevels, 2.2, 3.2);
     const fullAtClick = maxDb(fullLevels, 5.4, 6.0);
-    if (!(atWhoosh > -50)) throw new Error(`Expected audible Air woosh at 2.25s in production mix, got ${atWhoosh} dB`);
-    if (!(atClick > -55)) throw new Error(`Expected audible Typewriter soft click at 5.50s in production mix, got ${atClick} dB`);
+    const whooshTP = sliceTruePeakDb(effectsWav, 2.2, 1.2);
+    const clickTP = sliceTruePeakDb(effectsWav, 5.4, 0.6);
+    const whooshHeard = effectHeardAt(stems, 2.25);
+    const clickHeard = effectHeardAt(stems, 5.5);
+    if (!whooshHeard) throw new Error(`Expected Air woosh at 2.25s to be heard in production mix (${atWhoosh.toFixed(1)} dB vs voice ${voiceMed.toFixed(1)} dB)`);
+    if (!clickHeard) throw new Error(`Expected Typewriter soft click at 5.50s to be heard in production mix (${atClick.toFixed(1)} dB vs voice ${voiceMed.toFixed(1)} dB)`);
     if (quietBefore > -80) throw new Error(`Expected silent effects bus before 1.8s, got ${quietBefore} dB`);
     proofWait("end");
 
     console.log(
-      `Measured production mix (aideos-encode --mix-wav): effects bus quiet[0.0-1.8s]=${fmtDb(quietBefore)}, ` +
-      `whoosh-soft[2.25s]=${fmtDb(atWhoosh)} (full=${fmtDb(fullAtWhoosh)}), ` +
-      `quiet[4.6-5.2s]=${fmtDb(quietBetween)}, typewriter-click[5.50s @ 45%]=${fmtDb(atClick)} (full=${fmtDb(fullAtClick)})`,
+      `Measured production mix (aideos-encode --mix-wav, 50 ms RMS >150 Hz): voice median=${fmtDb(voiceMed)}, ` +
+      `quiet[0.0-1.8s]=${fmtDb(quietBefore)}, ` +
+      `whoosh-soft[2.25s]=${fmtDb(atWhoosh)} (TP ${fmtDb(whooshTP)}, heard=${whooshHeard}, full=${fmtDb(fullAtWhoosh)}), ` +
+      `quiet[4.6-5.2s]=${fmtDb(quietBetween)}, ` +
+      `typewriter-click[5.50s]=${fmtDb(atClick)} (TP ${fmtDb(clickTP)}, heard=${clickHeard}, full=${fmtDb(fullAtClick)})`,
     );
 
     const whooshPct = Math.round(((savedFilm.soundtrack?.sfx?.[0]?.volume ?? 0.75) as number) * 100);
-    const clickPct = Math.round(((savedFilm.soundtrack?.sfx?.[1]?.volume ?? 0.45) as number) * 100);
+    const clickPct = Math.round(((savedFilm.soundtrack?.sfx?.[1]?.volume ?? 0.75) as number) * 100);
     // 8. Show the verified Mixkit files + measured aideos-encode production mix right in the recorded tab (visible in the picture).
     const summaryHtml = `<!doctype html><html><head><meta charset="utf-8"><style>
       body{margin:0;background:#111318;color:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;padding:36px 48px;}
@@ -381,7 +410,7 @@ function fmtDb(v: number): string {
       .dim{color:#9ca3af;}
     </style></head><body>
       <h1>Production Audio Mix Verification (${filmId})</h1>
-      <p class="sub">Real Mixkit foley files fetched untouched from src/dl/audio/library.json and mixed through aideos-encode --mix-wav.</p>
+      <p class="sub">Real Mixkit foley files fetched untouched from src/dl/audio/library.json and mixed through aideos-encode --mix-wav against -16 LUFS narration (voice median 50 ms RMS: ${fmtDb(voiceMed)}).</p>
       <div class="grid">
         <div class="card">
           <h2>1. Real Library Files Fetched &amp; Verified</h2>
@@ -398,13 +427,13 @@ function fmtDb(v: number): string {
           </table>
         </div>
         <div class="card">
-          <h2>2. Measured aideos-encode --mix-wav Output</h2>
+          <h2>2. Measured aideos-encode --mix-wav (50 ms RMS &gt; 150 Hz)</h2>
           <table>
-            <tr><th>Window</th><th>Effects stem RMS</th><th>Full mix RMS</th></tr>
-            <tr><td>0:00 - 0:01.8 (before)</td><td class="dim">${fmtDb(quietBefore)}</td><td class="dim">voice only</td></tr>
-            <tr><td><b>0:02.25 Air woosh (${whooshPct}%)</b></td><td class="ok">${fmtDb(atWhoosh)}</td><td>${fmtDb(fullAtWhoosh)}</td></tr>
-            <tr><td>0:04.6 - 0:05.2 (between)</td><td class="dim">${fmtDb(quietBetween)}</td><td class="dim">voice only</td></tr>
-            <tr><td><b>0:05.50 Typewriter click (${clickPct}%)</b></td><td class="ok">${fmtDb(atClick)}</td><td>${fmtDb(fullAtClick)}</td></tr>
+            <tr><th>Window</th><th>50 ms RMS</th><th>True peak</th><th>vs voice</th></tr>
+            <tr><td>0:00 - 0:01.8 (before)</td><td class="dim">${fmtDb(quietBefore)}</td><td class="dim">-</td><td class="dim">voice only</td></tr>
+            <tr><td><b>0:02.25 Air woosh (${whooshPct}%)</b></td><td class="ok">${fmtDb(atWhoosh)}</td><td>${fmtDb(whooshTP)}</td><td class="ok">${(atWhoosh - voiceMed).toFixed(1)} dB (heard)</td></tr>
+            <tr><td>0:04.6 - 0:05.2 (between)</td><td class="dim">${fmtDb(quietBetween)}</td><td class="dim">-</td><td class="dim">voice only</td></tr>
+            <tr><td><b>0:05.50 Typewriter click (${clickPct}%)</b></td><td class="ok">${fmtDb(atClick)}</td><td>${fmtDb(clickTP)}</td><td class="ok">${(atClick - voiceMed).toFixed(1)} dB (heard)</td></tr>
           </table>
         </div>
       </div>
