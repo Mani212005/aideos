@@ -60,4 +60,5 @@ Commands:
   deleted [options]                                   List deleted films kept in videos/.deleted and hidden built-in examples
   toolbox [options] [what...]                         Show every creative tool a film can use: looks, light, sound, voices and more
   vision [options] <film>                             What the owner wants from a film: asked before anything is planned, and saved with the film
+  runs [options] <film>                               Show where the time of a film's model runs went (reads the private per-film JSONL run log)
   help [command]                                      display help for command

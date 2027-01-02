@@ -6,7 +6,7 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { agentEnvironment } from "./agents";
-import type { AgentDriver, RunOutcome } from "./driver";
+import type { AgentDriver, RunOutcome, RunTokens } from "./driver";
 import type { RunStop } from "./connectionTypes";
 import { signalTree, tail, trackAgentStop } from "./processGroup";
 import { isToolResultError } from "./toolResultError";
@@ -37,6 +37,10 @@ interface Packet {
     item?: Item;
     turn?: { status: string; error?: { message: string } };
     rateLimits?: { primary?: RateWindow; secondary?: RateWindow };
+    tokenUsage?: {
+      last?: { inputTokens?: number; outputTokens?: number; reasoningOutputTokens?: number; cachedInputTokens?: number; totalTokens?: number };
+      total?: { inputTokens?: number; outputTokens?: number; reasoningOutputTokens?: number; cachedInputTokens?: number; totalTokens?: number };
+    };
   };
   result?: {
     thread?: { id: string };
@@ -117,6 +121,7 @@ export const codexChatDriver: AgentDriver = {
       let output = "";
       let stderr = "";
       let refill = "";
+      let tokens: RunTokens | undefined;
       let stopping: RunStop | undefined;
       let outcome: RunOutcome | undefined;
       let interruptTimer: NodeJS.Timeout | undefined;
@@ -144,7 +149,8 @@ export const codexChatDriver: AgentDriver = {
         signal.removeEventListener("abort", cancel);
         outcome = { ok: stop === "end_turn", stop, exitCode: null, output: message || answer(),
           ...(sessionLost ? { sessionLost: true } : {}),
-          ...(maker && message ? { errorText: message } : {}) };
+          ...(maker && message ? { errorText: message } : {}),
+          ...(tokens ? { tokens } : {}) };
         child.stdin.end();
         signalTree(child, "SIGTERM");
         killTimer = setTimeout(() => signalTree(child, "SIGKILL"), Math.min(options.killGraceMs, 400));
@@ -220,6 +226,21 @@ export const codexChatDriver: AgentDriver = {
           const windows = [params?.rateLimits?.primary, params?.rateLimits?.secondary];
           const reset = Math.max(...windows.map((w) => w && w.usedPercent >= 100 ? w.resetsAt ?? 0 : 0));
           refill = reset > 0 ? new Date(reset * 1000).toISOString() : "";
+        }
+        if (method === "thread/tokenUsage/updated" && params?.tokenUsage) {
+          const u = params.tokenUsage.last ?? params.tokenUsage.total;
+          if (u) {
+            const parsed: RunTokens = {};
+            if (typeof u.inputTokens === "number") parsed.inputTokens = u.inputTokens;
+            if (typeof u.outputTokens === "number") parsed.outputTokens = u.outputTokens;
+            if (typeof u.reasoningOutputTokens === "number") parsed.thinkingTokens = u.reasoningOutputTokens;
+            if (typeof u.cachedInputTokens === "number") parsed.cachedTokens = u.cachedInputTokens;
+            if (typeof u.totalTokens === "number") parsed.totalTokens = u.totalTokens;
+            if (Object.keys(parsed).length > 0) {
+              tokens = parsed;
+              emit({ type: "tokens", tokens: parsed });
+            }
+          }
         }
         if (!params || params.threadId !== threadId || (turnId && params.turnId && params.turnId !== turnId)) return;
         const item = params.item;

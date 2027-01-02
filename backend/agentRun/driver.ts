@@ -11,6 +11,15 @@
 import type { ClaudeAuthMode, ConnectionModel, RunStop } from "./connectionTypes";
 import type { RunAgent } from "./agents";
 
+/** Token counts reported by a maker for a turn, when available. */
+export interface RunTokens {
+  inputTokens?: number;
+  outputTokens?: number;
+  thinkingTokens?: number;
+  cachedTokens?: number;
+  totalTokens?: number;
+}
+
 /** Something the agent did while it ran, in the terms the studio shows. */
 export type RunEvent =
   | { type: "text"; text: string }
@@ -27,6 +36,7 @@ export type RunEvent =
     }
   | { type: "blocked"; title: string }
   | { type: "note"; text: string }
+  | { type: "tokens"; tokens: RunTokens }
   /** The id the agent gives this conversation, so a later message can continue it. */
   | { type: "session"; id: string };
 
@@ -50,6 +60,8 @@ export interface RunOutcome {
   actualModel?: string;
   /** The live chat model list reported by the agent session, when available. */
   sessionModels?: ConnectionModel[];
+  /** Token usage reported by the maker for this run, when available. */
+  tokens?: RunTokens;
 }
 
 /** What one run needs. */

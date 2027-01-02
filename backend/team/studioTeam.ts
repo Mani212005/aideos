@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { deliveryTimeline } from "../../src/dl/delivery";
 import { liveActivity } from "../agentBridge/liveActivity";
+import { openRunLogSession } from "../agentBridge/runLog";
 import { connectionManager } from "../agentRun/connections";
 import { CONNECTION_LABEL, type AgentId, type Job } from "../agentRun/connectionTypes";
 import { agentRunner, RUN_LIMITS } from "../agentRun/runner";
@@ -34,7 +35,7 @@ let store: TeamStore | null = null;
 let runner: TeamRunner | null = null;
 const workMeta = new Map<string, { filmId: string; wishId: string; job: Job; solo: boolean }>();
 
-// Wraps runSeat to feed every team or solo worker's live thinking and command events into liveActivity without changing teamRunner.ts.
+// One wrapper around runSeat that feeds every team or solo worker's live view and lasting JSONL run log without changing teamRunner.ts.
 const observedRunSeat: typeof runSeat = async (options, onEvent, onNote, signal) => {
   let workId: string | null;
   try {
@@ -43,6 +44,21 @@ const observedRunSeat: typeof runSeat = async (options, onEvent, onNote, signal)
     workId = null;
   }
   const meta = workId ? workMeta.get(workId) : undefined;
+  const session =
+    meta && workId
+      ? openRunLogSession({
+          film: meta.filmId,
+          runId: workId,
+          wishId: meta.wishId,
+          job: meta.job,
+          source: "team",
+          agent: options.agent,
+          model: options.model,
+          effort: options.effort,
+          timeoutMs: options.timeoutMs,
+          idleTimeoutMs: options.idleTimeoutMs,
+        })
+      : null;
   if (meta && workId) {
     liveActivity.startRun({
       filmId: meta.filmId,
@@ -60,13 +76,25 @@ const observedRunSeat: typeof runSeat = async (options, onEvent, onNote, signal)
       options,
       (event) => {
         if (meta && workId) liveActivity.recordEvent(meta.filmId, workId, event);
+        session?.onEvent(event);
         onEvent(event);
       },
       onNote,
       signal,
     );
     ok = outcome.ok && !outcome.cancelled;
+    if (outcome.sessionLost) session?.recordRetry("The maker lost this session and will restart it.");
+    session?.finish(outcome);
     return outcome;
+  } catch (error) {
+    session?.finish({
+      ok: false,
+      stop: "error",
+      exitCode: null,
+      output: "",
+      errorText: error instanceof Error ? error.message : String(error),
+    });
+    throw error;
   } finally {
     if (meta && workId) liveActivity.endRun(meta.filmId, workId, ok);
   }
