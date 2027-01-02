@@ -174,11 +174,38 @@ export interface ChatMessage {
   alternatives?: AgentAlternative[];
 }
 
+/** One picture the owner attached on the first page. */
+export interface FilmOrderPicture {
+  order: number;
+  file: string;
+  name: string;
+}
+
+/** One labelled choice from the first page, as handed to the model. */
+export interface FilmOrderLine {
+  label: string;
+  value: string;
+}
+
+/** What the owner ordered on the first page, read from the exact files the model receives. */
+export interface FilmOrder {
+  /** Labelled choices in fixed order (Format, Voice, Cuts, Channel, Look, plus any filled-in vision answers). */
+  lines: FilmOrderLine[];
+  /** Storyboard pictures the owner attached on the first page, in order. */
+  pictures: FilmOrderPicture[];
+  /** The script saved in the film package, used when no opening wish holds the raw submitted text. */
+  script: string;
+  /** When the order was placed (ISO timestamp). */
+  at: string;
+}
+
 /** What the panel reads. */
 export interface ChatView {
   filmId: string;
   /** Who takes the next message; null when nobody can. */
   answers: SeatedMaker | null;
+  /** What the owner ordered on the first page, when this film was started with vision answers. */
+  order?: FilmOrder;
   messages: ChatMessage[];
   comments: FilmComment[];
   /** Why the comments cannot be read, when they cannot. */
