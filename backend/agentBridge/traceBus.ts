@@ -47,7 +47,7 @@ export interface FilmUpdateEvent {
 export type FilmUpdateListener = (event: FilmUpdateEvent) => void;
 
 export interface FilmListChangeEvent {
-  action: "deleted" | "restored" | "deletion_requested" | "deletion_dismissed";
+  action: "created" | "deleted" | "restored" | "deletion_requested" | "deletion_dismissed";
   filmId: string;
   filmIds: string[];
   timestamp: string;
