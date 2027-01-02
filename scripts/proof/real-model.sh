@@ -32,27 +32,6 @@ for _ in $(seq 1 80); do
   sleep 0.2
 done
 
-# Enable real OpenCode through the Studio's own local connection endpoint and confirm a real free model connects with empty HOME.
-curl -fsS -X PUT "http://127.0.0.1:$PORT/api/connections/opencode" \
-  -H "Content-Type: application/json" \
-  -d '{"enabled":true}' >/dev/null
-
-probe_out=$(curl -fsS -X POST "http://127.0.0.1:$PORT/api/connections/opencode/check")
-node -e '
-const data = JSON.parse(process.argv[1]);
-const conn = data.connection;
-if (!conn || conn.state !== "connected") {
-  console.error("Real OpenCode did not connect on recorder:", JSON.stringify(data, null, 2));
-  process.exit(1);
-}
-const free = (conn.models || []).filter((m) => m.free);
-if (free.length === 0) {
-  console.error("No free OpenCode models available on recorder:", JSON.stringify(conn, null, 2));
-  process.exit(1);
-}
-console.log("Connected real OpenCode with", free.length, "free model(s); first:", free[0].id);
-' "$probe_out"
-
 CHROME_BIN=$(command -v google-chrome || command -v chromium || command -v chromium-browser)
 "$CHROME_BIN" \
   --test-type \
@@ -118,7 +97,9 @@ async function connectCdp() {
           });
         const evalJs = async (expression) => {
           const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-          if (r.exceptionDetails) throw new Error(r.exceptionDetails.text || "JS evaluation failed");
+          if (r.exceptionDetails) {
+            throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text || "JS evaluation failed");
+          }
           return r.result ? r.result.value : undefined;
         };
         return { ws, send, evalJs };
@@ -160,8 +141,42 @@ async function clickEl(send, evalJs, findExpr) {
   try {
     await waitForExpr(
       evalJs,
-      `Boolean(document.querySelector('[data-testid="chat-field"]'))`,
-      "Studio chat field",
+      `document.readyState === "complete" && Boolean(document.querySelector('[data-film-host]'))`,
+      "Studio film stage",
+      25000,
+    );
+
+    // Enable and probe real OpenCode from the local Studio page (empty HOME, no account), and choose a free model.
+    const chosenModel = await evalJs(`(async () => {
+      const en = await fetch("/api/connections/opencode", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: true }),
+      });
+      if (!en.ok) throw new Error("PUT /api/connections/opencode failed: " + en.status + " " + await en.text());
+      const chk = await fetch("/api/connections/opencode/check", { method: "POST" });
+      const data = await chk.json();
+      if (!chk.ok || data.connection?.state !== "connected") {
+        throw new Error("Real OpenCode did not connect: " + JSON.stringify(data));
+      }
+      const free = (data.connection.models || []).filter((m) => m.free);
+      if (!free.length) throw new Error("No free OpenCode models available: " + JSON.stringify(data));
+      const pick = free.find((m) => m.id === "opencode/deepseek-v4.1-flash-free") || free[0];
+      const set = await fetch("/api/agent", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agent: "opencode", model: pick.id }),
+      });
+      if (!set.ok) throw new Error("PUT /api/agent failed: " + set.status + " " + await set.text());
+      return pick.id;
+    })()`);
+    console.log("Connected real OpenCode model on recorder:", chosenModel);
+
+    await send("Page.reload");
+    await waitForExpr(
+      evalJs,
+      `Boolean(document.querySelector('[data-testid="chat-field"]')) && !document.querySelector('[data-testid="chat-field"]').disabled`,
+      "Studio chat field ready",
       25000,
     );
     await wait(1000);
@@ -175,6 +190,7 @@ async function clickEl(send, evalJs, findExpr) {
 
     // Wait for the real model to finish (fail honestly on any chat error or stall).
     const start = Date.now();
+    let finalState = "working";
     while (Date.now() - start < 140000) {
       const state = await evalJs(`(() => {
         const failed = document.querySelector('[data-testid="film-chat"] [data-chat-state="failed"]');
@@ -187,9 +203,13 @@ async function clickEl(send, evalJs, findExpr) {
         throw new Error(`Real OpenCode model failed on recorder: ${state.text}`);
       }
       if (state.status === "done") {
+        finalState = "done";
         break;
       }
       await wait(500);
+    }
+    if (finalState !== "done") {
+      throw new Error("Timed out waiting 140s for real OpenCode model to finish on recorder.");
     }
 
     // Confirm the real model actually changed film.json through the aideos MCP tools.
