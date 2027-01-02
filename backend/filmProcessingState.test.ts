@@ -326,3 +326,65 @@ test("buildProcessingSteps handles stuck maker alternatives and questions honest
   assert.equal(askingScreen.view.asking?.question, longQuestion);
   assert.notEqual(askingScreen.view.detail, longQuestion, "B3: long question is shown once in the question card, not duplicated in the header detail");
 });
+
+test("solo film never says Checked and ready without a passed full check, and finished Pictures says Done", () => {
+  const designed = simpleFilm({ design: { source: "agent" } as NonNullable<FilmProcessingInput["film"]["design"]> });
+  const longChange = { title: "The whole film, 1 scene taken out, the music and sound effects adjusted", fromSec: 0, toSec: 10 };
+
+  // Serious bug #1: a solo run that passed static design_check (checked: true) but whose full check never ran or was refused
+  // must NEVER display "Checked and ready" or Check: "Checked".
+  const soloDesignCheckedOnly: Wish = {
+    lead: work({ state: "needs_you", solo: true, readyToExport: true, checked: true, change: longChange }),
+    jobs: [],
+  };
+  const screen = deriveFilmScreen(baseInput({ film: designed, openWish: soloDesignCheckedOnly, latestWish: soloDesignCheckedOnly }));
+  assert.equal(screen.mode, "processing");
+  assert.equal(screen.view.kind, "ready");
+  assert.equal(screen.view.checked, false, "static design_check must not make the film look checked");
+  assert.doesNotMatch(screen.view.detail, /Checked and ready/i);
+  assert.match(screen.view.headline, /not checked yet/i);
+  assert.equal(screen.view.steps.find((s) => s.id === "review")?.detail, "Not checked yet");
+  // Bug #5: Pictures must say "Done", never a truncated change-summary sentence.
+  assert.equal(screen.view.steps.find((s) => s.id === "pictures")?.detail, "Done");
+  assert.equal(screen.view.steps.find((s) => s.id === "flow")?.detail, "Done");
+
+  // Team mode Pictures step must also say "Done" rather than the verbose change title.
+  const teamDoneWish: Wish = {
+    lead: work({ state: "needs_you", readyToExport: true }),
+    jobs: [
+      work({ id: "w-pic", by: "w-lead", job: "pictures", state: "done", change: longChange }),
+      work({ id: "w-flow", by: "w-lead", job: "flow", state: "done", change: longChange }),
+      work({
+        id: "w-rev",
+        by: "w-lead",
+        job: "review",
+        state: "done",
+        check: { format: "long", state: "done", round: 1, at: "2027-01-02T10:00:00.000Z", faults: [], looked: true, passed: true, mark: "m1" },
+      }),
+    ],
+  };
+  const teamScreen = deriveFilmScreen(baseInput({ film: designed, openWish: teamDoneWish, latestWish: teamDoneWish }));
+  assert.equal(teamScreen.mode, "processing");
+  assert.equal(teamScreen.view.steps.find((s) => s.id === "pictures")?.detail, "Done");
+  assert.equal(teamScreen.view.steps.find((s) => s.id === "flow")?.detail, "Done");
+  assert.equal(teamScreen.view.steps.find((s) => s.id === "review")?.detail, "Checked");
+
+  // Solo run with a real passed full check DOES show "Your film is ready" / "Checked and ready" / Check: "Checked".
+  const soloFullyChecked: Wish = {
+    lead: work({
+      state: "needs_you",
+      solo: true,
+      readyToExport: true,
+      change: longChange,
+      check: { format: "long", state: "done", round: 1, at: "2027-01-02T10:05:00.000Z", faults: [], looked: true, passed: true, mark: "m2" },
+    }),
+    jobs: [],
+  };
+  const ready = deriveFilmScreen(baseInput({ film: designed, openWish: soloFullyChecked, latestWish: soloFullyChecked }));
+  assert.equal(ready.mode, "processing");
+  assert.equal(ready.view.checked, true);
+  assert.equal(ready.view.headline, "Your film is ready");
+  assert.match(ready.view.detail, /Checked and ready/);
+  assert.equal(ready.view.steps.find((s) => s.id === "pictures")?.detail, "Done");
+  assert.equal(ready.view.steps.find((s) => s.id === "review")?.detail, "Checked");
+});

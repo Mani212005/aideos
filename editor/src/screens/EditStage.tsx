@@ -77,6 +77,8 @@ export interface EditStageProps {
   atWork: CalmTimelineProps["atWork"];
   /** True while the team makes a film that cannot be watched yet, so there is nothing for the owner to do here. */
   teamMakes: boolean;
+  /** True while a model is actively editing this film, so transient mid-write file errors stay quiet over the last good picture. */
+  working?: boolean;
   /** The owner's comments on the film, or null where none can be kept. */
   comments: FilmComments | null;
   /** True while Test Swim or Settings covers the workspace, hiding floating popups and blocking stray clicks/keys. */
@@ -109,6 +111,7 @@ export function EditStage({
   changed,
   atWork,
   teamMakes,
+  working = false,
   comments,
   covered = false,
   versions,
@@ -372,6 +375,7 @@ export function EditStage({
                 clickToPlay={!captionsSelected && (watching || Boolean(viewingOldFilm) || !comments)}
                 refreshKey={viewingOldFilm ? `${pictureVersion}-${versions?.viewing?.version.id}` : pictureVersion}
                 showHudOverlay={hudOverlay}
+                working={working}
                 overlay={comments && !watching && !covered && !viewingOldFilm ? <CommentPins comments={comments} moving={isPlaying} /> : null}
               />
             ) : (

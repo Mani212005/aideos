@@ -385,14 +385,6 @@ export class TeamRunner {
     task.scriptOpen ||= this.deps.teams.read(task.film).stops.afterScript;
   }
 
-  /** Marks that a solo worker ran a clean design check after its latest change. */
-  noteChecked(id: string): void {
-    const task = this.find(id);
-    if (!task?.work.solo) return;
-    task.work.checked = true;
-    this.changed(task.film);
-  }
-
   /** How a job stands that this Lead gave, or null when it gave no such job. */
   given(leadId: string, id: string): Work | null {
     const task = this.jobsOf(leadId).find((one) => one.work.id === id);
@@ -1004,6 +996,7 @@ export class TeamRunner {
     if (signal.aborted || "refused" in outcome) {
       wish.checks = Math.max(0, (wish.checks ?? 1) - 1);
       delete work.check;
+      delete work.checked;
       this.changed(film);
       if (!signal.aborted && "refused" in outcome && outcome.shortOfRoom && this.deps.roomShort?.(film, check.format)) {
         task.needsRoom = check.format;

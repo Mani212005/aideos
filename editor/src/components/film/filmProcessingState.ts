@@ -217,7 +217,7 @@ function mapJobStep(
         detail: work.check.faults.length ? `${work.check.faults.length} found` : "Needs a look",
       };
     }
-    return { id, label, state: "done", detail: work.change?.title ?? (id === "review" ? "Checked" : "Done") };
+    return { id, label, state: "done", detail: id === "review" ? "Checked" : "Done" };
   }
   if (work.state === "failed") {
     return { id, label, state: "failed", detail: firstLine(work.result) || "Did not finish" };
@@ -298,7 +298,7 @@ export function buildProcessingSteps(input: {
     const soloPercent = solo.check?.state === "running" && typeof solo.check.percent === "number" ? solo.check.percent : undefined;
     const checkingNow = solo.check?.state === "running" || /check|stills/.test(nowText);
     const movingNow = !checkingNow && /timeline|move|flow/.test(nowText);
-    const soloChecked = solo.check?.state === "done" ? solo.check.passed : solo.checked === true;
+    const soloChecked = solo.check?.state === "done" && solo.check.passed === true;
 
     let picturesStep: ProcessingStep;
     let flowStep: ProcessingStep;
@@ -306,7 +306,7 @@ export function buildProcessingSteps(input: {
 
     if (wishDone) {
       picturesStep = filmHasDesign
-        ? { id: "pictures", label: "Pictures", state: "done", detail: solo.change?.title ?? "Done" }
+        ? { id: "pictures", label: "Pictures", state: "done", detail: "Done" }
         : { id: "pictures", label: "Pictures", state: "pending", detail: "Not run" };
       flowStep = filmHasDesign
         ? { id: "flow", label: "Movement", state: "done", detail: "Done" }
@@ -467,7 +467,7 @@ export function deriveFilmScreen(input: FilmProcessingInput): FilmScreenState {
     const reviewPassed = Boolean(
       reviewWork &&
       (readyWish.lead.solo
-        ? (reviewWork.check?.state === "done" ? reviewWork.check.passed : reviewWork.checked === true)
+        ? (reviewWork.check?.state === "done" && reviewWork.check.passed === true)
         : reviewWork.state === "done" && reviewWork.check?.passed !== false),
     );
     const steps = buildProcessingSteps({ activeFilm, formatReady, linesToRecordCount, wish: readyWish });

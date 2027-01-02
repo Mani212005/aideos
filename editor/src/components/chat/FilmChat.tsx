@@ -31,6 +31,8 @@ import { Problem } from "./Problem";
 import { isOpen, type FilmTeam, type Wish } from "../../state/useFilmTeam";
 import { needsReading, TeamCard } from "../team/TeamCard";
 import { TeamButton, type Who } from "../team/TeamButton";
+import { chatPickerSeat } from "../team/teamModels";
+import { whyNot } from "../team/teamWords";
 
 /** Requests that need no typing. */
 const QUICK_REQUESTS = ["Remove filler words", "Trim dead air", "Add a title at the start", "Mute the sound of the footage"];
@@ -373,6 +375,18 @@ export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndo
     });
   };
 
+  const picker = chatPickerSeat({
+    open,
+    who,
+    seat,
+    team: team.team,
+    trouble,
+    troubleFor: (id) => {
+      const connection = connections.find((one) => one.id === id);
+      return connection && !connection.checking ? whyNot(connection) : null;
+    },
+  });
+
   return (
     <aside aria-label={`Talk to ${name}`} data-testid="film-chat" data-maker-state={word} className="flex min-h-0 w-full shrink-0 flex-col border-line bg-paper-2 max-md:order-last max-md:min-h-[260px] max-md:flex-1 max-md:border-t md:w-[clamp(280px,var(--chat-width,clamp(320px,28vw,420px)),max(280px,min(720px,50vw)))] md:border-r">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line pl-4 pr-2">
@@ -473,13 +487,13 @@ export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndo
       <ApprovalCard filmId={film.id} />
       <Composer key={film.id} film={film} agentName={name} disabled={connecting || missing} busy={busy} comments={comments} onSend={send}
         forTeam={who === "alone" ? null : asking ? (needsReading(asking) ? "Or say it: make it funnier, shorter..." : "Or answer in your own words") : open?.lead.solo ? "Tell the model what you want" : "Tell your team what you want"}
-        picker={seat ? (
+        picker={picker.seat ? (
           <TeamButton
             compact
-            who={open?.lead.solo ? "alone" : who}
-            seat={seat}
+            who={picker.who}
+            seat={picker.seat}
             team={team.team}
-            trouble={trouble}
+            trouble={picker.trouble}
             connections={connections}
             onOpen={() => openTankForChat("team")}
           />

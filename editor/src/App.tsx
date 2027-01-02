@@ -799,6 +799,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                           changed={changed}
                           atWork={atWork}
                           teamMakes={wish !== null}
+                          working={Boolean(maker.teamWorks || maker.editing)}
                           pictureVersion={`${pictureVersion}-${versionPictureBump}`}
                           versions={versions}
                           comments={chatFilmId && !workspaceCovered ? comments : null}

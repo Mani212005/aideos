@@ -16,7 +16,7 @@ import {
   type ConnectionModel,
   type Job,
 } from "../../../../backend/agentRun/connectionTypes";
-import { JOB_LABEL, JOBS, type Seat, type Team } from "../../../../backend/team/types";
+import { isOneWorkerTeam, JOB_LABEL, JOBS, type Seat, type Team, type Work } from "../../../../backend/team/types";
 
 /** Maximum number of featured model bubbles shown before "All N models". */
 const FEATURED_MODEL_COUNT = 3;
@@ -455,4 +455,27 @@ export function attentionSummary(connections: readonly Connection[] | null, acti
     headerText: solo ? "Ready" : "Team ready",
     subscriptionsText: "Subscriptions",
   };
+}
+
+/** Resolves the model button in the film chat so it shows the model actually working on this film rather than an unrelated default chat seat. */
+export function chatPickerSeat(input: {
+  open: { lead: Pick<Work, "solo" | "seat"> } | null;
+  who: "alone" | "team";
+  seat: Seat | null;
+  team: Team | null;
+  trouble: string | null;
+  troubleFor?: (agent: AgentId) => string | null;
+}): { who: "alone" | "team"; seat: Seat | null; trouble: string | null } {
+  const troubleOf = (target: Seat | null): string | null => {
+    if (!target) return null;
+    if (input.seat && target.agent === input.seat.agent) return input.trouble;
+    return input.troubleFor?.(target.agent) ?? null;
+  };
+  if (input.open?.lead.solo) {
+    return { who: "alone", seat: input.open.lead.seat, trouble: troubleOf(input.open.lead.seat) };
+  }
+  if (!input.open && input.who === "team" && input.team && isOneWorkerTeam(input.team)) {
+    return { who: "alone", seat: input.team.orchestrator, trouble: troubleOf(input.team.orchestrator) };
+  }
+  return { who: input.who, seat: input.seat, trouble: input.trouble };
 }

@@ -471,3 +471,42 @@ test("One worker: wide-only film stays wide when wish says 'short', and empty no
   const promptAfterScript = jobPrompt(filmId, emptyWork);
   assert.match(promptAfterScript, /Your step right now is ONLY the storyboard for format "long"/);
 });
+
+test("One worker: aideos_design_check does not mark a film Checked when aideos_check_film is refused", async (t) => {
+  const filmId = "solo-check-refused";
+  const { folder, give, runner, until } = await teamDesk(
+    t,
+    filmId,
+    {
+      prompt: jobPrompt,
+      checkFilm: async () => ({
+        refused: "Delivery refused: missing music and sound effects.",
+      }),
+    },
+    { solo: true },
+  );
+  const lines = speakFilm(filmId, folder);
+  fs.writeFileSync(path.join(folder, "script.md"), scriptOf(...lines));
+
+  const { work: started, turn } = await give(undefined, "Make the film.");
+  assert.equal(started.solo, true);
+
+  // Even if design_check succeeds and the full film check is refused by the delivery gate,
+  // the work record must never claim checked: true.
+  const designCheck = await rpc(turn.mcpUrl, "tools/call", {
+    name: "aideos_design_check",
+    arguments: { filmId },
+  });
+  assert.equal(designCheck.isError, false, designCheck.text);
+  const checkOut = await rpc(turn.mcpUrl, "tools/call", {
+    name: "aideos_check_film",
+    arguments: { filmId, format: "long" },
+  });
+  assert.match(checkOut.text, /Delivery refused/i);
+
+  turn.end("The full film check could not run because the delivery gate refused the film.");
+  await until((all) => all[0]?.state === "needs_you" || all[0]?.state === "done");
+  const saved = runner.list(filmId)[0];
+  assert.equal(saved.checked, undefined, "aideos_design_check must not set work.checked");
+  assert.equal(saved.check, undefined, "refused aideos_check_film must not leave a passed check");
+});

@@ -10,7 +10,11 @@ CDP_PORT="${PROOF_CDP_PORT:-9222}"
 AGENT="${PROOF_AGENT:-agy}"
 MODEL="${PROOF_MODEL:-gemini-4-neon}"
 CHROME_BIN="${PROOF_CHROME_BIN:-$(command -v google-chrome || command -v chromium || command -v chromium-browser || echo '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')}"
-RUNNER_TEMP="${RUNNER_TEMP:-$(mktemp -d /tmp/aideos-one-worker-proof.XXXXXX)}"
+RUNNER_TEMP_OWNED=0
+if [[ -z "${RUNNER_TEMP:-}" ]]; then
+  RUNNER_TEMP="$(mktemp -d /tmp/aideos-one-worker-proof.XXXXXX)"
+  RUNNER_TEMP_OWNED=1
+fi
 export AIDEOS_VIDEOS_DIR="${AIDEOS_VIDEOS_DIR:-$RUNNER_TEMP/videos}"
 export AIDEOS_NARRATION_CLEANUP="${AIDEOS_NARRATION_CLEANUP:-off}"
 
@@ -25,6 +29,10 @@ CHROME_PID=""
 cleanup() {
   [[ -n "$CHROME_PID" ]] && kill "$CHROME_PID" 2>/dev/null || true
   [[ -n "$SERVER_PID" ]] && kill "$SERVER_PID" 2>/dev/null || true
+  rm -rf "$CHROME_PROFILE" 2>/dev/null || true
+  if [[ "$RUNNER_TEMP_OWNED" == "1" && -n "$RUNNER_TEMP" ]]; then
+    rm -rf "$RUNNER_TEMP" 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT
 
@@ -96,6 +104,12 @@ child.on("exit", (c, s) => process.exit(c ?? (s ? 1 : 0)));
 
 export PATH="$WRAP_BIN:/opt/homebrew/bin:$HOME/.bun/bin:$HOME/.local/bin:$PATH"
 
+# Populate the isolated videos/.audio-library cache using the real `aideos audio fetch` CLI
+# (1 hook music track + 11 small foley items, ~7.5 MB total) so full film check and real export pass.
+for audio_id in mk-615 whoosh-soft paper-slide page-turn paper-move paper-pages safe-lock shut-lock switch-click typewriter-click stapler arrow-whoosh; do
+  bunx tsx backend/cli.ts audio fetch --item "$audio_id" >/dev/null
+done
+
 (
   cd editor
   exec ./node_modules/.bin/vite --port "$PORT" --strictPort --host 127.0.0.1
@@ -132,7 +146,7 @@ const filmId = "paper-airplane-physics";
         feeling: "curious and amazed at everyday physics",
         audience: "general curious viewers",
         style: "clean warm paper editorial illustration",
-        music: "none",
+        music: "light atmospheric background music",
         shape: "20 seconds, wide",
         extra: "Keep it tight: 3 crisp scenes explaining lift, drag, and center of gravity.",
       },
@@ -358,9 +372,11 @@ async function connect() {
   }
   proofWait("end");
 
-  // Export the real finished film via POST /api/export with the saved film document and play it on camera.
+  // Export the real finished film via POST /api/export and play the actual exported MP4 file on camera.
   let exportedMp4 = null;
+  let exportedBytes = 0;
   let exportError = null;
+  let exportJobId = null;
   if (finalState === "done") {
     await clickButton("Watch").catch(() => false);
     await wait(2000);
@@ -372,41 +388,71 @@ async function connect() {
       body: JSON.stringify({ film: savedFilm, format: "long" }),
     }).then(async (r) => ({ ok: r.ok, status: r.status, body: await r.json().catch(() => ({})) }));
     log(`POST /api/export -> ${expRes.status}`);
-    if (expRes.ok) {
+    if (expRes.ok && expRes.body?.job?.id) {
+      exportJobId = expRes.body.job.id;
       proofWait("start", 8);
       const expDeadline = Date.now() + 240_000;
       while (Date.now() < expDeadline) {
         await wait(2000);
-        const st = await fetch(`${baseUrl}/api/export/status`).then((r) => r.json()).catch(() => ({}));
+        const st = await fetch(`${baseUrl}/api/export/${exportJobId}`).then((r) => r.json()).catch(() => ({}));
         const job = st.job || st;
-        if (job?.status === "done" || job?.state === "done") {
-          exportedMp4 = job.outputPath || job.outPath || job.file || null;
+        if (job?.status === "done") {
+          exportedMp4 = job.delivery?.path || null;
           break;
         }
-        if (job?.status === "failed" || job?.state === "failed" || job?.status === "error") {
-          exportError = job.error || JSON.stringify(job).slice(0, 200);
+        if (job?.status === "failed" || job?.status === "cancelled" || job?.status === "error") {
+          exportError = job.error || JSON.stringify(job).slice(0, 240);
           break;
         }
       }
       proofWait("end");
     } else {
-      exportError = JSON.stringify(expRes.body).slice(0, 200);
+      exportError = JSON.stringify(expRes.body).slice(0, 240);
     }
     if (!exportedMp4) {
-      for (const d of [path.join(videosDir, filmId, "out"), path.join(videosDir, filmId, "renders"), path.join(videosDir, filmId)]) {
+      for (const d of [path.join(videosDir, filmId, "renders"), path.join(videosDir, filmId, "out"), path.join(videosDir, filmId)]) {
         if (!fs.existsSync(d)) continue;
         const found = fs.readdirSync(d).find((f) => f.endsWith(".mp4"));
         if (found) { exportedMp4 = path.join(d, found); break; }
       }
     }
     if (exportedMp4 && fs.existsSync(exportedMp4)) {
-      log(`Playing real exported film on camera: ${exportedMp4}`);
-      // Play the exported MP4 via the Studio's own preview player (or play button in editor)
-      await js(`(() => {
-        const playBtn = document.querySelector('button[aria-label="Play"], button[title*="Play"]');
-        if (playBtn) playBtn.click();
+      exportedBytes = fs.statSync(exportedMp4).size;
+      const downloadUrl = exportJobId
+        ? `${baseUrl}/api/export/${exportJobId}/download`
+        : `${baseUrl}/api/downloads/${encodeURIComponent(path.basename(exportedMp4))}`;
+      log(`Playing real exported MP4 on camera: ${exportedMp4} (${(exportedBytes / 1048576).toFixed(2)} MB)`);
+      const played = await js(`(() => {
+        const wrap = document.createElement("div");
+        wrap.id = "exported-mp4-playback";
+        wrap.style.cssText = "position:fixed;inset:0;z-index:99999;background:#111;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;color:#fff;font-family:system-ui,sans-serif;";
+        const title = document.createElement("div");
+        title.textContent = ${JSON.stringify(`Exported film playing: ${path.basename(exportedMp4)} (${(exportedBytes / 1048576).toFixed(2)} MB)`)};
+        title.style.cssText = "font-size:15px;font-weight:600;opacity:0.9;";
+        const video = document.createElement("video");
+        video.id = "exported-mp4-video";
+        video.src = ${JSON.stringify(downloadUrl)};
+        video.controls = true;
+        video.muted = true;
+        video.autoplay = true;
+        video.playsInline = true;
+        video.style.cssText = "max-width:92%;max-height:82%;border-radius:8px;box-shadow:0 8px 32px rgba(0,0,0,0.6);background:#000;";
+        wrap.appendChild(title);
+        wrap.appendChild(video);
+        document.body.appendChild(wrap);
+        void video.play().catch(() => {});
+        return true;
       })()`);
-      await wait(6000);
+      if (played) {
+        for (let p = 0; p < 20; p++) {
+          const cur = await js('document.getElementById("exported-mp4-video")?.currentTime || 0');
+          if (cur > 0.2) break;
+          await wait(300);
+        }
+        await wait(7000);
+      }
+    } else {
+      throw new Error(`Real export did not produce an MP4 file: ${exportError || "unknown export error"}`);
     }
   }
 
@@ -422,7 +468,9 @@ async function connect() {
     workEntriesCount: workJson.length,
     givenJobsCount: workJson.filter((w) => Boolean(w.by)).length,
     uniqueWorkerSessionIds: promptIds,
+    fullCheckPassed: workJson[0]?.check?.passed === true,
     exportedMp4,
+    exportedBytes,
     exportError,
   };
   fs.writeFileSync(reportFile, JSON.stringify(report, null, 2));

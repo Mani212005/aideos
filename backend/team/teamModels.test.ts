@@ -14,6 +14,7 @@ import { parseAcpConfigOptions, parseClaudeInitModels, parseCodexProbe } from ".
 import { claudeDocumentedDefaultEffort, defaultEffortFor, effortForRun, nearestEffort, type Connection } from "../agentRun/connectionTypes";
 import {
   attentionSummary,
+  chatPickerSeat,
   displaySeat,
   effectiveEffort,
   modelChoicesFor,
@@ -352,5 +353,53 @@ describe("attentionSummary", () => {
     assert.equal(switchedOff.count, 1);
     assert.equal(switchedOff.headerText, "1 needs attention");
     assert.equal(switchedOff.subscriptionsText, "Subscriptions (1)");
+  });
+});
+
+describe("chatPickerSeat", () => {
+  it("shows the solo working model instead of an unrelated default chat seat", () => {
+    const codexSeat = { agent: "codex" as const, model: "gpt-6.3-astra" };
+    const neonSeat = { agent: "agy" as const, model: "gemini-4-neon" };
+    const soloTeam = {
+      orchestrator: neonSeat,
+      script: neonSeat,
+      pictures: neonSeat,
+      flow: neonSeat,
+      review: neonSeat,
+    };
+
+    const whileWorking = chatPickerSeat({
+      open: { lead: { solo: true, seat: neonSeat } },
+      who: "team",
+      seat: codexSeat,
+      team: soloTeam,
+      trouble: "ChatGPT is out of allowance.",
+      troubleFor: () => null,
+    });
+    assert.equal(whileWorking.who, "alone");
+    assert.deepEqual(whileWorking.seat, neonSeat);
+    assert.equal(whileWorking.trouble, null, "never leaks unrelated chat seat trouble onto the active worker");
+
+    // Idle in team mode with a solo film team still shows the film's single model.
+    const idleSoloTeam = chatPickerSeat({
+      open: null,
+      who: "team",
+      seat: codexSeat,
+      team: soloTeam,
+      trouble: null,
+    });
+    assert.equal(idleSoloTeam.who, "alone");
+    assert.deepEqual(idleSoloTeam.seat, neonSeat);
+
+    // Idle in alone mode keeps the chat seat.
+    const idleAlone = chatPickerSeat({
+      open: null,
+      who: "alone",
+      seat: codexSeat,
+      team: soloTeam,
+      trouble: null,
+    });
+    assert.equal(idleAlone.who, "alone");
+    assert.deepEqual(idleAlone.seat, codexSeat);
   });
 });

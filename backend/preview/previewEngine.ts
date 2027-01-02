@@ -186,6 +186,34 @@ function checkSourceFile(from: string): string | null {
   return null;
 }
 
+/** Drops missing audio files from a preview emit so an absent sound never takes the picture away, while keeping their paths in `sources` so the sound starts as soon as the file appears. */
+function withoutMissingAudio(emitted: EmitResult): { emitted: EmitResult; sources: string[]; hasMissingAudio: boolean } {
+  const sources: string[] = [];
+  const missingAudioPaths = new Set<string>();
+  const keptFiles: EmitResult["files"] = [];
+  for (const file of emitted.files) {
+    if ("from" in file) sources.push(file.from);
+    if (file.path.startsWith("audio/") && "from" in file && !fs.existsSync(file.from)) {
+      missingAudioPaths.add(file.path);
+      continue;
+    }
+    keptFiles.push(file);
+  }
+  if (missingAudioPaths.size === 0) return { emitted, sources, hasMissingAudio: false };
+  const droppedIds = new Set(
+    emitted.ir.assets
+      .filter((asset) => asset.kind === "audio" && missingAudioPaths.has(asset.path))
+      .map((asset) => asset.id),
+  );
+  const assets = emitted.ir.assets.filter((asset) => !(asset.kind === "audio" && missingAudioPaths.has(asset.path)));
+  const audio = emitted.ir.audio.filter((clip) => !droppedIds.has(clip.asset));
+  return {
+    emitted: { ir: { ...emitted.ir, assets, audio }, files: keptFiles },
+    sources,
+    hasMissingAudio: true,
+  };
+}
+
 /** The content key of an emitted film's audio: its clips, their assets and the size and age of each source file, so a re-recorded narration mixes again. */
 function audioKeyOf(emitted: EmitResult): string | null {
   const ir = emitted.ir;
@@ -312,24 +340,35 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
     let emitted: EmitResult;
     let sources: string[];
     let stamp: string;
+    let hasMissingAudio = false;
     try {
       // The emitted IR of the film as shown is reused across refreshes while its files and external inputs are unchanged.
       const filmKey = keyOf({ v: SESSION_VERSION, film, format, refresh, external });
       let whole = emittedFilms.get(filmKey);
       if (!whole || stampOf(whole.sources) !== whole.stamp) {
         // Ensure any retimed audio copies exist in RETIMED_AUDIO_DIR before emit reads and hashes them.
-        ensureRetimedAudio(film, { cacheDir: RETIMED_AUDIO_DIR });
-        const result = emit(film, format, external);
-        const files = [...sceneFiles, ...result.files.flatMap((file) => ("from" in file ? [file.from] : []))];
-        // A film with a missing file is not kept: once the file is back, it may be read from another folder.
-        for (const file of files) {
+        // A missing sound file must not take the picture away: ignore ENOENT here and drop missing audio below.
+        try {
+          ensureRetimedAudio(film, { cacheDir: RETIMED_AUDIO_DIR });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
+        }
+        const raw = emit(film, format, external);
+        const trimmed = withoutMissingAudio(raw);
+        hasMissingAudio = trimmed.hasMissingAudio;
+        const checkedFiles = [...sceneFiles, ...trimmed.emitted.files.flatMap((file) => ("from" in file ? [file.from] : []))];
+        // A film with a missing non-audio file is not kept: once the file is back, it may be read from another folder.
+        for (const file of checkedFiles) {
           const refused = checkSourceFile(file);
           if (refused) throw new PreviewRequestError(refused);
         }
-        whole = { emitted: result, sources: files, stamp: stampOf(files) };
-        emittedFilms.delete(filmKey);
-        emittedFilms.set(filmKey, whole);
-        while (emittedFilms.size > MAX_EMITTED) emittedFilms.delete(emittedFilms.keys().next().value as string);
+        const allSources = [...sceneFiles, ...trimmed.sources];
+        whole = { emitted: trimmed.emitted, sources: allSources, stamp: stampOf(allSources) };
+        if (!hasMissingAudio) {
+          emittedFilms.delete(filmKey);
+          emittedFilms.set(filmKey, whole);
+          while (emittedFilms.size > MAX_EMITTED) emittedFilms.delete(emittedFilms.keys().next().value as string);
+        }
       }
       emitted = whole.emitted;
       sources = whole.sources;
@@ -347,7 +386,7 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
     const id = keyOf({ base: baseId, stamp });
     const existing = sessions.get(id);
     if (existing?.info) {
-      latest.set(baseId, id);
+      if (!hasMissingAudio) latest.set(baseId, id);
       remember(existing);
       return existing.info;
     }
@@ -382,7 +421,7 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
       audio: session.audioKey,
     };
     remember(session);
-    latest.set(baseId, id);
+    if (!hasMissingAudio) latest.set(baseId, id);
     return session.info;
   };
 
