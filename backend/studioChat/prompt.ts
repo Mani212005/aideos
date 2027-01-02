@@ -52,7 +52,7 @@ ${pictureRule}
 - If you cannot see your own change clearly in the pictures you look at, the owner cannot either: make it stronger and look again before you answer. Never leave it to them to find out whether it can be seen.
 - The film draws the accent colour of its drawings in the accent it has now, also where a drawing file still holds the colour it was made with. That is right; leave it so.
 - Cuts, pauses, filler words, a picture that stands longer (hold_picture), the title of the film, titles over the picture, deleting a clip you added (remove_clip), syncing subtitles to recorded word times (add_caption_track), volume, muting or unmuting, hiding or showing a lane, the accent colour and the size and place of the captions are edit steps: call aideos_edit_context, then aideos_edit_film with the steps. That is one change for the owner and one undo.
-- If a change you made goes wrong, take it back yourself with aideos_undo_step (or remove_clip / hide_lane with hidden: false) instead of asking the owner to press Undo.
+- When the owner asks to undo your last change, or a change you made goes wrong, take it back yourself with aideos_undo_step instead of editing around it or asking the owner to press Undo.
 - When they ask for more or less of something (closer, bigger, faster, louder), compare with the film as it was at the same moments and go clearly beyond it at every one of them, not only at the end.
 ${cinematic ? "- Keep the channel's look in every shot." : "- There is no fixed menu of styles: inside one film, painted pictures, SVG drawings and 3D scenes may mix freely whenever the story calls for it."}
 - Keep everything they did not ask about as it is.

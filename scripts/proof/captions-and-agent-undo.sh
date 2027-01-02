@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# File Description: Continuous proof demo for #1150 and follow-up agent undo: attaches uneven-word-timing recordings in Wide and Short, plays both with word-synced captions, measures per-word timing diffs, and runs a real free OpenCode model in chat to add an overlay and then undo it back to exact original bytes.
-# Inputs and outputs: Optional output MP4 path (Mac CDP viewport recording) -> continuous 10-60s H.264 yuv420p MP4 stamped with HEAD.
-# Used by: .github/workflows/record-proof.yml or local Mac recording (`bash scripts/proof/captions-and-agent-undo.sh out.mp4`).
+# File Description: Continuous proof demo for #1150 and #1171: attaches uneven-word-timing recordings in Wide and Short, plays both with word-synced captions, measures per-word timing diffs, and runs a real free OpenCode model in chat to add an overlay visibly at 00:01 and then undo it back to exact original bytes.
+# Inputs and outputs: Optional output MP4 path -> continuous 10-60s H.264 yuv420p MP4 stamped with HEAD and a permanent stand-in banner.
+# Used by: local Mac proof recording (`AIDEOS_RENDER_BIN=... bash scripts/proof/captions-and-agent-undo.sh out.mp4`).
 set -euo pipefail
 
 OUT_MP4="${1:-}"
@@ -23,7 +23,7 @@ cat >"$WORK/run.ts" <<'TS'
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 
 const [repo, work, videosDir, outMp4, sha] = process.argv.slice(2);
 const { chromeForJourney, startEditor, StudioPage } = await import(path.join(repo, "backend/testSupport/studioDriver.ts"));
@@ -81,7 +81,8 @@ let page: InstanceType<typeof StudioPage> | undefined;
 let recording = false;
 const framesDir = path.join(work, "frames");
 fs.mkdirSync(framesDir, { recursive: true });
-const frameTimes: Array<{ file: string; at: number }> = [];
+const frameTimes: Array<{ file: string; at: number; fast?: boolean }> = [];
+let fastWait = false;
 let recordLoop: Promise<void> | undefined;
 
 try {
@@ -113,7 +114,8 @@ try {
   measure("WIDE", path.join(filmDir, "film.json"), wideWords);
   measure("SHORT", path.join(filmDir, "reel", "film.json"), shortWords);
 
-  // Select real free OpenCode model before starting the continuous camera roll.
+  // Check and select real free OpenCode model before starting the camera roll so connection status is cleanly Ready.
+  await fetch(new URL("/api/connections/opencode/check", server.url), { method: "POST", headers: { origin } });
   await fetch(new URL("/api/connections/opencode", server.url), {
     method: "PUT",
     headers: { "content-type": "application/json", origin },
@@ -128,22 +130,28 @@ try {
   page = await StudioPage.open(chrome);
   await page.goto(`${server.url}/?film=hello-scene#cut`);
   await page.waitFor(`Boolean(document.querySelector('button[aria-label="Play video"]:not(:disabled)'))`, "Wide preview ready");
-  await page.waitFor(`Boolean(document.querySelector('[data-testid="film-chat"] textarea:not(:disabled)'))`, "chat composer ready");
+  await page.waitFor(`document.querySelector('[data-testid="film-chat"]')?.getAttribute('data-maker-state') === 'ready'`, "OpenCode ready");
 
-  const seekTo = async (sec: number) => {
+  // Seek slider takes frames (30 fps), NOT seconds; assert the displayed clock matches before continuing.
+  const seekToSec = async (sec: number, expectedClock: string) => {
+    const frame = Math.round(sec * 30);
     await page!.eval(`(() => {
       const s = document.querySelector('input[aria-label="Seek"]');
-      if (!s) return;
+      if (!s) throw new Error("Seek slider missing");
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-      setter.call(s, String(${JSON.stringify(sec)}));
+      setter.call(s, String(${frame}));
       s.dispatchEvent(new Event("input", { bubbles: true }));
       s.dispatchEvent(new Event("change", { bubbles: true }));
     })()`);
+    await page!.waitFor(
+      `(document.querySelector('[data-film-controls] span')?.textContent || '').trim().startsWith(${JSON.stringify(expectedClock)})`,
+      `clock at ${expectedClock} (frame ${frame})`,
+      8000,
+    );
   };
-  await seekTo(0);
+  await seekToSec(0, "00:00");
   await wait(250);
 
-  // Start continuous real-time viewport recording (Studio page only, 1280x720).
   const recStart = Date.now();
   const mark = (label: string) => console.log(`[${((Date.now() - recStart) / 1000).toFixed(1)}s] ${label}`);
   if (outMp4) {
@@ -156,7 +164,7 @@ try {
           const buf = await page!.screenshot("body");
           const file = path.join(framesDir, `f-${String(n++).padStart(5, "0")}.png`);
           fs.writeFileSync(file, buf);
-          frameTimes.push({ file, at });
+          frameTimes.push({ file, at, fast: fastWait });
         } catch {
           if (!recording) break;
         }
@@ -182,7 +190,7 @@ try {
     await page.clickButton("Watch the rough draft");
   }
   await page.waitFor(`Boolean(document.querySelector('button[aria-label="Play video"]:not(:disabled)'))`, "Tall preview ready");
-  await seekTo(0);
+  await seekToSec(0, "00:00");
   await wait(250);
   mark("Tall play start");
   await page.eval(`document.querySelector('button[aria-label="Play video"]')?.click()`);
@@ -191,12 +199,12 @@ try {
   mark("Tall pause");
   await wait(300);
 
-  // 3. Back to Wide at 1.2s -> real free OpenCode model adds overlay, then undoes it in the next turn.
-  mark("Back to Wide for OpenCode edit + undo");
+  // 3. Back to Wide at 00:01 (frame 36) -> real free OpenCode adds "Harbor Dawn" visibly in the picture, then undoes it.
+  mark("Back to Wide at 00:01 for OpenCode edit + undo");
   await page.clickButton("Wide", { exact: true });
   await page.waitFor(`Boolean(document.querySelector('button[aria-label="Play video"]:not(:disabled)'))`, "Wide return");
-  await seekTo(1.2);
-  await wait(300);
+  await seekToSec(1.2, "00:01");
+  await wait(600);
 
   const filmPath = path.join(filmDir, "film.json");
   const hashBefore = fileSha(filmPath);
@@ -210,28 +218,46 @@ try {
     })()`);
     await wait(150);
     await page!.eval(`document.querySelector('[data-testid="film-chat"] button[aria-label="Send"]')?.click()`);
-    await page!.waitFor(
-      `document.querySelectorAll('[data-chat-state="answered"]').length >= ${expectedCount}`,
-      `chat turn ${expectedCount} answered`,
-      45000,
-    );
+    fastWait = true;
+    try {
+      await page!.waitFor(
+        `document.querySelectorAll('[data-chat-state="answered"]').length >= ${expectedCount}`,
+        `chat turn ${expectedCount} answered`,
+        60000,
+      );
+    } finally {
+      fastWait = false;
+    }
   };
 
   mark("Send Turn 1 to real free OpenCode");
   await sendViaComposer("Add a short text overlay saying 'Harbor Dawn' in scene 1 at 0.5s to 2.5s.", 1);
   const hashAfterChange = fileSha(filmPath);
-  mark(`Turn 1 done: before=${hashBefore} after=${hashAfterChange} changed=${hashAfterChange !== hashBefore}`);
+  const hasHarborDawn = fs.readFileSync(filmPath, "utf8").toLowerCase().includes("harbor dawn");
+  mark(`Turn 1 done: before=${hashBefore} after=${hashAfterChange} changed=${hashAfterChange !== hashBefore} hasHarborDawn=${hasHarborDawn}`);
   if (hashAfterChange === hashBefore) throw new Error("Turn 1 did not change film.json");
-  await seekTo(1.2);
-  await wait(1400);
+  if (!hasHarborDawn) throw new Error("Turn 1 did not add 'Harbor Dawn' to film.json");
+  // Wait for preview reload after chat edit, seek firmly to 1.2s (00:01, frame 36), and verify the clock stays at 00:01.
+  await wait(800);
+  await seekToSec(1.2, "00:01");
+  await wait(800);
+  await seekToSec(1.2, "00:01");
+  await wait(2000);
 
   mark("Send Turn 2 undo to real free OpenCode");
   await sendViaComposer("Undo your last change so the film is back to how it was before.", 2);
   const hashAfterUndo = fileSha(filmPath);
-  mark(`Turn 2 done: before=${hashBefore} afterUndo=${hashAfterUndo} exactMatch=${hashAfterUndo === hashBefore}`);
+  const hasContradiction = await page.eval<boolean>(`document.body.innerText.includes("The film did not change.")`);
+  const hasProblem = await page.eval<boolean>(`document.body.innerText.toLowerCase().includes("has a problem")`);
+  mark(`Turn 2 done: before=${hashBefore} afterUndo=${hashAfterUndo} exactMatch=${hashAfterUndo === hashBefore} contradiction=${hasContradiction} problem=${hasProblem}`);
   if (hashAfterUndo !== hashBefore) throw new Error(`Turn 2 did not restore exact bytes: ${hashBefore} vs ${hashAfterUndo}`);
-  await seekTo(1.2);
-  await wait(1800);
+  if (hasContradiction) throw new Error("Chat must not show 'The film did not change.' on a pure undo turn");
+  if (hasProblem) throw new Error("Model button must not show 'has a problem' when OpenCode is working");
+  await wait(800);
+  await seekToSec(1.2, "00:01");
+  await wait(800);
+  await seekToSec(1.2, "00:01");
+  await wait(2200);
 
   recording = false;
   await recordLoop;
@@ -239,24 +265,76 @@ try {
 
   if (outMp4) {
     if (frameTimes.length < 10) throw new Error(`Too few frames captured: ${frameTimes.length}`);
+    // Build ffmpeg concat list, compressing long model-wait stretches at 4x with an on-screen speed label.
     const listPath = path.join(work, "frames.txt");
     const lines: string[] = [];
+    const fastRanges: Array<[number, number]> = [];
+    let videoTime = 0;
+    let fastStart: number | null = null;
     for (let i = 0; i < frameTimes.length; i++) {
-      const durMs = i + 1 < frameTimes.length ? Math.max(40, frameTimes[i + 1].at - frameTimes[i].at) : 250;
+      const rawMs = i + 1 < frameTimes.length ? Math.max(40, frameTimes[i + 1].at - frameTimes[i].at) : 250;
+      const isFast = Boolean(frameTimes[i].fast);
+      const durSec = (isFast ? Math.max(40, rawMs / 4) : rawMs) / 1000;
+      if (isFast && fastStart === null) fastStart = videoTime;
+      if (!isFast && fastStart !== null) {
+        fastRanges.push([fastStart, videoTime]);
+        fastStart = null;
+      }
       lines.push(`file '${frameTimes[i].file}'`);
-      lines.push(`duration ${(durMs / 1000).toFixed(3)}`);
+      lines.push(`duration ${durSec.toFixed(3)}`);
+      videoTime += durSec;
     }
+    if (fastStart !== null) fastRanges.push([fastStart, videoTime]);
     lines.push(`file '${frameTimes[frameTimes.length - 1].file}'`);
     fs.writeFileSync(listPath, lines.join("\n") + "\n");
+
+    // Render crisp overlay badge PNGs via browser canvas so ffmpeg needs no libfreetype/drawtext.
+    const renderBadge = async (label: string, outPath: string) => {
+      const dataUrl = await page!.eval<string>(`(() => {
+        const c = document.createElement("canvas");
+        const ctx = c.getContext("2d");
+        const font = "600 15px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+        ctx.font = font;
+        const padX = 12, padY = 6;
+        const tw = Math.ceil(ctx.measureText(${JSON.stringify(label)}).width);
+        c.width = tw + padX * 2;
+        c.height = 18 + padY * 2;
+        ctx.fillStyle = "rgba(15, 17, 21, 0.86)";
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(0.5, 0.5, c.width - 1, c.height - 1);
+        ctx.font = font;
+        ctx.fillStyle = "#ffffff";
+        ctx.textBaseline = "middle";
+        ctx.fillText(${JSON.stringify(label)}, padX, c.height / 2 + 0.5);
+        return c.toDataURL("image/png");
+      })()`);
+      fs.writeFileSync(outPath, Buffer.from(dataUrl.replace(/^data:image\/png;base64,/, ""), "base64"));
+    };
+    const standinPng = path.join(work, "badge-standin.png");
+    const speedPng = path.join(work, "badge-speed.png");
+    await renderBadge("Stand-in: the voice recording is test tones", standinPng);
+    await renderBadge("4x while waiting for model", speedPng);
+
+    const ffArgs = ["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", listPath, "-i", standinPng];
+    let filterComplex = "[0:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2[base];[base][1:v]overlay=W-w-14:H-h-12";
+    if (fastRanges.length > 0) {
+      ffArgs.push("-i", speedPng);
+      const enableExpr = fastRanges.map(([a, b]) => `between(t,${a.toFixed(2)},${b.toFixed(2)})`).join("+");
+      filterComplex += `[v1];[v1][2:v]overlay=14:H-h-12:enable='${enableExpr}',format=yuv420p[out]`;
+    } else {
+      filterComplex += ",format=yuv420p[out]";
+    }
     fs.mkdirSync(path.dirname(path.resolve(outMp4)), { recursive: true });
     execFileSync("ffmpeg", [
-      "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", listPath,
-      "-vf", `scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p`,
+      ...ffArgs,
+      "-filter_complex", filterComplex, "-map", "[out]",
       "-r", "15", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
       "-movflags", "+faststart", "-metadata", `comment=${sha}`,
       path.resolve(outMp4),
     ], { stdio: "inherit" });
-    console.log(`WROTE_MP4: ${path.resolve(outMp4)} (${frameTimes.length} frames)`);
+    console.log(`WROTE_MP4: ${path.resolve(outMp4)} (${frameTimes.length} frames, ~${videoTime.toFixed(1)}s, fastRanges=${JSON.stringify(fastRanges)})`);
   }
 } finally {
   recording = false;
@@ -266,5 +344,7 @@ try {
 }
 TS
 
-HOME="$TMPHOME" AIDEOS_RENDER_BIN="${AIDEOS_RENDER_BIN:-/Users/manijoshi/.t3/worktrees/aideos/fm-touchscreen-film-b14b0583bbf737a2/native/target/release/aideos-render}" \
-  bun "$WORK/run.ts" "$PWD" "$WORK" "$VIDEOS" "$OUT_MP4" "$SHA"
+if [ -z "${AIDEOS_RENDER_BIN:-}" ] && [ -x "$PWD/native/target/release/aideos-render" ]; then
+  export AIDEOS_RENDER_BIN="$PWD/native/target/release/aideos-render"
+fi
+HOME="$TMPHOME" bun "$WORK/run.ts" "$PWD" "$WORK" "$VIDEOS" "$OUT_MP4" "$SHA"

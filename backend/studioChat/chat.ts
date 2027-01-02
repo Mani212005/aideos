@@ -293,6 +293,7 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
       endedAt: result.endedAt,
       ...(result.ok ? { answer: text } : {}),
       ...(change ? { change } : {}),
+      ...(pureEarlierUndo ? { undid: true as const } : {}),
       ...(!result.ok && !result.cancelled ? { error: result.hint ?? result.summary } : {}),
       ...(result.alternatives?.length ? { alternatives: result.alternatives.slice(0, 4) } : {}),
     } satisfies Partial<ChatMessage>);

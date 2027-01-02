@@ -225,8 +225,8 @@ export function registerEditTools(server: McpServer, options: EditToolsOptions =
     {
       title: "Undo your last change",
       description:
-        "Takes back the last change you made to this film in this run (an edit step, a drawing write, a design change, or a build). " +
-        "Call it again to step further back. Refuses cleanly if someone else changed the film in between. Never ask the owner to press Undo for your own mistake.",
+        "Takes back the last change you made to this film (in this run or in your previous reply in this chat: an edit step, a drawing write, a design change, or a build). " +
+        "Use this whenever the owner asks to undo your last change, or when a step goes wrong. Call it again to step further back. Refuses cleanly if someone else changed the film in between. Never ask the owner to press Undo for your own mistake.",
       inputSchema: { slug: slugSchema },
     },
     async ({ slug }) => {

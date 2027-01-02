@@ -503,6 +503,7 @@ test("aideos_undo_step in a follow-up chat message reverts the agent's previous 
   const messagesAfter = viewChat(film, runner).messages;
   assert.equal(messagesAfter.find((m) => m.id === changed.id)?.change?.undone, true, "reverted message must be marked undone");
   assert.equal(undone.change, undefined, "a pure undo message must not create a second change card");
+  assert.equal(undone.undid, true, "a pure undo message must be marked undid so the chat does not say 'The film did not change.'");
 
   // If the owner hand-edited film.json after the agent's change, follow-up aideos_undo_step must refuse cleanly without clobbering.
   await say("make it orange");
