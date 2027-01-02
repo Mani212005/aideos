@@ -157,7 +157,7 @@ function Message({ takesOver: newcomer, message, activity, comments, filmId, nam
   const references = message.pictures.filter((picture) => picture.kind === "reference");
   const quiet = message.state === "answered" && !message.toTeam && !change && !message.undid && !message.choices?.length && !message.spoken && !message.offered;
   return (
-    <li className="flex flex-col gap-3" data-chat-state={message.state}>
+    <li className="flex min-w-0 flex-col gap-3" data-chat-state={message.state}>
       {newcomer ? <p data-testid="chat-takes-over" className="text-center font-sans text-xs text-ink-soft">{newcomer} answers from here</p> : null}
       <OwnWords copy={messageCopyText(message)} comments={message.comments !== undefined}>
         {message.comments ? <SentComments message={message} comments={comments} /> : null}
@@ -184,15 +184,15 @@ function Message({ takesOver: newcomer, message, activity, comments, filmId, nam
       {message.atTeam === "unread" ? <p data-testid="chat-team-unread" className="font-sans text-sm text-ink-soft">Your team reads this at its next step.</p> : null}
       {message.state === "waiting" ? <p className="font-sans text-sm text-ink-soft">Waits until {name} is done with the message before.</p> : null}
       {working ? (
-        <div role="status" className="overflow-hidden rounded-lg border border-line font-sans text-sm">
-          <div className="flex items-center gap-3 p-3">
-            <Goldfish working className="mr-1 mt-3 h-14 w-14" />
+        <div role="status" className="min-w-0 max-w-full overflow-hidden rounded-lg border border-line font-sans text-sm">
+          <div className="flex min-w-0 flex-wrap items-center gap-3 p-3">
+            <Goldfish working className="mr-1 mt-3 h-14 w-14 shrink-0" />
             <div className="min-w-0 flex-1">
               <p className="font-semibold text-ink">{name} is working</p>
-              <p className="line-clamp-2 text-ink-soft">{liveStep ?? message.doing}<span className="tabular-nums">, {formatTimecode(elapsed)}</span></p>
+              <p className="line-clamp-2 break-words text-ink-soft [overflow-wrap:anywhere]">{liveStep ?? message.doing}<span className="tabular-nums">, {formatTimecode(elapsed)}</span></p>
               <p data-testid="job-usage" className="text-xs tabular-nums text-ink-soft">Tokens: {formatTokenUsage(message.usage)}</p>
             </div>
-            <Button size="sm" onClick={onStop}><Square className="h-3 w-3" aria-hidden /> Stop</Button>
+            <Button size="sm" className="shrink-0" onClick={onStop}><Square className="h-3 w-3" aria-hidden /> Stop</Button>
           </div>
           <LiveActivityFeed activity={activity} wishId={message.id} active />
         </div>
@@ -430,9 +430,9 @@ export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndo
       <div
         ref={log}
         data-testid="chat-log"
-        className="min-h-0 flex-1 overflow-y-auto"
+        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
       >
-        <div ref={content} className="flex min-h-full flex-col gap-4 p-4">
+        <div ref={content} className="flex min-h-full min-w-0 flex-col gap-4 p-4">
         {missing ? (
           <div className="flex flex-col items-start gap-3">
             <p className="font-sans text-sm text-ink-soft">Nobody is connected who could work on the film. Connect a subscription you already have.</p>
@@ -456,9 +456,9 @@ export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndo
             </div>
           </div>
         ) : null}
-        <ul className="flex flex-col gap-6">
+        <ul className="flex min-w-0 flex-col gap-6">
           {inOrder(chat.messages.filter(({ toTeam }) => !wishes.some(({ lead }) => lead.id === toTeam)), wishes).map((entry) => "wish" in entry ? (
-            <li key={entry.wish.lead.id} className="flex flex-col gap-3">
+            <li key={entry.wish.lead.id} className="flex min-w-0 flex-col gap-3">
               {entry.wish.lead.id === openingWishId && chat.order ? (
                 <OrderCard
                   filmId={film.id}

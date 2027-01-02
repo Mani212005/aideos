@@ -50,6 +50,49 @@ test("describeLiveCommand gives plain labels and plain sentences for hard comman
   assert.ok(unknown.plainNote && unknown.plainNote.length > 10, "unknown command gets a plain sentence");
 });
 
+test("describeLiveCommand strips folder paths to file names only and maps prefixed MCP tool titles", () => {
+  const geminiFile = describeLiveCommand(
+    "File ../../../../../../var/folders/s1/7v01lc2s6rzgv828/T/chat_ac7b5feca160131a/.aideos_gemini/antigravity/look_at_film.json",
+  );
+  assert.equal(geminiFile.label, "Reading look_at_film.json");
+  assert.equal(geminiFile.label.includes("/"), false);
+  assert.equal(geminiFile.label.includes(".."), false);
+  assert.equal(geminiFile.label.includes("var"), false);
+
+  const geminiRead = describeLiveCommand("Read File /tmp/private/work/deep/script.md");
+  assert.equal(geminiRead.label, "Reading script.md");
+
+  const geminiColon = describeLiveCommand("File: ../../../../../../var/folders/s1/abc/look_at_film.json (lines 1-40)");
+  assert.equal(geminiColon.label, "Reading look_at_film.json");
+  assert.equal(geminiColon.label.includes("/"), false);
+
+  const geminiWrite = describeLiveCommand("Write /Users/someone/videos/demo/scene.svg");
+  assert.equal(geminiWrite.label, "Writing scene.svg");
+  assert.equal(geminiWrite.label.includes("/"), false);
+
+  const mcpLook = describeLiveCommand("MCP Tool aideos_look_at_film");
+  assert.equal(mcpLook.label, "Looking at the film");
+
+  const mcpSpaced = describeLiveCommand("MCP Tool aideos edit context");
+  assert.equal(mcpSpaced.label, "Listening to the timeline");
+
+  const mcpDoubleUnderscore = describeLiveCommand("mcp__aideos__aideos_look_at_film");
+  assert.equal(mcpDoubleUnderscore.label, "Looking at the film");
+
+  const mcpRead = describeLiveCommand("MCP Tool aideos_read_file", { path: "videos/hello-scene/visuals/hero.svg" });
+  assert.equal(mcpRead.label, "Reading hero.svg");
+  assert.equal(mcpRead.label.includes("/"), false);
+
+  const barePath = describeLiveCommand("../../../../var/folders/tmp/read_file.json");
+  assert.equal(barePath.label, "Reading read_file.json");
+  assert.equal(barePath.label.includes("/"), false);
+
+  const fallbackWithPath = describeLiveCommand("inspect_asset /var/folders/tmp/nested/frame_01.png");
+  assert.equal(fallbackWithPath.label.includes("/"), false);
+  assert.equal(fallbackWithPath.label.includes("var"), false);
+  assert.match(fallbackWithPath.label, /frame_01\.png/);
+});
+
 test("MAKER_THINKING_SUPPORT honestly describes all four official maker interfaces", () => {
   assert.equal(MAKER_THINKING_SUPPORT.claude, "summary");
   assert.equal(MAKER_THINKING_SUPPORT.codex, "summary");

@@ -46,13 +46,13 @@ function CommandRow({
     : step.durationMs ?? 0;
 
   return (
-    <li data-testid="live-command-row" data-command={step.command} data-status={step.status} className="rounded-md border border-line bg-paper-2">
+    <li data-testid="live-command-row" data-command={step.command} data-status={step.status} className="min-w-0 max-w-full overflow-hidden rounded-md border border-line bg-paper-2">
       <button
         type="button"
         data-testid="live-command-toggle"
         aria-expanded={expanded}
         onClick={() => setExpanded((open) => !open)}
-        className="flex w-full items-start gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-sunken"
+        className="flex w-full min-w-0 max-w-full items-start gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-sunken"
       >
         <span className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center" aria-hidden>
           {running ? (
@@ -66,15 +66,15 @@ function CommandRow({
           )}
         </span>
 
-        <span className="min-w-0 flex-1">
-          <span className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-            <span className="font-sans text-xs font-medium text-ink">{step.label}</span>
+        <span className="min-w-0 flex-1 overflow-hidden">
+          <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+            <span className="min-w-0 break-words font-sans text-xs font-medium text-ink [overflow-wrap:anywhere]">{step.label}</span>
             {showJob && step.job ? (
               <span className="font-sans text-[11px] text-ink-mute">{JOB_LABEL[step.job]}</span>
             ) : null}
           </span>
           {step.plainNote ? (
-            <span className="mt-0.5 block font-sans text-[11px] leading-snug text-ink-soft">
+            <span className="mt-0.5 block break-words font-sans text-[11px] leading-snug text-ink-soft [overflow-wrap:anywhere]">
               {step.plainNote}
             </span>
           ) : null}
@@ -89,21 +89,21 @@ function CommandRow({
       {expanded ? (
         <div
           data-testid="live-command-detail"
-          className="flex flex-col gap-1.5 border-t border-line bg-sunken px-2.5 py-2 font-mono text-[11px] leading-snug text-ink-soft"
+          className="flex min-w-0 max-w-full flex-col gap-1.5 overflow-hidden border-t border-line bg-sunken px-2.5 py-2 font-mono text-[11px] leading-snug text-ink-soft"
         >
-          <div>
+          <div className="min-w-0 max-w-full">
             <p className="font-sans text-[10px] font-semibold uppercase tracking-wide text-ink-mute">Command</p>
             <p className="mt-0.5 break-all text-ink">{step.command}</p>
             {step.args ? (
-              <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded border border-line bg-paper-2 p-1.5 text-[11px] text-ink-soft">
+              <pre className="mt-1 max-h-32 max-w-full overflow-auto whitespace-pre-wrap break-words rounded border border-line bg-paper-2 p-1.5 text-[11px] text-ink-soft [overflow-wrap:anywhere]">
                 {step.args}
               </pre>
             ) : null}
           </div>
-          <div>
+          <div className="min-w-0 max-w-full">
             <p className="font-sans text-[10px] font-semibold uppercase tracking-wide text-ink-mute">Answer</p>
             {step.answer ? (
-              <pre className="mt-0.5 max-h-36 overflow-auto whitespace-pre-wrap break-words rounded border border-line bg-paper-2 p-1.5 text-[11px] text-ink-soft">
+              <pre className="mt-0.5 max-h-36 max-w-full overflow-auto whitespace-pre-wrap break-words rounded border border-line bg-paper-2 p-1.5 text-[11px] text-ink-soft [overflow-wrap:anywhere]">
                 {step.answer}
               </pre>
             ) : (
@@ -187,7 +187,7 @@ export function LiveActivityFeed({ activity, wishId, active, showJob = false, cl
   return (
     <div
       data-testid="live-activity-feed"
-      className={cn("flex flex-col gap-2 border-t border-line bg-sunken/50 px-3 py-2.5", className)}
+      className={cn("flex min-w-0 max-w-full flex-col gap-2 overflow-hidden border-t border-line bg-sunken/50 px-3 py-2.5", className)}
     >
       {hasActiveRun && latestActivityIso ? (
         <div className="flex flex-wrap items-baseline justify-end gap-x-2 gap-y-0.5 text-[11px] text-ink-mute">
@@ -215,22 +215,22 @@ export function LiveActivityFeed({ activity, wishId, active, showJob = false, cl
           ref={scrollRef}
           onScroll={onScroll}
           data-testid="live-activity-scroll"
-          className="max-h-72 overflow-y-auto pr-0.5"
+          className="max-h-72 min-w-0 overflow-x-hidden overflow-y-auto pr-0.5"
         >
-          <ul className="flex flex-col gap-1.5">
+          <ul className="flex min-w-0 flex-col gap-1.5">
             {entries.map((item) =>
               item.entryKind === "thought" ? (
                 <li
                   key={item.thought.id}
                   data-testid="live-thought-block"
                   data-thought-kind={item.thought.kind}
-                  className="border-l-2 border-line pl-2.5 py-0.5"
+                  className="min-w-0 max-w-full overflow-hidden border-l-2 border-line py-0.5 pl-2.5"
                 >
                   <p className="flex items-baseline gap-1.5 font-sans text-[11px] font-medium text-ink-mute">
                     <span>{item.thought.kind === "summary" ? "Thinking summary" : "Thinking"}</span>
                     {showJob && item.thought.job ? <span>· {JOB_LABEL[item.thought.job]}</span> : null}
                   </p>
-                  <p className="mt-0.5 whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-ink-soft">
+                  <p className="mt-0.5 whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-ink-soft [overflow-wrap:anywhere]">
                     {item.thought.text}
                   </p>
                 </li>
