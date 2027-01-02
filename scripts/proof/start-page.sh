@@ -65,6 +65,15 @@ fs.writeFileSync(
 const prevHome = process.env.HOME;
 const prevPath = process.env.PATH;
 const prevChannels = environment.AIDEOS_CHANNELS_DIR;
+
+// Fetch a minimal set of public CC0 audio library items into the isolated videosDir so default score + SFX pass check_film.
+for (const itemId of ["mk-615", "mk-1167", "whoosh-fast", "sweep-tech", "hit-soft", "pop-card", "reveal-sparkle", "click"]) {
+  execFileSync("bun", ["backend/cli.ts", "audio", "fetch", "--item", itemId], {
+    env: { ...process.env, AIDEOS_VIDEOS_DIR: videosDir },
+    stdio: "ignore",
+  });
+}
+
 process.env.HOME = tmpHome;
 process.env.PATH = `${shimBin}:${prevPath ?? ""}`;
 environment.AIDEOS_CHANNELS_DIR = channelsDir;
