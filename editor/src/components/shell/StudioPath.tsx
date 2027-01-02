@@ -7,10 +7,10 @@
 import { GoldfishMini } from "../Goldfish";
 import { cn } from "../ui";
 
-export type Stage = "script" | "cut";
+export type Stage = "script" | "storyboard" | "cut";
 
 /** The way to a film; a step without a page of its own is only a mark. */
-const STEPS = ["Idea", "Script", "Voice", "Film"] as const;
+const STEPS = ["Idea", "Script", "Voice", "Storyboard", "Film"] as const;
 /** The first step that is still to be done while a film has no voice. */
 const NEXT = 2;
 
@@ -30,9 +30,10 @@ export function StudioPath({ stage, made, working, readOnly, onOpen }: StudioPat
     Idea: null,
     Script: () => onOpen("script"),
     Voice: readOnly ? null : () => onOpen("script"),
+    Storyboard: () => onOpen("storyboard"),
     Film: () => onOpen("cut"),
   };
-  const here = { script: "Script", cut: "Film" }[stage];
+  const here = { script: "Script", storyboard: "Storyboard", cut: "Film" }[stage];
   return (
     <nav aria-label="Production stages" className="relative flex shrink-0 items-center justify-center gap-2 border-b border-line bg-paper-2 px-2">
       <ol className="relative flex w-full max-w-[680px]">

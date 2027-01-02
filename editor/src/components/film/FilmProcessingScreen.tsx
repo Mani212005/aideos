@@ -34,6 +34,7 @@ export interface FilmProcessingScreenProps {
   ownClip?: boolean;
   view: FilmProcessingView;
   onGoToScript: () => void;
+  onOpenStoryboard?: () => void;
   onSelectFormat: (format: "long" | "reel") => void;
   onWatchRoughDraft: () => void;
   onWatchFinished: () => void;
@@ -120,6 +121,7 @@ export function FilmProcessingScreen({
   ownClip,
   view,
   onGoToScript,
+  onOpenStoryboard,
   onSelectFormat,
   onWatchRoughDraft,
   onWatchFinished,
@@ -247,9 +249,22 @@ export function FilmProcessingScreen({
               data-testid="processing-question"
               className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-select bg-sunken p-3.5 font-sans text-sm"
             >
-              <p className="font-semibold text-ink">{view.asking.jobLabel} asks</p>
+              <p className="font-semibold text-ink">
+                {view.asking.work.storyboard ? "Your storyboard is ready" : `${view.asking.jobLabel} asks`}
+              </p>
               <p className="whitespace-pre-line break-words text-ink">{view.asking.question}</p>
-              {view.asking.choices.length > 0 ? (
+              {view.asking.work.storyboard && onOpenStoryboard ? (
+                <div className="flex min-w-0 flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    tone="primary"
+                    onClick={onOpenStoryboard}
+                    data-testid="processing-open-storyboard"
+                  >
+                    Open storyboard
+                  </Button>
+                </div>
+              ) : view.asking.choices.length > 0 ? (
                 <div className="flex min-w-0 flex-wrap gap-2">
                   {view.asking.choices.map((choice, idx) => (
                     <Button

@@ -125,15 +125,24 @@ export function StoryboardView({
   const isMakerHeld = Boolean(makerHold);
   const isDrawing = (stop.state === "drawing" || stop.state === "idle") && isActivelyWorking && !isMakerHeld;
   const isRevising = stop.state === "revising" && isActivelyWorking && !isMakerHeld;
-  const isReview = stop.state === "review" || inspectingApproved;
+  const isApproved = stop.state === "approved" && !isDrawing && !isRevising && !isMakerHeld;
+  const isSkipped = stop.state === "skipped" && !isDrawing && !isRevising && !isMakerHeld;
+  const isEmpty =
+    stop.state === "idle" &&
+    !isActivelyWorking &&
+    !isMakerHeld &&
+    stop.frames.length === 0 &&
+    !stop.error;
+  const isReview = (stop.state === "review" && !isDrawing && !isRevising && !isMakerHeld) || inspectingApproved;
   const isStopped =
     !isReview &&
     !isDrawing &&
     !isRevising &&
     !isMakerHeld &&
-    stop.state !== "approved" &&
-    stop.state !== "skipped";
-  const canComment = (stop.state === "review" || inspectingApproved) && !readOnly;
+    !isApproved &&
+    !isSkipped &&
+    !isEmpty;
+  const canComment = (isReview || isApproved) && !readOnly;
   const isTall = stop.format === "reel";
 
   const slots = useMemo(
@@ -199,7 +208,10 @@ export function StoryboardView({
   let heading = "Is this storyboard correct?";
   let subtitle = "Press a picture to ask for a change.";
 
-  if (isMakerHeld && !isReview) {
+  if (isEmpty) {
+    heading = "No storyboard yet";
+    subtitle = "";
+  } else if (isMakerHeld && !isReview) {
     heading = "Drawing is paused";
     subtitle =
       safeCount > 0 && totalPlanned > safeCount
@@ -228,8 +240,11 @@ export function StoryboardView({
     } else {
       subtitle = "Your maker is drawing the key moments of the film.";
     }
-  } else if (inspectingApproved) {
-    heading = "Your approved storyboard";
+  } else if (isSkipped) {
+    heading = "Storyboard skipped";
+    subtitle = "You chose to make this film without a storyboard.";
+  } else if (isApproved || inspectingApproved) {
+    heading = commentCount > 0 ? "Send your changes?" : "Your approved storyboard";
     subtitle = commentCount > 0
       ? "Send your changes to redraw only those pictures."
       : "Press a picture to inspect or ask for a change.";
@@ -261,9 +276,11 @@ export function StoryboardView({
               >
                 {heading}
               </h2>
-              <p role="status" className="mt-0.5 text-[13px] text-ink-soft">
-                {subtitle}
-              </p>
+              {subtitle ? (
+                <p role="status" className="mt-0.5 text-[13px] text-ink-soft">
+                  {subtitle}
+                </p>
+              ) : null}
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -274,7 +291,7 @@ export function StoryboardView({
                 </Button>
               ) : null}
 
-              {isReview && commentCount > 0 ? (
+              {(isReview || isApproved) && commentCount > 0 ? (
                 <Button
                   size="lg"
                   tone="primary"
@@ -287,7 +304,7 @@ export function StoryboardView({
                 </Button>
               ) : null}
 
-              {isReview && commentCount === 0 && !inspectingApproved ? (
+              {isReview && commentCount === 0 && !inspectingApproved && !isApproved ? (
                 <Button
                   size="lg"
                   tone="primary"
@@ -297,6 +314,19 @@ export function StoryboardView({
                 >
                   {busy ? <Spinner /> : null}
                   Yes, make the film
+                </Button>
+              ) : null}
+
+              {isSkipped && !readOnly ? (
+                <Button
+                  size="lg"
+                  tone="default"
+                  disabled={busy}
+                  onClick={() => void onRetry()}
+                  data-testid="storyboard-draw-empty"
+                >
+                  {busy ? <Spinner /> : null}
+                  Draw storyboard
                 </Button>
               ) : null}
 
@@ -408,8 +438,34 @@ export function StoryboardView({
             </Note>
           ) : null}
 
+          {/* Calm empty state when no storyboard has been drawn yet */}
+          {isEmpty ? (
+            <div
+              data-testid="storyboard-empty-state"
+              className="flex flex-col items-start gap-3.5 rounded-[10px] border border-line bg-paper-2 p-6"
+            >
+              <p className="max-w-xl text-sm leading-relaxed text-ink-soft">
+                {readOnly
+                  ? "Start a film of your own to draw a storyboard."
+                  : "Draw the key pictures of your film before editing so you can check the flow and style first."}
+              </p>
+              {!readOnly ? (
+                <Button
+                  size="lg"
+                  tone="primary"
+                  disabled={busy}
+                  onClick={() => void onRetry()}
+                  data-testid="storyboard-draw-empty"
+                >
+                  {busy ? <Spinner /> : null}
+                  Draw storyboard
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+
           {/* The stitched storyboard sheet */}
-          {slots.length > 0 ? (
+          {!isEmpty && slots.length > 0 ? (
             <div
               data-testid="storyboard-sheet"
               className={cn(

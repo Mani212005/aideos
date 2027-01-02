@@ -70,12 +70,17 @@
     <script>
       {
         const d = document.documentElement.classList,
-          c = document.createElement('canvas').getContext('webgl2');
+          c = document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: true });
         if (c) {
-          d.remove('flat');
+          const g = c.getExtension('WEBGL_debug_renderer_info');
+          const r = String((g && c.getParameter(g.UNMASKED_RENDERER_WEBGL)) || c.getParameter(c.RENDERER) || '');
           c.getExtension('WEBGL_lose_context')?.loseContext();
-          addEventListener('error', () => document.body.classList.contains('ready') || d.add('flat'));
-          addEventListener('unhandledrejection', () => document.body.classList.contains('ready') || d.add('flat'));
+          // Software WebGL (SwiftShader/llvmpipe) freezes the main thread for 10+ s compiling the house shaders; stay in the painted flat mode there.
+          if (!/swiftshader|llvmpipe|softpipe|software rasterizer|microsoft basic render/i.test(r)) {
+            d.remove('flat');
+            addEventListener('error', () => document.body.classList.contains('ready') || d.add('flat'));
+            addEventListener('unhandledrejection', () => document.body.classList.contains('ready') || d.add('flat'));
+          }
         }
       }
     </script>

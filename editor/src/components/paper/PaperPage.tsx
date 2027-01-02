@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import type { ShownScript } from "../../state/useShownScript";
+import { narratorForShape } from "../../../../src/dl/productionControls";
 import type { Film } from "../../../../src/dl/schema";
 import type { LineToRecord } from "../../../../backend/ownVoice";
 import type { VoiceBoothAttachResult, VoiceBoothSavedTake, VoiceBoothShapeTake } from "../../../../backend/audio/voiceBooth/boothTypes";
@@ -440,7 +441,7 @@ export function PaperPage({
   const activeTake = activeShape === "reel" ? takes.shortTake : takes.longTake;
   const activeShapeTakes = activeShape === "reel" ? takes.shortTakes : takes.longTakes;
   const activeTakeNumber = activeTake?.takeNumber ?? Math.max(1, takeSerialByShape[activeShape]);
-  const [voiceChoice, setVoiceChoice] = useVoiceChoice(film.id, activeShape, film.production?.narrator);
+  const [voiceChoice, setVoiceChoice] = useVoiceChoice(film.id, activeShape, narratorForShape(film.production, activeShape));
   const voiceName = madeVoiceName(scripts.selectedVoice, scripts.selectedVoiceLabel);
   const speaker = voiceName.speaks ?? voiceName.side;
   const noClonedVoice = useNoClonedVoice(!readOnly && voiceChoice === "voice" && scripts.selectedVoice.startsWith("vcd-"));

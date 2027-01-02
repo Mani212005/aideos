@@ -118,9 +118,14 @@ export function readFilmOrder(filmId: string): FilmOrder | undefined {
       ? "No channel"
       : brand?.displayName || profile?.displayName || answers.channel;
 
+  const voiceSummary =
+    answers.shortVoice && answers.shortVoice !== answers.voice
+      ? `Wide: ${VOICE_ANSWERS[answers.voice]}, Short: ${VOICE_ANSWERS[answers.shortVoice]}`
+      : VOICE_ANSWERS[answers.voice];
+
   const lines: FilmOrderLine[] = [
     { label: "Format", value: formatValue(answers, production) },
-    { label: "Voice", value: VOICE_ANSWERS[answers.voice] },
+    { label: "Voice", value: voiceSummary },
   ];
 
   const cuts = cutsValue(production);

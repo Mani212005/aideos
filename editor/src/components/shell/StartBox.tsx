@@ -1,6 +1,6 @@
 /**
- * File Description: The Start box. The story, then a few questions about what the owner wants (VisionForm), and one button. Press Start and the studio saves the answers with the film, names the film from the first words, compiles a first cut and opens Words. It replaces the New project dialog, which asked for a title, an id, a script, a theme and a voice before the film existed.
- * Inputs and outputs: the film ids that exist -> a story box with its questions; on Start the new film is passed to onStarted.
+ * File Description: The Start box. The story (or a dropped raw clip of yourself, or owner storyboard pictures), the model button, and Start. Pressing Start on an idea or script opens the conversational start page; dropping a raw clip imports it directly.
+ * Inputs and outputs: maker/team props and onBeginConversation / onStarted callbacks -> the story entry box.
  * Used by: editor/src/components/shell/FilmsHome.tsx.
  */
 
@@ -15,13 +15,12 @@ import {
   OWNER_STORYBOARD_ACCEPT,
 } from "../../../../src/storyboard/ownerStoryboardTypes";
 import { clipProgress, startFromRawClip } from "../../state/rawClipRequests";
-import { startFilm } from "../../state/startFilm";
 import { TeamButton, type Who } from "../team/TeamButton";
 import { blindStoryboardSeats, type BlindStoryboardSeat } from "../team/teamModels";
 import { useRoomShort } from "../../state/useRoomShort";
 import { Button, Note, Spinner, Textarea } from "../ui";
 import { STORYBOARD_DRAG_MIME, StoryboardStrip, type StoryboardDraftPicture } from "./StoryboardStrip";
-import { VisionForm, finishedVision, type VisionDraft } from "./VisionForm";
+import type { StartConversationResultOptions } from "./StartConversation";
 
 export interface StartBoxProps {
   /** The ids of the films that exist, so the new film gets an id of its own. */
@@ -40,7 +39,14 @@ export interface StartBoxProps {
   trouble: string | null;
   connections: readonly Connection[];
   /** Called with the new film once the server has made it, and with the story when the team shall make it. */
-  onStarted: (film: Film, forTeam: string | null, source: "clip" | "story") => Promise<boolean>;
+  onStarted: (
+    film: Film,
+    forTeam: string | null,
+    source: "clip" | "story",
+    options?: StartConversationResultOptions,
+  ) => Promise<boolean>;
+  /** Enters the conversational start page with the typed story/idea and any attached storyboard pictures. */
+  onBeginConversation: (text: string, storyboardFiles: readonly File[]) => void;
   /** Opens the Fish Tank window. */
   onOpenTeam: () => void;
 }
@@ -74,10 +80,9 @@ function formatBlindWarning(who: Who, seats: readonly BlindStoryboardSeat[]): st
   return `${parts} cannot look at pictures, so they will not see your storyboard. Switch model or maker if you want the film to follow your pictures.`;
 }
 
-/** The story field (or a dropped raw clip of yourself), the questions that follow an idea, and the Start button. */
-export function StartBox({ filmIds, agent, who, teamPicked, seat, team = null, trouble, connections, onStarted, onOpenTeam }: StartBoxProps) {
+/** The story field (or a dropped raw clip of yourself), model button, and the Start button. */
+export function StartBox({ agent, who, teamPicked, seat, team = null, trouble, connections, onStarted, onBeginConversation, onOpenTeam }: StartBoxProps) {
   const [story, setStory] = useState("");
-  const [draft, setDraft] = useState<VisionDraft>({});
   const [clipFile, setClipFile] = useState<File | null>(null);
   const [clipConsent, setClipConsent] = useState(false);
   const [storyboard, setStoryboard] = useState<StoryboardDraftPicture[]>([]);
@@ -115,10 +120,9 @@ export function StartBox({ filmIds, agent, who, teamPicked, seat, team = null, t
     setStoryboard([]);
   };
 
-  const vision = finishedVision(draft);
   const hasStory = story.trim() !== "";
   const hasIdea = hasStory || storyboard.length > 0;
-  const canStart = clipFile ? clipConsent : Boolean(hasIdea && vision);
+  const canStart = clipFile ? clipConsent : hasIdea;
   // What the model button says is what will work on the film.
   const shown: Who = who === "team" && teamPicked ? "team" : "alone";
   const blindSeats = useMemo(
@@ -237,14 +241,7 @@ export function StartBox({ filmIds, agent, who, teamPicked, seat, team = null, t
         });
         return;
       }
-      if (!vision) return;
-      const storyboardFiles = storyboard.map((item) => item.file);
-      const teamWish = story.trim() || (storyboardFiles.length > 0 ? "Make a film from my storyboard." : "");
-      if (await onStarted(await startFilm(story, vision, filmIds, storyboardFiles), agent && who === "team" ? teamWish : null, "story")) {
-        setStory("");
-        setDraft({});
-        clearStoryboard();
-      }
+      onBeginConversation(story.trim(), storyboard.map((item) => item.file));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -339,6 +336,12 @@ export function StartBox({ filmIds, agent, who, teamPicked, seat, team = null, t
         aria-label="Story"
         value={story}
         onChange={(e) => setStory(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && canStart && !busy) {
+            e.preventDefault();
+            void start();
+          }
+        }}
         rows={clipFile ? 2 : 3}
         className="min-h-20 resize-y rounded-md border-0 bg-transparent px-1 py-0.5 text-base"
         placeholder={
@@ -404,8 +407,6 @@ export function StartBox({ filmIds, agent, who, teamPicked, seat, team = null, t
             <span>This is my own clip (or everyone in it agreed).</span>
           </label>
         </div>
-      ) : hasIdea ? (
-        <VisionForm draft={draft} onChange={setDraft} disabled={busy} />
       ) : null}
 
       {error ? <Note tone="danger">{error}</Note> : null}
@@ -442,7 +443,6 @@ export function StartBox({ filmIds, agent, who, teamPicked, seat, team = null, t
             </Button>
           ) : null}
         </div>
-        {!clipFile && hasIdea && !vision ? <p role="status" className="text-xs text-ink-mute">Pick a channel and a voice to start.</p> : null}
         {roomShort ? <p role="status" className="text-xs text-warn" data-testid="start-room">{roomShort}</p> : null}
         {clipFile && !clipConsent ? <p role="status" className="text-xs text-ink-mute">Tick the consent box to start.</p> : null}
         <Button type="submit" tone="primary" size="lg" className="min-w-28" disabled={busy || !canStart} data-testid="start-submit-btn">

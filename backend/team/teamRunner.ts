@@ -20,6 +20,8 @@ import { autoCheckpointFilm } from "../filmVersions/store";
 import { readPackageFilm } from "../pipeline/filmStore";
 import { readReelFilm } from "../reelCut/store";
 import { isDesigned } from "../scriptToFilm";
+import { readVision } from "../vision/store";
+import { voiceForShape } from "../../src/vision";
 import type { StoryboardFrame } from "../../src/storyboard/storyboardTypes";
 import {
   interruptStoryboardDraw,
@@ -117,6 +119,8 @@ export interface TeamRunnerDeps {
   roomShort?: (film: string, format: FilmCheck["format"]) => string | null;
   /** Attaches the newest usable recording when the owner says in chat that they recorded it. */
   useRecording?: (film: string) => Promise<RecordedAnswerOutcome>;
+  /** Synthesizes a computer voice automatically for an Auto-mode pasted script (never called for own-recording). */
+  synthesizeVoice?: (film: string, shape: Shape, voice: "cloned-voice" | "other-voice") => Promise<void>;
   tmpDir?: string;
   lookAgainMs?: number;
   changeWaitMs?: number;
@@ -292,6 +296,39 @@ export class TeamRunner {
         if (outcome.status === "attached" && scriptStop(film).needs === "nothing") scriptAccepted = true;
       }
     }
+    // Auto mode with a pasted finished script: synthesize a chosen computer voice automatically (never for own-recording),
+    // or pause immediately for the owner's recording without rewriting their words.
+    const targetShape: Shape = resolveStoryboardFormat(film, options?.makes, what);
+    if (job === "orchestrator" && !by && scriptAccepted) {
+      const visionAnswers = readVision(film)?.answers;
+      const wantedVoice = voiceForShape(visionAnswers, targetShape);
+      let currentStop = scriptStop(film, targetShape);
+      if (
+        currentStop.needs === "voice" &&
+        (wantedVoice === "cloned-voice" || wantedVoice === "other-voice") &&
+        this.deps.synthesizeVoice
+      ) {
+        await this.deps.synthesizeVoice(film, targetShape, wantedVoice);
+        currentStop = scriptStop(film, targetShape);
+      }
+      if (currentStop.needs === "recording") {
+        const work: Work = {
+          id: crypto.randomUUID(),
+          job,
+          seat,
+          state: "needs_you",
+          what,
+          scriptAccepted: true,
+          script: currentStop,
+          question: scriptQuestion(currentStop),
+          ...(solo ? { solo: true as const } : {}),
+          ...(options?.makes ? { makes: options.makes } : {}),
+        };
+        tasks.push({ film, work, seen: new Map(), scriptOpen: true, scriptAsked: true });
+        this.changed(film);
+        return { ...work };
+      }
+    }
     const work: Work = {
       id: crypto.randomUUID(),
       job,
@@ -317,7 +354,15 @@ export class TeamRunner {
     if (lead.work.solo) throw new TeamRefusal(409, "You are the only worker on this film; do the work yourself instead of giving jobs.");
     if (job === "script" && lead.work.scriptAccepted) throw new TeamRefusal(409, "The owner already approved the script and voice. Keep their spoken words exactly as written and give pictures, flow, or review jobs instead.");
     const shape = shapeOf(lead.film, lead.work);
-    if (job !== "script" && (lead.scriptOpen || scriptStop(lead.film, shape).takes)) throw new TeamRefusal(409, "The owner reads the script and says yes to it with a button before anybody goes on with it. End your turn; they are asked, and you are called again.");
+    const currentScriptStop = scriptStop(lead.film, shape);
+    if (job !== "script" && currentScriptStop.needs === "recording") {
+      lead.scriptAsked = true;
+      throw new TeamRefusal(
+        409,
+        `The owner chose to record ${shape === "reel" ? "the Short" : "this film"} in their own voice. End your turn so they can record it first; you are called again once it is recorded.`,
+      );
+    }
+    if (job !== "script" && (lead.scriptOpen || currentScriptStop.takes)) throw new TeamRefusal(409, "The owner reads the script and says yes to it with a button before anybody goes on with it. End your turn; they are asked, and you are called again.");
     const sb = storyboardStop(lead.film, shape);
     if (sb.required && sb.needs !== "ready" && scriptStop(lead.film, shape).needs === "nothing") {
       if (job === "flow" || job === "review") {
@@ -359,6 +404,10 @@ export class TeamRunner {
     }
     const shape = shapeOf(task.film, task.work);
     const script = scriptStop(task.film, shape);
+    if (POST_SCRIPT_TOOLS.has(tool) && script.needs === "recording") {
+      task.scriptAsked = true;
+      return `The owner chose to record ${shape === "reel" ? "the Short" : "this film"} in their own voice. End your turn so they can record it first; you will continue in this same session once it is recorded.`;
+    }
     if (
       POST_SCRIPT_TOOLS.has(tool) &&
       (task.scriptOpen || (task.wroteScript && script.needs !== "nothing") || (!task.work.scriptAccepted && script.takes !== undefined))
@@ -595,10 +644,10 @@ export class TeamRunner {
   /** Takes the owner's recording as their yes to the words they spoke: a Lead that waited for it (or was still running the script job) goes on. False when none did, or when the film does not say all of the script yet. */
   recorded(film: string): boolean {
     const ready = (work: Work): boolean => scriptStop(film, shapeOf(film, work)).needs === "nothing";
-    const { rev } = scriptStop(film);
     const tasks = this.of(film);
     const waiting = tasks.find(({ work }) => work.state === "needs_you" && work.script && !(work.script.needs === "nothing" && work.script.spoken) && ready(work));
     if (waiting) {
+      const { rev } = scriptStop(film, shapeOf(film, waiting.work));
       this.agree(film, waiting.work.id, rev);
       return true;
     }
@@ -675,12 +724,20 @@ export class TeamRunner {
     const open = this.openLeads(film);
     if (open.some(({ work }) => shapeOf(film, work) === shape)) return undefined;
     const before = open.at(-1);
-    const formats = readPackageFilm(film)?.production?.formats;
-    const what = formats?.length === 1 && formats[0] === "reel"
-      ? "Make my Short from my script and my voice."
-      : shape === "reel"
-        ? "Make the Short from my script and my voice."
-        : "Make the film from my script and my voice.";
+    const filmDoc = readPackageFilm(film);
+    const formats = filmDoc?.production?.formats;
+    const voiceOff = filmDoc?.production?.voice === "off";
+    const what = voiceOff
+      ? (formats?.length === 1 && formats[0] === "reel"
+          ? "Make my Short from my script."
+          : shape === "reel"
+            ? "Make the Short from my script."
+            : "Make the film from my script.")
+      : (formats?.length === 1 && formats[0] === "reel"
+          ? "Make my Short from my script and my voice."
+          : shape === "reel"
+            ? "Make the Short from my script and my voice."
+            : "Make the film from my script and my voice.");
     // A team that only waits for the owner's look at its finished shape is through: the next one must not wait for that click.
     if (before?.work.state === "needs_you" && before.work.readyToExport) this.end(before, "done", before.work.result);
     return this.start(film, "orchestrator", what, undefined, {
@@ -702,9 +759,17 @@ export class TeamRunner {
   private async makeShapes(film: string, used: Shape, attachShape?: AttachShapeTake): Promise<void> {
     const other: Shape = used === "long" ? "reel" : "long";
     if (!this.wants(film, other) || !this.wants(film, used)) return;
-    if (this.speaks(film, used)) await this.makeShape(film, used);
+    if (this.speaks(film, used) && !this.shapeAlreadyMade(film, used)) await this.makeShape(film, used);
+    if (this.shapeAlreadyMade(film, other)) return;
     if (!this.speaks(film, other) && !(attachShape && (await attachShape(film, other)) && this.speaks(film, other))) return;
     await this.makeShape(film, other);
+  }
+
+  // True when an earlier Lead already finished building this shape in this film.
+  private shapeAlreadyMade(film: string, shape: Shape): boolean {
+    return this.of(film).some(
+      ({ work }) => work.job === "orchestrator" && work.state === "done" && work.readyToExport && shapeOf(film, work) === shape,
+    );
   }
 
   /** Continues or starts the team for one shape after an owner-only storyboard click (approve, skip, revise, or retry). */
@@ -1390,6 +1455,27 @@ export class TeamRunner {
       return this.changed(task.film);
     }
     if (task.didChangeFilm || jobs.some((job) => changedFilm(job.work))) task.work.readyToExport = true;
+    // When both shapes are wanted with different voices, hand off to the second shape with its own voice rules
+    // (stopping for the owner's recording if that shape is own-voice, never synthesizing it with the other shape's voice).
+    if (task.work.job === "orchestrator") {
+      const vision = readVision(task.film)?.answers;
+      if (vision?.shortVoice) {
+        const doneShape = shapeOf(task.film, task.work);
+        const other: Shape = doneShape === "long" ? "reel" : "long";
+        const otherFilm = other === "reel" ? readReelFilm(task.film) : readPackageFilm(task.film);
+        const otherDone = Boolean(otherFilm && isDesigned(otherFilm)) || this.shapeAlreadyMade(task.film, other);
+        const otherOpen = this.openLeads(task.film).some((t) => shapeOf(task.film, t.work) === other);
+        if (this.wants(task.film, other) && !otherDone && !otherOpen) {
+          const otherStop = scriptStop(task.film, other);
+          const otherWhat = other === "reel" ? "Make the Short from the script and its chosen voice." : "Make the wide film from the script and its chosen voice.";
+          if (otherStop.needs === "recording" || (otherStop.needs === "voice" && task.work.scriptAccepted) || otherStop.needs === "nothing") {
+            this.end(task, "done", lastWords);
+            void this.start(task.film, "orchestrator", otherWhat, undefined, { scriptAccepted: true, makes: other }).catch(() => {});
+            return;
+          }
+        }
+      }
+    }
     // With the other shape still to come, the owner looks at both when the last one is ready.
     if (task.changedFilm && this.deps.teams.read(task.film).stops.beforeExport && this.followersOf(task.work.id).length === 0) {
       delete task.changedFilm;

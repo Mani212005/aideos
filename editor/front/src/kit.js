@@ -30,7 +30,7 @@ addEventListener(
 );
 // Start the canvas and keep it as large as the window; onfit runs now and after every resize.
 export function stage() {
-  const r = new T.WebGLRenderer({ canvas: $('#gl'), alpha: true, antialias: true, powerPreference: 'high-performance' });
+  const r = new T.WebGLRenderer({ canvas: $('#gl'), alpha: true, antialias: true, powerPreference: 'high-performance', failIfMajorPerformanceCaveat: true });
   r.setPixelRatio(Math.min(devicePixelRatio, 1.5));
   r.setClearColor(0, 0);
   const s = { r, W: 1, H: 1, p: 0, t: 0, fit: [] };

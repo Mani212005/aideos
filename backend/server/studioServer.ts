@@ -18,7 +18,7 @@ import { applyStudioCorsHeaders, guardStudioApiRequest, isLocalStudioPage } from
 import { handleChatRoute } from "../studioChat/routes";
 import { bodyLimitFor, declaredBodyTooLarge } from "../studioRequest";
 import { handleTeamRoute } from "../team/routes";
-import { closeLeftWork } from "../team/studioTeam";
+import { closeLeftWork, setAutoVoiceSynthesizer } from "../team/studioTeam";
 import { handleYoutubeRoute } from "../youtube/routes";
 import { readBody, sendJson, serveFileWithRange } from "./http";
 import { handleAgentRoute, handleTraceRoute } from "./routes/agent";
@@ -35,7 +35,7 @@ import { handleRoomRoute } from "./routes/room";
 import { handleScriptsRoute } from "./routes/scripts";
 import { handleStoryboardRoute } from "./routes/storyboard";
 import { handleVersionsRoute } from "./routes/versions";
-import { handleVoiceoverRoute } from "./routes/voiceover";
+import { handleVoiceoverRoute, synthesizeAutoVoice } from "./routes/voiceover";
 import { startFilmWatcher } from "./studioFilms";
 import { recoverInterruptedRestore } from "../filmVersions/store";
 import { listVideoPackages } from "../videoPackageLoader";
@@ -48,6 +48,7 @@ interface StudioServer {
 
 // Registers all API routes, static video package streaming, audio retiming, and CORS middlewares.
 export function setupApiMiddlewares(server: StudioServer): void {
+  setAutoVoiceSynthesizer(synthesizeAutoVoice);
   closeLeftWork();
   for (const slug of listVideoPackages()) {
     try {
