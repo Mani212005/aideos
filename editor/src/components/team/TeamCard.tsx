@@ -111,7 +111,7 @@ export function TeamCard({ filmId, wish, activity = null, whole, busy, shownElse
   return (
     <>
       {talked ? null : (
-        <section data-testid="team-card" data-team-state={lead.state} data-team-mode={solo ? "solo" : "team"} aria-label={solo ? "Your worker" : "Your team"} className="overflow-hidden rounded-lg border border-line font-sans text-sm">
+        <section data-testid="team-card" data-team-state={lead.state} data-team-mode={solo ? "solo" : "team"} aria-label={solo ? "Your worker" : "Your team"} className="min-w-0 max-w-full overflow-hidden rounded-lg border border-line font-sans text-sm">
           {whole ? (
             <div aria-hidden className={cn("team-water", solo && "team-water-solo")}>
               {solo ? (
@@ -126,7 +126,7 @@ export function TeamCard({ filmId, wish, activity = null, whole, busy, shownElse
           ) : null}
           <div className="flex items-center gap-2 py-2.5 pl-4 pr-3">
             <div role="status" className="min-w-0 flex-1">
-              <p className="line-clamp-2 font-semibold text-ink">{title}</p>
+              <p className="line-clamp-2 break-words font-semibold text-ink [overflow-wrap:anywhere]">{title}</p>
               <p className="text-xs tabular-nums text-ink-soft">{!solo && jobs.length ? `${done} of ${jobs.length} ${jobs.length === 1 ? "job" : "jobs"} done, ` : ""}{formatTimecode(took)}</p>
               {whole ? (
                 <p data-testid="film-usage" className="text-xs tabular-nums text-ink-soft">

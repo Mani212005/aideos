@@ -96,10 +96,74 @@ function intField(input: Record<string, unknown> | undefined, key: string): numb
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : undefined;
 }
 
-// Strips leading directory noise for short file labels.
-function shortPath(raw: string): string {
-  const parts = raw.split("/").filter(Boolean);
-  return parts.length <= 2 ? raw : parts.slice(-2).join("/");
+// Extracts only the file's own name, never a folder path or "../" prefix.
+function fileNameOnly(raw: string): string {
+  const firstToken = raw.trim().split(/\s+/)[0] ?? "";
+  const trimmed = firstToken.replace(/^['"`(]+|['"`),;:]+$/g, "");
+  const parts = trimmed.split(/[/\\]+/).filter((part) => part && part !== "." && part !== "..");
+  return parts.length > 0 ? parts[parts.length - 1]! : "";
+}
+
+// Replaces any relative or absolute path token in text with only the file's own name.
+function stripFolderPaths(raw: string): string {
+  return raw
+    .replace(/(?:(?:\.\.?[/\\])+|[A-Za-z]:\\|[/\\])[^\s"'`,;]+|[^\s"'`,;/\\]+[/\\][^\s"'`,;]+/g, (token) => fileNameOnly(token))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const FILE_ACTION_RE =
+  /^(?:(read|view|open|write|create|save|edit|update|change|patch|delete|remove|list|search|grep|find)(?:\s+(?:file|files|dir|directory))?|file)(?:\s*:\s*|\s+)(.+)$/i;
+
+const BARE_FILE_RE = /^(?:(?:(?:\.\.?[/\\])+|[A-Za-z]:\\|[/\\])[^\s"'`]+|[^\s"'`/\\]+[/\\][^\s"'`]+|[A-Za-z0-9._-]+\.[A-Za-z0-9]{1,8})$/;
+
+function describeFileAction(rawVerb: string | undefined, rawTarget: string): CommandDescription {
+  const verb = (rawVerb || "read").toLowerCase();
+  const name = fileNameOnly(rawTarget);
+  if (verb === "write" || verb === "create" || verb === "save") {
+    return {
+      label: name ? `Writing ${name}` : "Writing a file",
+      plainNote: "Saves a file while working on this film.",
+    };
+  }
+  if (verb === "edit" || verb === "update" || verb === "change" || verb === "patch") {
+    return {
+      label: name ? `Updating ${name}` : "Updating a file",
+      plainNote: "Updates a file while working on this film.",
+    };
+  }
+  if (verb === "delete" || verb === "remove") {
+    return {
+      label: name ? `Removing ${name}` : "Removing a file",
+      plainNote: "Removes a file while working on this film.",
+    };
+  }
+  if (verb === "list") {
+    return {
+      label: name ? `Checking ${name}` : "Checking files",
+      plainNote: "Checks files while working on this film.",
+    };
+  }
+  if (verb === "search" || verb === "grep" || verb === "find") {
+    return {
+      label: name ? `Searching ${name}` : "Searching files",
+      plainNote: "Searches a file while working on this film.",
+    };
+  }
+  return {
+    label: name ? `Reading ${name}` : "Reading a file",
+    plainNote: "Reads a file while working on this film.",
+  };
+}
+
+// Normalizes ACP/MCP tool titles like "MCP Tool aideos_look_at_film", "mcp__aideos__aideos_look_at_film", or "MCP Tool aideos look at film" to known tool keys.
+function normalizeToolKey(raw: string): string {
+  const stripped = raw
+    .replace(/^mcp__[^_]+__/i, "")
+    .replace(/^(?:mcp\s+tool|mcp|tool)[:\s/-]+/i, "")
+    .replace(/^aideos:(?=aideos_)/i, "")
+    .trim();
+  return stripped.toLowerCase().replace(/[\s-]+/g, "_");
 }
 
 /** Known aideos tools mapped to plain titles and plain one-sentence explanations for technical steps. */
@@ -207,8 +271,9 @@ export function describeLiveCommand(command: string, input?: Record<string, unkn
   const clean = command.trim();
   // OpenCode Code Mode may combine multiple aideos tools as "aideos_a, aideos_b".
   const firstTool = clean.split(",")[0]?.trim() || clean;
+  const toolKey = firstTool in COMMAND_INFO ? firstTool : normalizeToolKey(firstTool);
 
-  if (firstTool === "aideos_write_storyboard_frame") {
+  if (toolKey === "aideos_write_storyboard_frame") {
     const order = intField(input, "order");
     const total = intField(input, "plannedCount");
     const label =
@@ -217,48 +282,65 @@ export function describeLiveCommand(command: string, input?: Record<string, unkn
         : order
           ? `Drawing picture ${order}`
           : "Drawing a storyboard picture";
-    return { label, plainNote: COMMAND_INFO[firstTool].plainNote };
+    return { label, plainNote: COMMAND_INFO[toolKey].plainNote };
   }
 
-  if (firstTool === "aideos_give_job") {
+  if (toolKey === "aideos_give_job") {
     const rawJob = strField(input, "job") as Job | undefined;
     const jobName = rawJob && rawJob in JOB_LABEL ? JOB_LABEL[rawJob] : undefined;
     return {
       label: jobName ? `Starting ${jobName}` : "Handing off a job",
-      plainNote: COMMAND_INFO[firstTool].plainNote,
+      plainNote: COMMAND_INFO[toolKey].plainNote,
     };
   }
 
-  if (firstTool === "aideos_read_file" || firstTool === "aideos_find_in_file" || firstTool === "aideos_change_file" || firstTool === "aideos_write_file") {
+  if (toolKey === "aideos_read_file" || toolKey === "aideos_find_in_file" || toolKey === "aideos_change_file" || toolKey === "aideos_write_file") {
     const file = strField(input, "path");
-    const base = COMMAND_INFO[firstTool];
-    if (file) {
+    const base = COMMAND_INFO[toolKey];
+    const name = file ? fileNameOnly(file) : "";
+    if (name) {
       const verb =
-        firstTool === "aideos_read_file"
+        toolKey === "aideos_read_file"
           ? "Reading"
-          : firstTool === "aideos_find_in_file"
+          : toolKey === "aideos_find_in_file"
             ? "Searching"
-            : firstTool === "aideos_change_file"
+            : toolKey === "aideos_change_file"
               ? "Updating"
               : "Writing";
-      return { label: `${verb} ${shortPath(file)}`, plainNote: base.plainNote };
+      return { label: `${verb} ${name}`, plainNote: base.plainNote };
     }
     return base;
   }
 
-  if (firstTool === "aideos_trace_picture") {
+  if (toolKey === "aideos_trace_picture") {
     const scene = strField(input, "scene");
     return {
       label: scene ? `Drawing 3D scene ${scene}` : "Drawing in Cinematic 3D",
-      plainNote: COMMAND_INFO[firstTool].plainNote,
+      plainNote: COMMAND_INFO[toolKey].plainNote,
     };
   }
 
-  const known = COMMAND_INFO[firstTool];
+  const known = COMMAND_INFO[toolKey];
   if (known) return known;
 
-  // Fallback for an unfamiliar or raw shell/MCP command: always give a plain sentence beside it.
-  const readable = firstTool.replace(/^aideos_/, "").replace(/[_-]+/g, " ").trim();
+  const fileAction = firstTool.match(FILE_ACTION_RE);
+  if (fileAction && (/[\\/]/.test(fileAction[2]) || /\.[A-Za-z0-9]{1,8}$/.test(fileAction[2].trim()))) {
+    return describeFileAction(fileAction[1], fileAction[2]);
+  }
+  if (BARE_FILE_RE.test(firstTool)) {
+    return describeFileAction("read", firstTool);
+  }
+
+  // Fallback for an unfamiliar or raw shell/MCP command: strip folder paths and always give a plain sentence beside it.
+  const withoutPaths = stripFolderPaths(firstTool);
+  const readable = withoutPaths
+    .replace(/^(?:mcp\s+tool|mcp|tool)[:\s/-]+/i, "")
+    .replace(/^aideos_/, "")
+    .split(/\s+/)
+    .map((word) => (/\.[A-Za-z0-9]{1,8}$/.test(word) ? word : word.replace(/[_-]+/g, " ")))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
   const label = readable ? readable.charAt(0).toUpperCase() + readable.slice(1) : "Running command";
   return {
     label,
