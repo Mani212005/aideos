@@ -361,7 +361,7 @@ describe("pruneUnusedTakesAfterExport safety invariants", () => {
             retimeAudio: () => {},
             checkFinished: () => null,
             master: async () => ({ status: "skipped", reason: "test" }),
-            probe: async (_format, file) => ({ format: "long", path: file, sizeBytes: 3, durationSec: 1, width: 1920, height: 1080 }),
+            probe: async (_format, file) => ({ format: "long", path: file, sizeBytes: 3, durationSec: 1, width: 1920, height: 1080, fps: 30 }),
           },
         });
         const { job } = jobs.start({
