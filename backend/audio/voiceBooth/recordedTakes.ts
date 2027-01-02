@@ -148,7 +148,9 @@ export function recordedTakes(pkgDir: string): RecordedTake[] {
   }));
   const replaced = new Set(all.map(({ take }) => take?.cleanedFrom));
   const scripts = { long: filmLines(pkgDir), short: shortLines(pkgDir) }, other = new Set<string>();
-  return all.filter(({ id }) => !used.has(id) && !replaced.has(id)).flatMap(({ id, take }): RecordedTake[] => {
+  return all
+    .filter(({ id }) => !used.has(id) && !replaced.has(id) && !isAttachedToShape(pkgDir, id, id.startsWith("short-") ? "short" : "long"))
+    .flatMap(({ id, take }): RecordedTake[] => {
     if (take?.source !== "recording" || !take.createdAt) return [];
     const hasMaster = fs.existsSync(path.join(root, id, "master.wav"));
     if (!hasMaster) {

@@ -448,14 +448,19 @@ try {
   if (!saveLeft.ok) throw new Error(`save left-panel-demo failed: ${saveLeft.status}`);
 
   // Ensure a connected maker exists so teamRunner accepts the real start wish and stops at needs_you with TakeRecording.
-  await fetch(`${baseUrl}/api/connections/opencode/check`, { method: "POST", headers: { origin: baseUrl } }).catch(() => {});
-  await fetch(`${baseUrl}/api/connections/agy/check`, { method: "POST", headers: { origin: baseUrl } }).catch(() => {});
-  const startWork = await fetch(`${baseUrl}/api/films/left-panel-demo/work`, {
-    method: "POST",
-    headers: { "content-type": "application/json", origin: baseUrl },
-    body: JSON.stringify({ text: "Make the film from my recording" }),
-  });
-  if (!startWork.ok) throw new Error(`start left-panel work failed: ${startWork.status} ${await startWork.text()}`);
+  proofWait("start", "8");
+  try {
+    await fetch(`${baseUrl}/api/connections/opencode/check`, { method: "POST", headers: { origin: baseUrl } }).catch(() => {});
+    await fetch(`${baseUrl}/api/connections/agy/check`, { method: "POST", headers: { origin: baseUrl } }).catch(() => {});
+    const startWork = await fetch(`${baseUrl}/api/films/left-panel-demo/work`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: baseUrl },
+      body: JSON.stringify({ text: "Make the film from my recording" }),
+    });
+    if (!startWork.ok) throw new Error(`start left-panel work failed: ${startWork.status} ${await startWork.text()}`);
+  } finally {
+    proofWait("end");
+  }
 
   await send("Page.navigate", { url: `${baseUrl}/?film=left-panel-demo#cut` });
   await waitFor(`document.querySelector('[data-testid="take-recording"]')`, "left panel TakeRecording");
