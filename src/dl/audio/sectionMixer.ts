@@ -19,6 +19,11 @@ export function overrideSoundtrackLibrary(next: typeof committedLibrary): void {
   library = next;
 }
 
+/** Returns the active audio library manifest (committed, or overridden in tests via AIDEOS_AUDIO_LIBRARY). */
+export function currentSoundtrackLibrary(): typeof committedLibrary {
+  return library;
+}
+
 export type MixedSection = {
   src: string;
   from: number;

@@ -98,7 +98,6 @@ export function resolveAudio(film: Film, delivery: ReturnType<typeof deliveryTim
   const level = film.voiceover?.volume ?? 1;
   const soundtrack = normalizeFilmSoundtrack(film);
   const sectionMix = mixesLibraryMusic(soundtrack);
-  const effectMix = Boolean(film.soundtrack?.sfx.some(isLibrarySource));
   const primarySection = soundtrack.sections[0];
   const musicSrc = (film.music?.src ?? film.audio?.src ?? "").trim() || primarySection?.src || primarySection?.item || "";
   const musicVolume = compositionMusicVolume(film);
@@ -160,7 +159,7 @@ export function resolveAudio(film: Film, delivery: ReturnType<typeof deliveryTim
   timelineClips.forEach((clip, i) => {
     const channel = clip.channel ?? "voiceover";
     if (lanes.isMuted(clip.layerId ?? layerIdForChannel(channel))) return;
-    if (clip.id === duplicateBedId || (sectionMix && channel === "music") || (effectMix && channel === "sfx")) return;
+    if (clip.id === duplicateBedId || (sectionMix && channel === "music")) return;
     const speed = clip.speed ?? 1;
     const start = clip.start ?? 0;
     const startFrame = Math.round(clip.position * fps);

@@ -481,7 +481,20 @@ export function EditStage({
             onClose={() => setCinemaOpen(false)}
           />
         ) : null}
-        {!readOnly && mixOpen ? <SoundtrackPanel key={film.id} film={film} format={format} selectedSection={mixSection} onCommit={project.commit} onClose={() => setMixOpen(false)} onPreview={() => preview.pause()} /> : null}
+        {!readOnly && mixOpen ? (
+          <SoundtrackPanel
+            key={film.id}
+            film={film}
+            format={format}
+            selectedSection={mixSection}
+            currentTimeSec={currentFrame / fps}
+            durationSec={currentDurationSec}
+            onSeekFrame={onSeekFrame}
+            onCommit={project.commit}
+            onClose={() => setMixOpen(false)}
+            onPreview={() => preview.pause()}
+          />
+        ) : null}
         {reelOpen ? <ReelPanel key={film.id} filmId={film.id} onClose={() => setReelOpen(false)} onPreviewStart={() => preview.pause()} /> : null}
         {!readOnly && versions?.open ? (
           <VersionsShelf

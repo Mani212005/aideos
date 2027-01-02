@@ -8,10 +8,13 @@ import fs from "node:fs";
 import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { DEFAULT_SFX_VOLUME, isRealSoundEffect, realSoundEffects } from "../../src/dl/audio/foleyLibrary";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm, isDerivedSubtitleId } from "../../src/dl/convertFilm";
 import { holdsAnyClip } from "../../src/dl/footageWiring";
 import { filmDirection } from "../../src/dl/productionControls";
 import type { Film } from "../../src/dl/schema";
+import { computeShotStartTimes } from "../../src/dl/shotTiming";
+import { fetchAudioItem, getDefaultLibraryPath, loadAudioLibrary, verifyAudioItem } from "../audioLibrary/library";
 import { buildEditContext, type FilmBackgroundSource } from "../editContext/buildEditContext";
 import { detectFillers } from "../editContext/detectFillers";
 import { spokenWords } from "../editContext/spokenWords";
@@ -22,6 +25,8 @@ import { editOpSchema } from "../editPlanner/schema";
 import { validateEditProgram } from "../editPlanner/validator";
 import type { AgentUndoResult } from "../filmWatch/agentWrites";
 import { FILM_ID, isHandEdited, StaleFilmError, changeFilm, readStoredFilm, ROOT, undoFilm, VIDEOS_DIR, type StoredFilm } from "../pipeline/filmStore";
+import { sha256File } from "../sha256";
+import { prepareSoundtrack } from "../soundtrack";
 import { assertLayeredAssetsExist, layeredMediaSources } from "../timeline/layerAssetCheck";
 import { readTranscriptWords } from "../transcribe";
 
@@ -102,7 +107,7 @@ export function registerEditTools(server: McpServer, options: EditToolsOptions =
     "aideos_edit_context",
     {
       title: "Read what an edit needs to know",
-      description: "The film's timeline for planning edit steps: every spoken word with its time, the filler words and pauses found in the voice, the lanes, and the clips with their ids. Word times and clip times are seconds on the timeline. Derived subtitle word clips are left out: they follow the words (any standalone subtitle overlays are listed so they can be removed).",
+      description: "The film's timeline for planning edit steps: every spoken word with its time, the filler words and pauses found in the voice, the cuts (shot boundaries), the real recorded foley soundEffects available for add_sfx, the lanes, and the clips with their ids. Word times and clip times are seconds on the timeline. Derived subtitle word clips are left out: they follow the words (any standalone subtitle overlays are listed so they can be removed).",
       inputSchema: { slug: slugSchema },
     },
     async ({ slug }) => {
@@ -111,6 +116,21 @@ export function registerEditTools(server: McpServer, options: EditToolsOptions =
       rememberPlanned(slug, stored);
       const { context, warnings } = editContextOf(stored.film, slug);
       const seconds = (value: number) => Number(value.toFixed(2));
+      const shotStarts = computeShotStartTimes(stored.film.shots);
+      const cuts = stored.film.shots.map((shot, index) => ({
+        shotId: shot.id,
+        atSec: seconds(shotStarts[index] ?? 0),
+        kind: index === 0 || shot.move === "cut" || (index > 0 && shot.ch !== stored.film.shots[index - 1].ch)
+          ? "chapter-cut"
+          : "cut",
+      }));
+      const soundEffects = realSoundEffects().map((item) => ({
+        id: item.id,
+        title: item.title,
+        group: item.group,
+        durationSec: seconds(item.durationSec),
+      }));
+      const sfxList = stored.film.soundtrack?.sfx ?? [];
       return jsonResult({
         rev: stored.rev,
         captionSize: stored.film.captionSize ?? "usual",
@@ -118,10 +138,23 @@ export function registerEditTools(server: McpServer, options: EditToolsOptions =
         words: (context.transcript ?? []).map((word) => `${seconds(word.start)} ${word.punctuated_word || word.word}`).join(" | "),
         fillers: (context.fillers ?? []).map((filler) => ({ text: filler.text, from: seconds(filler.start), to: seconds(filler.end) })),
         pauses: (context.silences ?? []).map((pause) => ({ from: seconds(pause.start), to: seconds(pause.end) })),
+        cuts,
+        soundEffects,
         lanes: context.lanes.map((lane) => ({ id: lane.id, name: lane.label, muted: lane.muted, hidden: lane.hidden })),
         clips: context.clips
           .filter((clip) => clip.kind !== "subtitle" || !isDerivedSubtitleId(clip.id))
-          .map((clip) => ({ id: clip.id, kind: clip.kind, lane: clip.layerId, from: seconds(clip.position), to: seconds(clip.position + clip.end - clip.start) })),
+          .map((clip) => {
+            const sfxMatch = /^clip-soundtrack-sfx-(\d+)$/.exec(clip.id);
+            const sfxEntry = sfxMatch ? sfxList[Number(sfxMatch[1])] : undefined;
+            return {
+              id: clip.id,
+              kind: clip.kind,
+              lane: clip.layerId,
+              from: seconds(clip.position),
+              to: seconds(clip.position + clip.end - clip.start),
+              ...(sfxEntry ? { item: sfxEntry.item, event: sfxEntry.event, volume: sfxEntry.volume ?? 1 } : {}),
+            };
+          }),
         warnings,
       });
     },
@@ -133,8 +166,8 @@ export function registerEditTools(server: McpServer, options: EditToolsOptions =
       title: "Edit an Aideos film",
       description:
         "Applies edit steps to a film's timeline in one write, so they are one change and one undo; if one step does not fit, nothing is changed and the answer says why. " +
-        "Steps: cut fillers, pauses or a range (video, sound and overlays move together), let a picture stand longer (hold_picture: everything after it starts later, and the voice goes on from its nearest pause), titles and lower thirds over the picture, delete a clip you added (remove_clip), sync subtitles to the exact recorded word times in voiceover_words.json (add_caption_track), split, move, reorder, speed, volume, mute or unmute a lane (mute_lane with muted: false), hide or show a lane (hide_lane with hidden: false), caption place and film-wide size (set_caption_size: small, usual, large), the title of the film, accent colour, theme. " +
-        "A cut that would fall into a word goes into the nearest pause of the voice, and the answer says so. Call aideos_edit_context first, for the times, the ids and the rev this tool needs. If a step goes wrong, take it back with aideos_undo_step instead of asking the owner to press Undo. Text on screen never has long dashes.",
+        "Steps: cut fillers, pauses or a range (video, sound and overlays move together), let a picture stand longer (hold_picture: everything after it starts later, and the voice goes on from its nearest pause), titles and lower thirds over the picture, place real recorded foley sound effects on cuts and hits (add_sfx using ids from aideos_edit_context.soundEffects; real recordings only, quiet under the voice, default volume " + DEFAULT_SFX_VOLUME + "), remove a placed sound effect (remove_sfx), delete a clip you added (remove_clip), sync subtitles to the exact recorded word times in voiceover_words.json (add_caption_track), split, move, reorder, speed, volume, mute or unmute a lane (mute_lane with muted: false), hide or show a lane (hide_lane with hidden: false), caption place and film-wide size (set_caption_size: small, usual, large), the title of the film, accent colour, theme. " +
+        "A cut that would fall into a word goes into the nearest pause of the voice, and the answer says so. Call aideos_edit_context first, for the times, the cuts, the ids and the rev this tool needs. If a step goes wrong, take it back with aideos_undo_step instead of asking the owner to press Undo. Text on screen never has long dashes.",
       inputSchema: {
         slug: slugSchema,
         rev: z.string().min(1).describe("The rev aideos_edit_context gave: the film these steps were planned on. An edit the owner saved since then stays."),
@@ -160,6 +193,40 @@ export function registerEditTools(server: McpServer, options: EditToolsOptions =
         return jsonResult({ slug, applied: false, dryRun, plan, ops: program, warnings });
       }
 
+      const addedSfxIds = Array.from(
+        new Set(program.flatMap((op) => (op.op === "add_sfx" ? [op.item] : []))),
+      );
+      if (addedSfxIds.length > 0) {
+        const library = loadAudioLibrary();
+        for (const itemId of addedSfxIds) {
+          const item = library.items.find((candidate) => candidate.id === itemId);
+          if (!item || !isRealSoundEffect(item)) {
+            return jsonResult({
+              slug,
+              applied: false,
+              error: `Sound effect "${itemId}" is not a real recorded foley effect with a clear no-credit licence.`,
+            });
+          }
+          try {
+            await fetchAudioItem(item);
+            const verified = verifyAudioItem(item);
+            if (verified.status !== "valid") {
+              return jsonResult({
+                slug,
+                applied: false,
+                error: verified.message ?? `Sound effect "${itemId}" is not available in the audio cache.`,
+              });
+            }
+          } catch (error) {
+            return jsonResult({
+              slug,
+              applied: false,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }
+      }
+
       const beforeWrite = !options.undoStep ? readStoredFilm(slug) : null;
       const beforeHandEdited = !options.undoStep ? isHandEdited(slug) : false;
       let mergedOthers = false;
@@ -173,7 +240,18 @@ export function registerEditTools(server: McpServer, options: EditToolsOptions =
         if (rejected.length > 0) throw new Error("Failed to apply planned operations");
         notes = result.warnings;
         assertLayeredAssetsExist(result.film, { baseDir: path.join(ROOT, "public"), knownSources: layeredMediaSources(currentLayers) });
-        return convertLayeredFilmToFilm(result.film, current);
+        const converted = convertLayeredFilmToFilm(result.film, current);
+        if (addedSfxIds.length > 0 && converted.soundtrack) {
+          const stamped: Film = {
+            ...converted,
+            soundtrack: {
+              ...converted.soundtrack,
+              library: converted.soundtrack.library ?? sha256File(getDefaultLibraryPath()),
+            },
+          };
+          return prepareSoundtrack(stamped);
+        }
+        return converted;
       };
       let saved: Film;
       try {
