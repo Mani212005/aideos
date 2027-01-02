@@ -155,13 +155,11 @@ await fetch(`${baseUrl}/api/agent`, {
 });
 SETUP
 
-HEADLESS_FLAGS=()
-if [[ "${PROOF_MAC:-0}" == "1" ]]; then
-  HEADLESS_FLAGS=(--headless=new)
-fi
-
 "$CHROME_BIN" \
-  "${HEADLESS_FLAGS[@]}" \
+  --headless=new \
+  --mute-audio \
+  --use-mock-keychain \
+  --password-store=basic \
   --test-type \
   --remote-debugging-port="$CDP_PORT" \
   --no-sandbox \
@@ -169,7 +167,6 @@ fi
   --disable-dev-shm-usage \
   --disable-extensions \
   --disable-background-networking \
-  --mute-audio \
   --no-first-run \
   --no-default-browser-check \
   --user-data-dir="$CHROME_PROFILE" \
