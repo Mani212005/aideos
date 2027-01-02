@@ -440,6 +440,7 @@ export class AgentRunner {
         ...(ran.sessionLost ? { sessionLost: true } : {}),
         ...(cancelled ? { cancelled: true } : {}),
         ...(ran.alternatives ? { alternatives: ran.alternatives } : {}),
+        ...(ran.usage ? { usage: ran.usage } : {}),
         endedAt: new Date().toISOString(),
       };
     } catch (err) {

@@ -13,13 +13,20 @@ import { agentCommand } from "../agentRun/agents";
 import { parseAcpConfigOptions, parseClaudeInitModels, parseCodexProbe } from "../agentRun/connectionProbes";
 import { claudeDocumentedDefaultEffort, defaultEffortFor, effortForRun, nearestEffort, type Connection } from "../agentRun/connectionTypes";
 import {
+  allowanceSubline,
   attentionSummary,
   displaySeat,
   effectiveEffort,
+  formatAllowance,
+  formatAllowanceWindow,
+  formatTokenCount,
+  formatTokenUsage,
+  makerStatus,
   modelChoicesFor,
   seatWithPickedModel,
   shortModelNames,
   stepEffort,
+  sumTokenUsage,
 } from "../../editor/src/components/team/teamModels";
 
 function makeConn(partial: Partial<Connection> & Pick<Connection, "id" | "name">): Connection {
@@ -352,5 +359,69 @@ describe("attentionSummary", () => {
     assert.equal(switchedOff.count, 1);
     assert.equal(switchedOff.headerText, "1 needs attention");
     assert.equal(switchedOff.subscriptionsText, "Subscriptions (1)");
+  });
+});
+
+describe("token usage and maker allowance formatting", () => {
+  it("formats official token counts honestly and says 'not reported' when absent", () => {
+    assert.equal(formatTokenCount(0), "0");
+    assert.equal(formatTokenCount(840), "840");
+    assert.equal(formatTokenCount(12_400), "12.4k");
+    assert.equal(formatTokenCount(124_600), "125k");
+    assert.equal(formatTokenCount(1_250_000), "1.3M");
+
+    assert.equal(formatTokenUsage(undefined), "not reported");
+    assert.equal(formatTokenUsage({}), "not reported");
+    assert.equal(formatTokenUsage({ read: 12_400, written: 840 }), "12.4k read \u00b7 840 written");
+    assert.equal(
+      formatTokenUsage({ read: 12_400, written: 840, thinking: 3_100 }),
+      "12.4k read \u00b7 840 written \u00b7 3.1k thinking",
+    );
+    assert.equal(formatTokenUsage({ total: 950 }), "950 tokens");
+
+    const summed = sumTokenUsage([
+      { read: 1000, written: 200 },
+      undefined,
+      { read: 500, written: 100, thinking: 300 },
+    ]);
+    assert.deepEqual(summed, { read: 1500, written: 300, thinking: 300 });
+  });
+
+  it("formats maker allowance percent used and reset times, or 'Allowance: not reported' when silent", () => {
+    const now = new Date(2027, 0, 2, 10, 0); // Saturday Jan 2, 2027 10:00 local
+    const sameDay = new Date(2027, 0, 2, 15, 24).toISOString();
+    const otherDay = new Date(2027, 0, 5, 21, 29).toISOString();
+
+    assert.equal(
+      formatAllowanceWindow({ usedPercent: 71, leftPercent: 29, window: "hours", resetsAt: sameDay }, now),
+      "71% used, back 15:24",
+    );
+
+    const gemini = makeConn({
+      id: "agy",
+      name: "Gemini",
+      allowance: {
+        usedPercent: 71,
+        leftPercent: 29,
+        window: "hours",
+        resetsAt: sameDay,
+        windows: [
+          { usedPercent: 71, leftPercent: 29, window: "hours", resetsAt: sameDay },
+          { usedPercent: 18, leftPercent: 82, window: "week", resetsAt: otherDay },
+        ],
+      },
+    });
+    assert.equal(makerStatus(gemini, true, now).text, "71% used, back 15:24");
+    assert.match(allowanceSubline(gemini, now) ?? "", /^18% of week used, back \w{3} 21:29$/);
+    assert.match(formatAllowance(gemini, now), /^71% used, back 15:24 \u00b7 18% of week used, back \w{3} 21:29$/);
+
+    const claude = makeConn({ id: "claude", name: "Claude" });
+    assert.equal(makerStatus(claude, true, now).text, "Connected");
+    assert.equal(allowanceSubline(claude, now), "Allowance: not reported");
+    assert.equal(formatAllowance(claude, now), "Allowance: not reported");
+
+    const empty = makeConn({ id: "codex", name: "ChatGPT", state: "allowance_empty", refillsAt: sameDay });
+    assert.equal(makerStatus(empty, true, now).text, "100% used, back 15:24");
+    assert.equal(formatAllowance(empty, now), "100% used, back 15:24");
   });
 });

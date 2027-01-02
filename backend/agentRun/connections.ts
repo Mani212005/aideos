@@ -30,6 +30,7 @@ import {
   type AgentId,
   type ClaudeAuthMode,
   type Connection,
+  type ConnectionAllowance,
   type ConnectionModel,
 } from "./connectionTypes";
 import { acpLaunchFor } from "./launchTable";
@@ -733,6 +734,28 @@ export class ConnectionManager {
       this.markRun(id, current, "allowance_empty", message, refillsAt);
     }
     return undefined;
+  }
+
+  /** Updates cached allowance when a live run reports official rate-limit numbers (for example Codex or Claude). */
+  recordAllowance(id: AgentId, allowance: ConnectionAllowance): void {
+    const current = this.cache.get(id);
+    if (!current) return;
+    const used = allowance.usedPercent ?? Math.max(0, Math.min(100, 100 - allowance.leftPercent));
+    const next: Connection = {
+      ...current,
+      allowance,
+      checkedAt: this.now(),
+    };
+    if (used >= 100 && current.state === "connected") {
+      next.state = "allowance_empty";
+      if (allowance.resetsAt) next.refillsAt = allowance.resetsAt;
+      next.message = allowance.resetsAt ? `Allowance empty, back at ${formatRefillTime(allowance.resetsAt, new Date(this.nowMs()))}.` : "Allowance empty.";
+    } else if (used < 100 && current.state === "allowance_empty") {
+      next.state = "connected";
+      delete next.refillsAt;
+      next.message = withNewMakerNote(id, "Connected.");
+    }
+    this.cache.set(id, next);
   }
 
   /** Clears allowance_empty, sign_in_needed, or a transient probe problem after a successful run. */

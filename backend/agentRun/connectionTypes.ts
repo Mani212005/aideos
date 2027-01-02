@@ -243,9 +243,78 @@ export function nearestEffort(efforts: readonly string[], target: string): strin
   return best;
 }
 
-export interface ConnectionAllowance {
+/** Official token counts reported by a maker for one turn, job, or film. Omitted fields were not reported (never guessed). */
+export interface TokenUsage {
+  /** Input tokens read (including cached tokens when reported). */
+  read?: number;
+  /** Output tokens written (excluding separately reported thinking tokens). */
+  written?: number;
+  /** Thinking / reasoning tokens, only when the maker reports them separately. */
+  thinking?: number;
+  /** Total tokens reported by the maker (also used mid-turn when a maker reports only a total without a read/written split). */
+  total?: number;
+}
+
+// Normalizes an optional token count to a finite non-negative integer, or undefined when absent/invalid.
+function validTokens(value: number | undefined): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : undefined;
+}
+
+/** True when at least one official token count is present and positive. */
+export function hasTokenUsage(usage: TokenUsage | undefined): boolean {
+  if (!usage) return false;
+  return (
+    (validTokens(usage.read) ?? 0) +
+      (validTokens(usage.written) ?? 0) +
+      (validTokens(usage.thinking) ?? 0) +
+      (validTokens(usage.total) ?? 0) >
+    0
+  );
+}
+
+/** Sums two official TokenUsage snapshots field by field, never inventing a field neither side reported. */
+export function addTokenUsage(a: TokenUsage | undefined, b: TokenUsage | undefined): TokenUsage | undefined {
+  if (!a && !b) return undefined;
+  const sum = (x: number | undefined, y: number | undefined): number | undefined => {
+    const vx = validTokens(x);
+    const vy = validTokens(y);
+    if (vx === undefined && vy === undefined) return undefined;
+    return (vx ?? 0) + (vy ?? 0);
+  };
+  const read = sum(a?.read, b?.read);
+  const written = sum(a?.written, b?.written);
+  const thinkingRaw = sum(a?.thinking, b?.thinking);
+  const thinking = thinkingRaw !== undefined && thinkingRaw > 0 ? thinkingRaw : undefined;
+  const total = sum(a?.total, b?.total);
+  const out: TokenUsage = {
+    ...(read !== undefined ? { read } : {}),
+    ...(written !== undefined ? { written } : {}),
+    ...(thinking !== undefined ? { thinking } : {}),
+    ...(total !== undefined ? { total } : {}),
+  };
+  return hasTokenUsage(out) ? out : undefined;
+}
+
+/** One allowance window officially reported by a maker (for example a 5-hour or weekly window). */
+export interface AllowanceWindow {
+  /** Percent of this window's allowance already used (0..100). */
+  usedPercent: number;
+  /** Percent remaining (0..100). */
   leftPercent: number;
   window: "hours" | "week";
+  /** ISO timestamp when this window resets, when officially reported by the maker. */
+  resetsAt?: string;
+}
+
+export interface ConnectionAllowance {
+  /** Percent of the tightest window's allowance already used (0..100), when reported by the maker. */
+  usedPercent?: number;
+  leftPercent: number;
+  window: "hours" | "week";
+  /** ISO timestamp when the tightest window resets, when officially reported by the maker. */
+  resetsAt?: string;
+  /** All allowance windows officially reported by the maker (for example 5-hour and weekly). */
+  windows?: AllowanceWindow[];
 }
 
 export interface AgentAlternative {
@@ -368,6 +437,8 @@ export interface RunResult {
   sessionLost?: boolean;
   /** Ticked and connected makers that could take this task when the chosen/pinned one cannot. */
   alternatives?: AgentAlternative[];
+  /** Official token usage reported by the maker for this run, when available. */
+  usage?: TokenUsage;
   cancelled?: boolean;
   endedAt: string;
 }

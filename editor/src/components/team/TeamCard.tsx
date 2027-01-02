@@ -7,7 +7,7 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { Check, Play, RotateCcw, Square, Undo2, X } from "lucide-react";
 import { activeCommandLabel, type FilmLiveActivity } from "../../../../backend/agentBridge/liveActivityTypes";
-import type { AgentId, Connection, Job } from "../../../../backend/agentRun/connectionTypes";
+import type { AgentId, Connection, Job, TokenUsage } from "../../../../backend/agentRun/connectionTypes";
 import { JOB_LABEL, JOBS, type Work } from "../../../../backend/team/types";
 import { useElapsed } from "../../state/useElapsed";
 import { isOpen, type Wish } from "../../state/useFilmTeam";
@@ -21,6 +21,7 @@ import { Button, cn } from "../ui";
 import { LiveActivityFeed } from "./LiveActivityFeed";
 import { TakeRecording } from "./TakeRecording";
 import { SeatTag } from "./TeamButton";
+import { formatTokenUsage, sumTokenUsage } from "./teamModels";
 import { formatTimecode } from "../../utils/time";
 
 export interface TeamCardProps {
@@ -34,6 +35,8 @@ export interface TeamCardProps {
   busy: boolean;
   /** Work ids whose question or maker hold is already shown on the main Film screen, so they are not repeated here. */
   shownElsewhereWorkIds?: readonly string[];
+  /** Official tokens accumulated across the whole film so far (wishes and chat messages), or undefined when none reported. */
+  filmUsage?: TokenUsage;
   connections?: readonly Connection[];
   onAnswer: (work: Work, text: string) => void;
   /** Says yes to the film, or to going on after words the owner decided about elsewhere. */
@@ -78,8 +81,10 @@ function wordsOf(work: Work): string {
 }
 
 /** The team on one wish. */
-export function TeamCard({ filmId, wish, activity = null, whole, busy, shownElsewhereWorkIds, connections = [], onAnswer, onAgree, onStop, onUndo, onWatch, onInstead, onAgain, onWords, onOpenStoryboard, onRecord, onExport }: TeamCardProps) {
+export function TeamCard({ filmId, wish, activity = null, whole, busy, shownElsewhereWorkIds, filmUsage, connections = [], onAnswer, onAgree, onStop, onUndo, onWatch, onInstead, onAgain, onWords, onOpenStoryboard, onRecord, onExport }: TeamCardProps) {
   const { lead, jobs } = wish, all = [lead, ...jobs], open = isOpen(lead);
+  const wishUsage = sumTokenUsage(all.map((work) => work.usage));
+  const totalFilmUsage = filmUsage ?? wishUsage;
   const elapsed = useElapsed(lead.startedAt, open);
   const took = open || !lead.startedAt || !lead.endedAt ? elapsed : (Date.parse(lead.endedAt) - Date.parse(lead.startedAt)) / 1000;
   const taken = lead.change?.undone === true, done = jobs.filter(({ state }) => state === "done").length;
@@ -120,6 +125,11 @@ export function TeamCard({ filmId, wish, activity = null, whole, busy, shownElse
             <div role="status" className="min-w-0 flex-1">
               <p className="line-clamp-2 font-semibold text-ink">{title}</p>
               <p className="text-xs tabular-nums text-ink-soft">{!solo && jobs.length ? `${done} of ${jobs.length} ${jobs.length === 1 ? "job" : "jobs"} done, ` : ""}{formatTimecode(took)}</p>
+              {whole ? (
+                <p data-testid="film-usage" className="text-xs tabular-nums text-ink-soft">
+                  Film tokens: {formatTokenUsage(totalFilmUsage)}
+                </p>
+              ) : null}
             </div>
             {open && !allAsks[0]?.readyToExport ? <Button size="sm" onClick={() => onStop(lead)}><Square className="h-3 w-3" aria-hidden /> {solo ? "Stop" : "Stop all"}</Button> : null}
             {whole && !hasErrorBox && (short || (!open && lead.state !== "done")) ? <Button size="sm" onClick={() => onAgain(short ? missing : "")} disabled={busy}><RotateCcw className="h-3 w-3" aria-hidden /> Go on</Button> : null}
@@ -248,6 +258,8 @@ function Result({ work, busy, onWatch, onUndo }: { work: Work; busy: boolean; on
 function Row({ job, solo = false, works, work, busy, connections, onStop, onUndo, onWatch }: { job: Job; solo?: boolean; works: Work[]; work: Work; busy: boolean; connections: readonly Connection[]; onStop: (work: Work) => void; onUndo: (work: Work) => void; onWatch: (atSec: number) => void }) {
   const [reading, setReading] = useState(false);
   const running = works.filter(isOpen), words = wordsOf(work), note = !isOpen(work) && job !== "orchestrator" ? work.result : undefined;
+  const rowUsage = sumTokenUsage(works.map((one) => one.usage));
+  const showUsage = work.state === "working" || Boolean(work.startedAt) || Boolean(rowUsage);
   // The newest change that still stands goes back first.
   const changed = [...works].reverse().find(({ change }) => change && !change.undone);
   const text = <span className={cn("block text-ink-soft", !reading && "line-clamp-2")}>{reading && note ? note.split("\n").map((line, index) => <Fragment key={index}>{line}<br /></Fragment>) : words}</span>;
@@ -257,6 +269,7 @@ function Row({ job, solo = false, works, work, busy, connections, onStop, onUndo
       <div className="min-w-0 flex-1 leading-snug">
         <p><strong className="font-semibold text-ink">{solo ? "All jobs" : JOB_LABEL[job]}</strong> <SeatTag seat={work.seat} connections={connections} /></p>
         {note ? <button type="button" aria-expanded={reading} title={reading ? "Less" : "Read the note"} onClick={() => setReading(!reading)} className="w-full text-left hover:text-ink">{text}</button> : text}
+        {showUsage ? <p data-testid="job-usage" className="text-xs tabular-nums text-ink-soft">Tokens: {formatTokenUsage(rowUsage)}</p> : null}
         {work.check?.state === "running" && work.check.percent !== undefined ? <span role="progressbar" aria-label="The check" aria-valuenow={work.check.percent} className="mt-1.5 block h-1 overflow-hidden rounded-full bg-sunken-2"><span className="block h-full rounded-full bg-select transition-[width]" style={{ width: `${work.check.percent}%` }} /></span> : null}
       </div>
       {job === "orchestrator" ? null : running.length ? <Button tone="ghost" size="sm" onClick={() => running.forEach(onStop)} aria-label={`Stop ${JOB_LABEL[job]}`}>Stop</Button> : changed ? <Result work={changed} busy={busy} onWatch={onWatch} onUndo={onUndo} /> : null}
