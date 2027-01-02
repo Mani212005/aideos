@@ -2,7 +2,7 @@
  * File Description: Safely removes unused Voice Booth takes of one shape (Full film or Short) ONLY after a finished export of that shape succeeds.
  * Fail-closed on every ambiguity: removes only takes marked cleanableAfterExport: true, never touches the chosen take, lines in own-voice.json, takes needed by any saved version, takes recorded after the yes, active recordings/saves/polishes/attaches, other shapes, symlinks, or anything outside voice-booth/takes.
  * Inputs and outputs: film package folder, exported shape ("long" | "short"), optional activity/fs deps -> PruneTakesResult describing removed and kept takes or the safety refusal reason.
- * Used by: backend/server/routes/export.ts, backend/pipeline/renderStage.ts, and backend/audio/voiceBooth/pruneTakes.test.ts.
+ * Used by: backend/server/routes/export.ts and backend/audio/voiceBooth/pruneTakes.test.ts.
  */
 
 import fs from "node:fs";

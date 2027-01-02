@@ -16,8 +16,7 @@ import { assertFilmsFinished, ExportGateError } from "../exportGate";
 import { writeDescriptionCredits } from "../masterAudio";
 import { createNativeRenderer } from "../nativeRenderer";
 import { reelForRender } from "../reelCut/store";
-import { createRenderJob } from "../renderJob";
-import { pruneUnusedTakesAfterExport } from "../audio/voiceBooth/pruneTakes";
+import { createRenderJob, type Renderer, type RenderServices } from "../renderJob";
 import type { CinemaPlan } from "./cinema";
 import { renderCinemaOutput } from "./render";
 import type { ProductionFormat, RenderedOutput } from "./types";
@@ -62,6 +61,13 @@ export interface RenderFilmInput {
   reusableLong?: RenderedOutput;
   previousOutputs: RenderedOutput[];
   onProgress: (message: string, progress?: number) => void;
+  /** Optional dependency overrides for unit testing the render stage without spawning the native renderer. */
+  renderDeps?: {
+    renderer?: Renderer;
+    services?: RenderServices;
+    checkDeliverable?: typeof assertVideoDeliverable;
+    checkFinished?: typeof assertFilmsFinished;
+  };
 }
 
 /** Result of rendering the canvas and hybrid formats of a run. */
@@ -126,13 +132,15 @@ export async function renderCinemaPlans(input: RenderCinemaPlansInput): Promise<
 
 /** Runs the canvas/hybrid render stage: preflight gates, per-format native or Cinema rendering, and credits. */
 export async function renderFilmOutputs(input: RenderFilmInput): Promise<RenderFilmResult> {
-  const { slug, pkgDir, assembled, reelFilm, reelPlan, formats, outDir, customOutDir, deliver, renderFrames, reusableLong, previousOutputs, onProgress } = input;
+  const { slug, pkgDir, assembled, reelFilm, reelPlan, formats, outDir, customOutDir, deliver, renderFrames, reusableLong, previousOutputs, onProgress, renderDeps } = input;
   // Keep the existing all-format deliverable preflight before producing any output.
   const nativeFormats = reelPlan ? formats.filter((format) => format !== "reel") : formats;
-  assertVideoDeliverable(nativeFormats.map((format) => ({ film: format === "reel" ? reelForRender(slug) : assembled, format })));
+  const checkDeliverable = renderDeps?.checkDeliverable ?? assertVideoDeliverable;
+  const checkFinished = renderDeps?.checkFinished ?? assertFilmsFinished;
+  checkDeliverable(nativeFormats.map((format) => ({ film: format === "reel" ? reelForRender(slug) : assembled, format })));
   if (!renderFrames) {
     if (reelPlan?.draftGate.checks.some((check) => check.status === "fail")) throw new ExportGateError([reelPlan.draftGate]);
-    await assertFilmsFinished(nativeFormats.map((format) => ({ film: format === "reel" ? reelForRender(slug) : assembled, format })),
+    await checkFinished(nativeFormats.map((format) => ({ film: format === "reel" ? reelForRender(slug) : assembled, format })),
       (message) => onProgress(message));
   }
   const produced: RenderedOutput[] = [];
@@ -150,20 +158,13 @@ export async function renderFilmOutputs(input: RenderFilmInput): Promise<RenderF
     const outputFilm = format === "reel" ? reelForRender(slug) : assembled;
     const outPath = customOutDir ? path.join(outDir, `${slug}-${format}.mp4`) : path.join(outDir, `${format}.mp4`);
     // The native renderer draws every format; a film it cannot draw fails this stage with the reason.
-    const renderer = createNativeRenderer({ onLog: (message, progress) => onProgress(message, progress) });
+    const renderer = renderDeps?.renderer ?? createNativeRenderer({ onLog: (message, progress) => onProgress(message, progress) });
     const job = createRenderJob({
       film: outputFilm, format, outPath, profile: "final", frames: renderFrames,
       delivery: deliver ? { title: assembled.title } : undefined, noReplace: customOutDir,
-    }, renderer, { onLog: (message) => onProgress(message) });
+    }, renderer, { onLog: (message) => onProgress(message), ...(renderDeps?.services ? { services: renderDeps.services } : {}) });
     const { output, master } = await job.run();
     gated.push(format);
-    if (!renderFrames) {
-      try {
-        pruneUnusedTakesAfterExport(pkgDir, format === "reel" ? "short" : "long", { filmId: slug });
-      } catch {
-        /* Post-export take cleanup never blocks a finished export. */
-      }
-    }
     if (master.status === "skipped") warnings.push(`${format} master skipped: ${master.reason}`);
     produced.push(output);
   }
