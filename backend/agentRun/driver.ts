@@ -8,7 +8,7 @@
  * Used by: backend/agentRun/runner.ts, backend/agentRun/oneShotDriver.ts, backend/agentRun/claudeChatDriver.ts, backend/agentRun/acpDriver.ts.
  */
 
-import type { ClaudeAuthMode, ConnectionModel, RunStop } from "./connectionTypes";
+import type { ClaudeAuthMode, ConnectionAllowance, ConnectionModel, RunStop, TokenUsage } from "./connectionTypes";
 import type { RunAgent } from "./agents";
 
 /** Something the agent did while it ran, in the terms the studio shows. */
@@ -18,7 +18,11 @@ export type RunEvent =
   | { type: "blocked"; title: string }
   | { type: "note"; text: string }
   /** The id the agent gives this conversation, so a later message can continue it. */
-  | { type: "session"; id: string };
+  | { type: "session"; id: string }
+  /** Official cumulative token usage reported so far for this turn (replaces any earlier snapshot from the same turn). */
+  | { type: "usage"; usage: TokenUsage }
+  /** Live official allowance snapshot reported by the maker during this turn. */
+  | { type: "allowance"; allowance: ConnectionAllowance };
 
 /** How a run ended. */
 export interface RunOutcome {
@@ -40,6 +44,8 @@ export interface RunOutcome {
   actualModel?: string;
   /** The live chat model list reported by the agent session, when available. */
   sessionModels?: ConnectionModel[];
+  /** Official token usage reported by the maker for this turn, when available. */
+  usage?: TokenUsage;
 }
 
 /** What one run needs. */

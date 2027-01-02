@@ -1,10 +1,11 @@
 /**
  * File Description: Passive official probes for the four Studio coding agents (Claude, Codex, Antigravity, OpenCode). Each
- * probe checks whether the maker's program is installed, signed in, what models and thinking levels it offers, and (for Codex,
- * the only maker that exposes it passively) whether allowance is empty and when it refills. No probe sends a model prompt,
- * starts an MCP server, opens a login page, or reads any credential file or keychain.
+ * probe checks whether the maker's program is installed, signed in, what models and thinking levels it offers, and (where the
+ * maker exposes an official passive interface, such as Codex `account/rateLimits/read` and Antigravity `agy usage --json`) its
+ * reported allowance percent and reset time. No probe sends a model prompt, starts an MCP server, opens a login page, leaves
+ * probe sessions behind, or reads any credential file or keychain.
  * Inputs and outputs: AgentId, process environment, optional cached Claude models -> one ProbeResult.
- * Used by: backend/agentRun/connections.ts, backend/agentRun/connections.test.ts.
+ * Used by: backend/agentRun/connections.ts, backend/agentRun/codexChatDriver.ts, backend/agentRun/connections.test.ts.
  */
 
 import { execFile, spawn } from "node:child_process";
@@ -24,6 +25,7 @@ import {
   orderOpencodeModels,
   withNewMakerNote,
   type AgentId,
+  type AllowanceWindow,
   type ClaudeAuthMode,
   type ConnectionAllowance,
   type ConnectionModel,
@@ -39,6 +41,10 @@ const STDERR_KEEP = 2048;
 const KILL_GRACE_MS = 1000;
 /** How long OpenCode may take to tell the thinking levels of its models; the rest of a very long list goes without. */
 const LEVELS_WAIT_MS = 3000;
+/** How long OpenCode may take to delete its temporary probe session before the process exits. */
+const DELETE_WAIT_MS = 1500;
+/** How long `agy usage --json` may take alongside the Antigravity ACP probe. */
+const AGY_USAGE_WAIT_MS = 15_000;
 
 /** Outcome of probing one maker (before caching and sign-in flag merge). */
 export interface ProbeResult {
@@ -310,6 +316,139 @@ export function parseClaudeInitModels(models: unknown): ConnectionModel[] {
   return out;
 }
 
+/** Parses Codex `rateLimits` (`primary` and `secondary` windows) into official allowance windows and empty/refill status. */
+export function parseCodexRateLimits(
+  rateLimits: unknown,
+  ordinaryUsageAllowed?: unknown,
+): { allowance?: ConnectionAllowance; empty: boolean; refillsAt?: string } {
+  const rl = rateLimits as {
+    primary?: { usedPercent?: unknown; windowDurationMins?: unknown; resetsAt?: unknown };
+    secondary?: { usedPercent?: unknown; windowDurationMins?: unknown; resetsAt?: unknown };
+    rateLimitReachedType?: unknown;
+  } | undefined;
+  type RateWindow = { usedPercent?: unknown; windowDurationMins?: unknown; resetsAt?: unknown };
+  const windowKind = (w: RateWindow): "hours" | "week" =>
+    typeof w.windowDurationMins === "number" && w.windowDurationMins >= 1440 ? "week" : "hours";
+  const rawWindows = [rl?.primary, rl?.secondary].filter((w): w is RateWindow => Boolean(w));
+  const parsedWindows: AllowanceWindow[] = rawWindows
+    .filter((w): w is RateWindow & { usedPercent: number } => typeof w.usedPercent === "number" && Number.isFinite(w.usedPercent))
+    .map((w) => {
+      const usedPercent = Math.max(0, Math.min(100, Math.round(w.usedPercent)));
+      const resetsAt = isoFromUnixSeconds(w.resetsAt);
+      return {
+        usedPercent,
+        leftPercent: 100 - usedPercent,
+        window: windowKind(w),
+        ...(resetsAt ? { resetsAt } : {}),
+      };
+    });
+  const emptyWindows = parsedWindows.filter((w) => w.usedPercent >= 100);
+  const empty =
+    ordinaryUsageAllowed === false ||
+    emptyWindows.length > 0 ||
+    rl?.rateLimitReachedType === "rate_limit_reached";
+  if (empty) {
+    const emptyWithReset = emptyWindows.filter((w): w is AllowanceWindow & { resetsAt: string } => typeof w.resetsAt === "string");
+    const chosen =
+      emptyWithReset.length > 0
+        ? emptyWithReset.reduce((best, cur) => (Date.parse(cur.resetsAt) > Date.parse(best.resetsAt) ? cur : best))
+        : (emptyWindows[0] ?? parsedWindows[0]);
+    const fallbackReset = isoFromUnixSeconds(rl?.primary?.resetsAt);
+    const refillsAt = chosen?.resetsAt ?? fallbackReset;
+    const allowance: ConnectionAllowance | undefined = chosen
+      ? {
+          usedPercent: 100,
+          leftPercent: 0,
+          window: chosen.window,
+          ...(refillsAt ? { resetsAt: refillsAt } : {}),
+          ...(parsedWindows.length > 0 ? { windows: parsedWindows } : {}),
+        }
+      : rl?.primary
+        ? { usedPercent: 100, leftPercent: 0, window: windowKind(rl.primary), ...(refillsAt ? { resetsAt: refillsAt } : {}) }
+        : undefined;
+    return { ...(allowance ? { allowance } : {}), empty: true, ...(refillsAt ? { refillsAt } : {}) };
+  }
+  const tightest =
+    parsedWindows.length > 0
+      ? parsedWindows.reduce((worst, cur) => (cur.usedPercent > worst.usedPercent ? cur : worst))
+      : undefined;
+  const allowance: ConnectionAllowance | undefined = tightest
+    ? {
+        usedPercent: tightest.usedPercent,
+        leftPercent: tightest.leftPercent,
+        window: tightest.window,
+        ...(tightest.resetsAt ? { resetsAt: tightest.resetsAt } : {}),
+        windows: parsedWindows,
+      }
+    : undefined;
+  return { ...(allowance ? { allowance } : {}), empty: false };
+}
+
+/** Parses official `agy usage --json` output into Gemini allowance windows and empty/refill status, or null when absent/invalid. */
+export function parseAgyUsage(stdout: string): { allowance?: ConnectionAllowance; empty: boolean; refillsAt?: string } | null {
+  let parsed: { command?: { data?: { groups?: unknown } } };
+  try {
+    parsed = JSON.parse(stdout) as typeof parsed;
+  } catch {
+    return null;
+  }
+  const groups = Array.isArray(parsed?.command?.data?.groups) ? parsed.command!.data!.groups : [];
+  if (groups.length === 0) return null;
+  type AgyGroup = { name?: unknown; buckets?: unknown };
+  const group =
+    (groups.find((g) => typeof (g as AgyGroup)?.name === "string" && /gemini/i.test((g as AgyGroup).name as string)) as AgyGroup | undefined) ??
+    (groups[0] as AgyGroup | undefined);
+  const buckets = Array.isArray(group?.buckets) ? group.buckets : [];
+  const windows: AllowanceWindow[] = [];
+  for (const entry of buckets) {
+    const b = entry as { id?: unknown; name?: unknown; window?: unknown; remaining_fraction?: unknown; reset_time?: unknown };
+    if (typeof b.remaining_fraction !== "number" || !Number.isFinite(b.remaining_fraction)) continue;
+    const leftPercent = Math.max(0, Math.min(100, Math.round(b.remaining_fraction * 100)));
+    const usedPercent = 100 - leftPercent;
+    const isWeek =
+      b.window === "weekly" ||
+      b.window === "week" ||
+      (typeof b.id === "string" && /week/i.test(b.id)) ||
+      (typeof b.name === "string" && /week/i.test(b.name));
+    const resetMs = typeof b.reset_time === "string" && b.reset_time.trim() ? Date.parse(b.reset_time) : NaN;
+    const resetsAt = Number.isFinite(resetMs) ? new Date(resetMs).toISOString() : undefined;
+    windows.push({ usedPercent, leftPercent, window: isWeek ? "week" : "hours", ...(resetsAt ? { resetsAt } : {}) });
+  }
+  if (windows.length === 0) return null;
+  // Order 5-hour window before weekly window for consistent calm display.
+  windows.sort((a, b) => (a.window === b.window ? 0 : a.window === "hours" ? -1 : 1));
+  const emptyWindows = windows.filter((w) => w.usedPercent >= 100);
+  if (emptyWindows.length > 0) {
+    const withReset = emptyWindows.filter((w): w is AllowanceWindow & { resetsAt: string } => typeof w.resetsAt === "string");
+    const chosen =
+      withReset.length > 0
+        ? withReset.reduce((best, cur) => (Date.parse(cur.resetsAt) > Date.parse(best.resetsAt) ? cur : best))
+        : emptyWindows[0];
+    return {
+      empty: true,
+      ...(chosen.resetsAt ? { refillsAt: chosen.resetsAt } : {}),
+      allowance: {
+        usedPercent: 100,
+        leftPercent: 0,
+        window: chosen.window,
+        ...(chosen.resetsAt ? { resetsAt: chosen.resetsAt } : {}),
+        windows,
+      },
+    };
+  }
+  const tightest = windows.reduce((worst, cur) => (cur.usedPercent > worst.usedPercent ? cur : worst));
+  return {
+    empty: false,
+    allowance: {
+      usedPercent: tightest.usedPercent,
+      leftPercent: tightest.leftPercent,
+      window: tightest.window,
+      ...(tightest.resetsAt ? { resetsAt: tightest.resetsAt } : {}),
+      windows,
+    },
+  };
+}
+
 /** Parses Codex `account/read`, `model/list`, and `account/rateLimits/read` replies. */
 export function parseCodexProbe(
   accountReply: Record<string, unknown>,
@@ -344,58 +483,20 @@ export function parseCodexProbe(
   }
   const rlResult = rateLimitsReply?.result as {
     ordinaryUsageAllowed?: unknown;
-    rateLimits?: {
-      primary?: { usedPercent?: unknown; windowDurationMins?: unknown; resetsAt?: unknown };
-      secondary?: { usedPercent?: unknown; windowDurationMins?: unknown; resetsAt?: unknown };
-      rateLimitReachedType?: unknown;
-    };
+    rateLimits?: unknown;
   } | undefined;
-  const primary = rlResult?.rateLimits?.primary;
-  const secondary = rlResult?.rateLimits?.secondary;
-  type RateWindow = { usedPercent?: unknown; windowDurationMins?: unknown; resetsAt?: unknown };
-  const windowKind = (w: RateWindow): "hours" | "week" =>
-    typeof w.windowDurationMins === "number" && w.windowDurationMins >= 1440 ? "week" : "hours";
-  const windows = [primary, secondary].filter((w): w is RateWindow => Boolean(w));
-  const emptyWindows = windows.filter((w) => typeof w.usedPercent === "number" && w.usedPercent >= 100);
-  const empty =
-    rlResult?.ordinaryUsageAllowed === false ||
-    emptyWindows.length > 0 ||
-    rlResult?.rateLimits?.rateLimitReachedType === "rate_limit_reached";
-  if (empty) {
-    // Pick the reset time and window of the window that is actually empty (the later one when both are empty).
-    const emptyWithReset = emptyWindows.filter(
-      (w): w is RateWindow & { resetsAt: number } =>
-        typeof w.resetsAt === "number" && Number.isFinite(w.resetsAt) && w.resetsAt > 0,
-    );
-    const chosenWindow =
-      emptyWithReset.length > 0
-        ? emptyWithReset.reduce((best, cur) => (cur.resetsAt > best.resetsAt ? cur : best))
-        : (emptyWindows[0] ?? primary);
-    const refillsAt = isoFromUnixSeconds(chosenWindow?.resetsAt ?? primary?.resetsAt);
-    const allowance: ConnectionAllowance | undefined = chosenWindow
-      ? { leftPercent: 0, window: windowKind(chosenWindow) }
-      : undefined;
+  const parsedLimits = parseCodexRateLimits(rlResult?.rateLimits, rlResult?.ordinaryUsageAllowed);
+  if (parsedLimits.empty) {
     return {
       state: "allowance_empty",
-      ...(refillsAt ? { refillsAt } : {}),
-      ...(allowance ? { allowance } : {}),
-      message: refillsAt ? `Allowance empty, back at ${formatRefillTime(refillsAt)}.` : "Allowance empty.",
+      ...(parsedLimits.refillsAt ? { refillsAt: parsedLimits.refillsAt } : {}),
+      ...(parsedLimits.allowance ? { allowance: parsedLimits.allowance } : {}),
+      message: parsedLimits.refillsAt ? `Allowance empty, back at ${formatRefillTime(parsedLimits.refillsAt)}.` : "Allowance empty.",
       models,
     };
   }
-  const measured = windows.filter(
-    (w): w is RateWindow & { usedPercent: number } =>
-      typeof w.usedPercent === "number" && Number.isFinite(w.usedPercent),
-  );
-  const tightest =
-    measured.length > 0
-      ? measured.reduce((worst, cur) => (cur.usedPercent > worst.usedPercent ? cur : worst))
-      : undefined;
-  const allowance: ConnectionAllowance | undefined = tightest
-    ? { leftPercent: Math.max(0, Math.min(100, Math.round(100 - tightest.usedPercent))), window: windowKind(tightest) }
-    : undefined;
   const plan = typeof account.planType === "string" && account.planType ? ` (ChatGPT ${account.planType})` : "";
-  return { state: "connected", ...(allowance ? { allowance } : {}), message: `Signed in${plan}.`, models };
+  return { state: "connected", ...(parsedLimits.allowance ? { allowance: parsedLimits.allowance } : {}), message: `Signed in${plan}.`, models };
 }
 
 /** Parses `opencode auth list` output into plain provider labels (never any key value). */
@@ -496,6 +597,9 @@ async function probeAgy(options: ProbeOptions): Promise<ProbeResult> {
   const versionPromise = execCommand("agy", ["--version"], env, Math.min(timeoutMs, 3000)).then(
     (res) => /\d+(?:\.\d+)+/.exec(res.stdout)?.[0] ?? "",
   );
+  const usagePromise = execCommand("agy", ["usage", "--json"], env, Math.min(timeoutMs, AGY_USAGE_WAIT_MS))
+    .then((res) => (res.code === 0 ? parseAgyUsage(res.stdout) : null))
+    .catch(() => null);
   const acpPromise = withScratchDir("aideos-agy-probe-", (cwd) =>
     // Pass --gemini-dir <scratch> so Antigravity never launches the owner's global MCP servers during a passive probe.
     runJsonRpcProbe(CONNECTION_LABEL.agy, "agy", ["acp", "--sandbox", "--gemini-dir", cwd], env, cwd, timeoutMs, async (send, waitFor) => {
@@ -535,9 +639,22 @@ async function probeAgy(options: ProbeOptions): Promise<ProbeResult> {
     models: [],
   }));
 
-  const [version, acpResult] = await Promise.all([versionPromise, acpPromise]);
+  const [version, acpResult, usageInfo] = await Promise.all([versionPromise, acpPromise, usagePromise]);
   if (launch && version && isOlderThan(version, launch.minVersion)) {
     return { state: "problem", message: `Gemini is too old (${version}); update it to ${launch.minVersion} or newer.`, models: [], version };
+  }
+  if (acpResult.state === "connected" && usageInfo?.allowance) {
+    if (usageInfo.empty) {
+      return {
+        ...acpResult,
+        state: "allowance_empty",
+        allowance: usageInfo.allowance,
+        ...(usageInfo.refillsAt ? { refillsAt: usageInfo.refillsAt } : {}),
+        message: usageInfo.refillsAt ? `Allowance empty, back at ${formatRefillTime(usageInfo.refillsAt)}.` : "Allowance empty.",
+        ...(version ? { version } : {}),
+      };
+    }
+    return { ...acpResult, allowance: usageInfo.allowance, ...(version ? { version } : {}) };
   }
   return { ...acpResult, ...(version ? { version } : {}) };
 }
@@ -559,6 +676,9 @@ async function probeOpencode(options: ProbeOptions): Promise<ProbeResult> {
         send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "aideos", version: "0.1.0" } } });
         const init = await waitFor((m) => m.id === 1);
         const version = (init.result as { agentInfo?: { version?: unknown } } | undefined)?.agentInfo?.version;
+        const canDelete = Boolean(
+          (init.result as { agentCapabilities?: { sessionCapabilities?: { delete?: unknown } } } | undefined)?.agentCapabilities?.sessionCapabilities?.delete,
+        );
         if (launch && typeof version === "string" && isOlderThan(version, launch.minVersion)) {
           return { state: "problem" as const, message: `OpenCode is too old (${version}); update it to ${launch.minVersion} or newer.`, models: [], version };
         }
@@ -568,44 +688,55 @@ async function probeOpencode(options: ProbeOptions): Promise<ProbeResult> {
           return { state: "sign_in_needed" as const, message: "Sign in to OpenCode to continue.", models: [] };
         }
         const result = sess.result as { sessionId?: unknown; configOptions?: unknown } | undefined;
-        const { models: allModels } = parseAcpConfigOptions(result?.configOptions);
-        const initialCurrentId = allModels.find((m) => m.usual)?.id;
-        const chatModels = allModels.filter((m) => !isNonChatModel(m.id, m.name));
-        if (chatModels.length === 0) {
-          return {
-            state: "sign_in_needed" as const,
-            message: storedLabels.length > 0 ? `${storedLabels.join(", ")} found, but no chat models were returned.` : "Sign in to OpenCode to continue.",
-            models: [],
-          };
-        }
-        if (typeof result?.sessionId === "string") {
-          // The session tells the levels of its current model only, so each other model is made current in turn (no prompt is sent).
-          // A model whose answer is missing stands there without levels; the maker is connected all the same.
-          const levelsBudgetMs = Math.min(LEVELS_WAIT_MS, Math.max(200, Math.floor(timeoutMs / 2)));
-          const late = new Promise<null>((resolve) => { setTimeout(() => resolve(null), levelsBudgetMs).unref(); });
-          let reqId = 10;
-          for (const model of chatModels) {
-            if (model.id === initialCurrentId) continue;
-            const id = reqId++;
-            send({ jsonrpc: "2.0", id, method: "session/set_config_option", params: { sessionId: result.sessionId, configId: "model", value: model.id } });
-            const answer = await Promise.race([waitFor((m) => m.id === id).catch(() => null), late]);
-            if (!answer) break;
-            const { configOptions } = (answer.result ?? {}) as { configOptions?: unknown };
-            const parsed = parseAcpConfigOptions(configOptions).models.find((one) => one.id === model.id);
-            model.efforts = parsed?.efforts ?? [];
-            if (parsed?.defaultEffort) model.defaultEffort = parsed.defaultEffort;
+        const sessionId = typeof result?.sessionId === "string" ? result.sessionId : undefined;
+        try {
+          const { models: allModels } = parseAcpConfigOptions(result?.configOptions);
+          const initialCurrentId = allModels.find((m) => m.usual)?.id;
+          const chatModels = allModels.filter((m) => !isNonChatModel(m.id, m.name));
+          if (chatModels.length === 0) {
+            return {
+              state: "sign_in_needed" as const,
+              message: storedLabels.length > 0 ? `${storedLabels.join(", ")} found, but no chat models were returned.` : "Sign in to OpenCode to continue.",
+              models: [],
+            };
+          }
+          if (sessionId) {
+            // The session tells the levels of its current model only, so each other model is made current in turn (no prompt is sent).
+            // A model whose answer is missing stands there without levels; the maker is connected all the same.
+            const levelsBudgetMs = Math.min(LEVELS_WAIT_MS, Math.max(200, Math.floor(timeoutMs / 2)));
+            const late = new Promise<null>((resolve) => { setTimeout(() => resolve(null), levelsBudgetMs).unref(); });
+            let reqId = 10;
+            for (const model of chatModels) {
+              if (model.id === initialCurrentId) continue;
+              const id = reqId++;
+              send({ jsonrpc: "2.0", id, method: "session/set_config_option", params: { sessionId, configId: "model", value: model.id } });
+              const answer = await Promise.race([waitFor((m) => m.id === id).catch(() => null), late]);
+              if (!answer) break;
+              const { configOptions } = (answer.result ?? {}) as { configOptions?: unknown };
+              const parsed = parseAcpConfigOptions(configOptions).models.find((one) => one.id === model.id);
+              model.efforts = parsed?.efforts ?? [];
+              if (parsed?.defaultEffort) model.defaultEffort = parsed.defaultEffort;
+            }
+          }
+          const ordered = orderOpencodeModels(chatModels);
+          const hasFree = ordered.some((m) => m.free);
+          const baseLabel =
+            storedLabels.length > 0
+              ? `Connected: ${storedLabels.join(", ")}.`
+              : hasFree
+                ? "Connected (free models)."
+                : "Connected.";
+          const label = withNewMakerNote("opencode", baseLabel);
+          return { state: "connected" as const, message: label, models: ordered, ...(typeof version === "string" ? { version } : {}) };
+        } finally {
+          // Delete the temporary probe session so 5-minute probes leave no aideos-opencode-probe trail in OpenCode's session list.
+          if (canDelete && sessionId) {
+            const delId = 9999;
+            send({ jsonrpc: "2.0", id: delId, method: "session/delete", params: { sessionId } });
+            const giveUp = new Promise<null>((resolve) => { setTimeout(() => resolve(null), Math.min(DELETE_WAIT_MS, timeoutMs)).unref(); });
+            await Promise.race([waitFor((m) => m.id === delId).catch(() => null), giveUp]);
           }
         }
-        const ordered = orderOpencodeModels(chatModels);
-        const hasFree = ordered.some((m) => m.free);
-        const baseLabel =
-          storedLabels.length > 0
-            ? `Connected: ${storedLabels.join(", ")}.`
-            : hasFree
-              ? "Connected (free models)."
-              : "Connected.";
-        const label = withNewMakerNote("opencode", baseLabel);
-        return { state: "connected" as const, message: label, models: ordered, ...(typeof version === "string" ? { version } : {}) };
       });
     });
   } catch (err) {

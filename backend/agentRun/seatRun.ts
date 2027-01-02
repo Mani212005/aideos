@@ -52,7 +52,10 @@ export async function runSeat(options: SeatRunOptions, onEvent: (event: RunEvent
       ...(resolvedEffort ? { effort: resolvedEffort } : {}),
       ...(claudeAuthMode ? { claudeAuthMode } : {}),
     },
-    onEvent,
+    (event) => {
+      if (event.type === "allowance") connectionManager().recordAllowance(agent, event.allowance);
+      onEvent(event);
+    },
     signal,
   );
   const cancelled = signal.aborted;

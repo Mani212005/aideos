@@ -25,7 +25,17 @@ import { decidePermission } from "./acpPolicy";
 import { AUTHENTICATE_WITHOUT_BROWSER, flattenSelectOptions, isSignInError, withoutBrowserEnv } from "./acpSignIn";
 import { agentEnvironment, RUN_AGENT_LABEL } from "./agents";
 import { parseAcpConfigOptions } from "./connectionProbes";
-import { CONNECTION_LABEL, isOpencodeFreeModel, orderOpencodeModels, preferredOpencodeFreeModel, type ConnectionModel, type RunStop } from "./connectionTypes";
+import {
+  addTokenUsage,
+  CONNECTION_LABEL,
+  hasTokenUsage,
+  isOpencodeFreeModel,
+  orderOpencodeModels,
+  preferredOpencodeFreeModel,
+  type ConnectionModel,
+  type RunStop,
+  type TokenUsage,
+} from "./connectionTypes";
 import type { AgentDriver, DriverRunOptions, RunEvent, RunOutcome } from "./driver";
 import { writeLaunchConfig } from "./launchConfig";
 import { acpLaunchFor, isOlderThan, type AcpLaunch } from "./launchTable";
@@ -131,6 +141,52 @@ function toolsCalledBy(title: string, rawInput: unknown): string | null {
   return names ? [...new Set(names)].join(", ") : null;
 }
 
+// Finite non-negative integer from an unknown JSON field, or undefined.
+function tokenInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : undefined;
+}
+
+/** Parses an official ACP usage object (`PromptResponse.usage` or Antigravity `_meta.antigravity.turnUsage`) into TokenUsage. */
+export function parseAcpUsage(raw: unknown): TokenUsage | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const u = raw as {
+    inputTokens?: unknown;
+    cachedReadTokens?: unknown;
+    cachedWriteTokens?: unknown;
+    outputTokens?: unknown;
+    thoughtTokens?: unknown;
+    totalTokens?: unknown;
+  };
+  const input = tokenInt(u.inputTokens);
+  const cachedRead = tokenInt(u.cachedReadTokens);
+  const cachedWrite = tokenInt(u.cachedWriteTokens);
+  const read =
+    input !== undefined || cachedRead !== undefined || cachedWrite !== undefined
+      ? (input ?? 0) + (cachedRead ?? 0) + (cachedWrite ?? 0)
+      : undefined;
+  const written = tokenInt(u.outputTokens);
+  const thought = tokenInt(u.thoughtTokens);
+  const thinking = thought !== undefined && thought > 0 ? thought : undefined;
+  const total = tokenInt(u.totalTokens);
+  const out: TokenUsage = {
+    ...(read !== undefined ? { read } : {}),
+    ...(written !== undefined ? { written } : {}),
+    ...(thinking !== undefined ? { thinking } : {}),
+    ...(total !== undefined ? { total } : {}),
+  };
+  return hasTokenUsage(out) ? out : undefined;
+}
+
+// Parses a mid-turn ACP `usage_update` notification (Antigravity `turnUsage` breakdown, or OpenCode `used` total).
+function parseAcpUsageUpdate(update: unknown): TokenUsage | undefined {
+  if (!update || typeof update !== "object") return undefined;
+  const u = update as { used?: unknown; _meta?: { antigravity?: { turnUsage?: unknown } } };
+  const turnUsage = parseAcpUsage(u._meta?.antigravity?.turnUsage);
+  if (turnUsage) return turnUsage;
+  const used = tokenInt(u.used);
+  return used !== undefined && used > 0 ? { total: used } : undefined;
+}
+
 /** What an agent is told after a refused shell command, and how often in one run. */
 const SHELL_REFUSED = "Your shell is not available, so that command did not run. Use only the aideos tools. Go on with the task until it is done, and answer in words.";
 const MAX_REFUSALS_EXPLAINED = 3;
@@ -188,6 +244,9 @@ export const acpDriver: AgentDriver = {
     let message = { id: "", text: "" };
     let actualModel: string | undefined = options.model;
     let sessionModels: ConnectionModel[] | undefined;
+    let priorPromptsUsage: TokenUsage | undefined;
+    let currentPromptUsage: TokenUsage | undefined;
+    const totalUsage = (): TokenUsage | undefined => addTokenUsage(priorPromptsUsage, currentPromptUsage);
     const timers: { overall?: ReturnType<typeof setTimeout>; idle?: ReturnType<typeof setTimeout>; cancelWait?: ReturnType<typeof setTimeout>; escalation?: ReturnType<typeof setTimeout> } = {};
     const toolTitles = new Map<string, string>();
     let ctxRef: acp.ClientContext | null = null;
@@ -274,6 +333,15 @@ export const acpDriver: AgentDriver = {
           if (!toolTitles.has(update.toolCallId)) stoppedAtRefusal = false;
           toolTitles.set(update.toolCallId, title);
           onEvent({ type: "tool", id: update.toolCallId, title, status: update.status ?? "pending" });
+          return;
+        }
+        case "usage_update": {
+          const parsed = parseAcpUsageUpdate(update);
+          if (parsed) {
+            currentPromptUsage = parsed;
+            const combined = totalUsage();
+            if (combined) onEvent({ type: "usage", usage: combined });
+          }
           return;
         }
         default:
@@ -384,9 +452,16 @@ export const acpDriver: AgentDriver = {
         }
         // The first prompt is sent unchecked: the agent registers the session's MCP tools on its own and exposes no cheap signal
         // that they are ready; live runs showed the aideos tools present at the first prompt. A readiness check is a follow-up.
+        const recordPromptUsage = (resp: unknown): void => {
+          const finalPromptUsage = parseAcpUsage((resp as { usage?: unknown } | undefined)?.usage) ?? currentPromptUsage;
+          priorPromptsUsage = addTokenUsage(priorPromptsUsage, finalPromptUsage);
+          currentPromptUsage = undefined;
+          if (priorPromptsUsage) onEvent({ type: "usage", usage: priorPromptsUsage });
+        };
         promptInFlight = true;
         let response = await ctx.request("session/prompt", { sessionId: session.sessionId, prompt: [{ type: "text", text: options.prompt }] });
         promptInFlight = false;
+        recordPromptUsage(response);
         let stop: RunStop = endReason ?? response.stopReason;
         // Antigravity ends its turn at a refused shell command, in the middle of the work and often after a sentence about what it is doing.
         // ACP permission replies carry no text reason, so it is told why inside the same live session, where it goes on.
@@ -396,15 +471,17 @@ export const acpDriver: AgentDriver = {
           promptInFlight = true;
           response = await ctx.request("session/prompt", { sessionId: session.sessionId, prompt: [{ type: "text", text: SHELL_REFUSED }] });
           promptInFlight = false;
+          recordPromptUsage(response);
           stop = endReason ?? response.stopReason;
         }
+        const usage = totalUsage();
         if (stop === "end_turn" && sawRefusal && (stoppedAtRefusal || !message.text.trim())) {
-          return { ok: false, stop: "error", exitCode: null, output: "The agent ended without an answer. Send it again to try once more.", ...(actualModel ? { actualModel } : {}), ...(sessionModels ? { sessionModels } : {}) };
+          return { ok: false, stop: "error", exitCode: null, output: "The agent ended without an answer. Send it again to try once more.", ...(actualModel ? { actualModel } : {}), ...(sessionModels ? { sessionModels } : {}), ...(usage ? { usage } : {}) };
         }
         // An agent that ran out of allowance may end the turn as if it had answered, with its notice as the last message.
         const notice = stop === "end_turn" ? quotaNoticeIn(launch, message.text) : null;
-        if (notice) return { ok: false, stop: "error", exitCode: null, output: message.text, errorText: notice, ...(actualModel ? { actualModel } : {}), ...(sessionModels ? { sessionModels } : {}) };
-        return { ok: stop === "end_turn", stop, exitCode: null, output: message.text, ...(actualModel ? { actualModel } : {}), ...(sessionModels ? { sessionModels } : {}) };
+        if (notice) return { ok: false, stop: "error", exitCode: null, output: message.text, errorText: notice, ...(actualModel ? { actualModel } : {}), ...(sessionModels ? { sessionModels } : {}), ...(usage ? { usage } : {}) };
+        return { ok: stop === "end_turn", stop, exitCode: null, output: message.text, ...(actualModel ? { actualModel } : {}), ...(sessionModels ? { sessionModels } : {}), ...(usage ? { usage } : {}) };
       });
     } catch (error) {
       const failure = error instanceof Error ? error.message : String(error);
@@ -412,8 +489,9 @@ export const acpDriver: AgentDriver = {
       const structured = errorData && typeof errorData === "object" ? (errorData as { errorName?: unknown }) : undefined;
       const errorName = typeof structured?.errorName === "string" && structured.errorName.trim() ? structured.errorName.trim() : undefined;
       const detail = spawnError || [failure, stderr.trim().split("\n").slice(-3).join(" ")].filter(Boolean).join(" - ");
+      const usage = totalUsage();
       outcome = endReason
-        ? { ok: false, stop: endReason, exitCode: null, output: message.text }
+        ? { ok: false, stop: endReason, exitCode: null, output: message.text, ...(usage ? { usage } : {}) }
         : {
             ok: false,
             stop: "error",
@@ -423,6 +501,7 @@ export const acpDriver: AgentDriver = {
             ...(errorName ? { errorName } : {}),
             ...(actualModel ? { actualModel } : {}),
             ...(sessionModels ? { sessionModels } : {}),
+            ...(usage ? { usage } : {}),
           };
     } finally {
       clearTimeout(timers.overall);

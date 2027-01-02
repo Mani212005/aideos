@@ -9,7 +9,7 @@ import type { AgentId, Connection, Job } from "../../../../backend/agentRun/conn
 import { JOBS, type Seat, type Team } from "../../../../backend/team/types";
 import { GoldfishMini } from "../Goldfish";
 import { Button, Skeleton, Spinner, cn } from "../ui";
-import { makerStatus } from "./teamModels";
+import { allowanceSubline, makerStatus } from "./teamModels";
 
 export interface MakerActions {
   onEnable: (id: AgentId, enabled: boolean) => void;
@@ -32,6 +32,7 @@ export function MakerCard({ connection, jobs, leadAction = false, showFish = tru
   const { id, name, state, enabled, authMode, installUrl, checking, signingIn, signIn } = connection;
   const busy = Boolean(checking || signingIn);
   const status = makerStatus(connection, jobs.length > 0);
+  const subline = allowanceSubline(connection);
   const toneJob: Job = jobs[0] ?? "orchestrator";
   const stateColor = status.tone === "ok" ? "text-success" : status.tone === "warn" ? "text-select-text" : "text-ink-soft";
 
@@ -92,7 +93,12 @@ export function MakerCard({ connection, jobs, leadAction = false, showFish = tru
         </div>
       ) : null}
       <span className="ft-maker-name">{name}</span>
-      <span className={cn("ft-maker-state line-clamp-2", stateColor)} title={status.text}>{status.text}</span>
+      <span className={cn("ft-maker-state line-clamp-2 tabular-nums", stateColor)} title={status.text}>{status.text}</span>
+      {subline ? (
+        <span data-testid="maker-allowance" className="font-sans text-xs tabular-nums text-ink-soft" title={subline}>
+          {subline}
+        </span>
+      ) : null}
       <div className="ft-maker-actions">
         {renderPrimaryAction()}
         {authMode && !busy && state !== "not_installed" ? (

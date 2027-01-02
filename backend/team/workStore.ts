@@ -56,6 +56,12 @@ const workSchema = z.object({
   after: z.string().optional(),
   solo: z.literal(true).optional(),
   checked: z.literal(true).optional(),
+  usage: z.object({
+    read: z.number().optional(),
+    written: z.number().optional(),
+    thinking: z.number().optional(),
+    total: z.number().optional(),
+  }).optional(),
 });
 
 /** The folder with the copies that take a piece of work back. */

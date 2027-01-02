@@ -7,7 +7,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { PanelLeftClose, Play, Plus, Settings2, Square, Undo2 } from "lucide-react";
 import type { ChatMessage, ScriptOffer, SpokenProposal } from "../../../../backend/studioChat/types";
-import type { AgentId, Connection } from "../../../../backend/agentRun/connectionTypes";
+import type { AgentId, Connection, TokenUsage } from "../../../../backend/agentRun/connectionTypes";
 import type { Work } from "../../../../backend/team/types";
 import type { MakerAndWish } from "../../state/useMakerAndWish";
 import type { TankOpenRequest } from "../../state/useStudioMakers";
@@ -31,6 +31,7 @@ import { Problem } from "./Problem";
 import { isOpen, type FilmTeam, type Wish } from "../../state/useFilmTeam";
 import { needsReading, TeamCard } from "../team/TeamCard";
 import { TeamButton, type Who } from "../team/TeamButton";
+import { formatTokenUsage, sumTokenUsage } from "../team/teamModels";
 
 /** Requests that need no typing. */
 const QUICK_REQUESTS = ["Remove filler words", "Trim dead air", "Add a title at the start", "Mute the sound of the footage"];
@@ -110,6 +111,10 @@ interface MessageProps {
   name: string;
   /** True for the newest message, whose question can still be answered. */
   last: boolean;
+  /** Official tokens across the whole film, shown calmly when solo chat has no team card. */
+  filmUsage?: TokenUsage;
+  /** True when the film already has a team work card that displays the film token total. */
+  hasTeamCard?: boolean;
   busy: boolean;
   onStop: () => void;
   onUndo: () => void;
@@ -139,7 +144,7 @@ function takesOver(messages: ChatMessage[], index: number): string | null {
 }
 
 // What the owner wrote, and what came of it.
-function Message({ takesOver: newcomer, message, comments, filmId, name, last, busy, onStop, onUndo, onSee, onOpenScript, onWatch, onAnswer, onAgain, onInstead, onSay, onLeave, onRecord, offerIn, onPut }: MessageProps) {
+function Message({ takesOver: newcomer, message, comments, filmId, name, last, filmUsage, hasTeamCard = false, busy, onStop, onUndo, onSee, onOpenScript, onWatch, onAnswer, onAgain, onInstead, onSay, onLeave, onRecord, offerIn, onPut }: MessageProps) {
   const working = message.state === "working";
   const elapsed = useElapsed(message.startedAt, working);
   const { change, moment } = message;
@@ -178,9 +183,15 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
           <div className="min-w-0 flex-1">
             <p className="font-semibold text-ink">{name} is working</p>
             <p className="line-clamp-2 text-ink-soft">{message.doing}<span className="tabular-nums">, {formatTimecode(elapsed)}</span></p>
+            <p data-testid="job-usage" className="text-xs tabular-nums text-ink-soft">Tokens: {formatTokenUsage(message.usage)}</p>
           </div>
           <Button size="sm" onClick={onStop}><Square className="h-3 w-3" aria-hidden /> Stop</Button>
         </div>
+      ) : null}
+      {!working && last && !hasTeamCard && (message.state === "answered" || message.state === "stopped" || message.state === "failed") && message.startedAt ? (
+        <p data-testid="film-usage" className="font-sans text-xs tabular-nums text-ink-soft">
+          Film tokens: {formatTokenUsage(filmUsage)}
+        </p>
       ) : null}
 
       {message.spoken && !working ? <SpokenLine spoken={message.spoken} busy={busy} onSay={onSay} onLeave={onLeave} onRecord={onRecord} onSee={onSee} /> : null}
@@ -306,6 +317,11 @@ export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndo
   const toldTo = (id: string) => chat.messages.filter(({ toTeam }) => toTeam === id);
 
   const latest = chat.messages[chat.messages.length - 1];
+  const filmUsage = sumTokenUsage([
+    ...wishes.flatMap(({ lead, jobs }) => [lead.usage, ...jobs.map((job) => job.usage)]),
+    ...chat.messages.map((message) => message.usage),
+  ]);
+  const hasTeamCard = wishes.length > 0;
   const openingWishId = chat.order ? wishes.find(({ lead }) => isStartOrderWish(lead.what))?.lead.id : undefined;
   const { log, content } = useFollowDown(`${latest?.id} ${wishes[wishes.length - 1]?.lead.id} ${asking?.id}`);
 
@@ -347,6 +363,8 @@ export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndo
       filmId={film.id}
       name={name}
       last={message === latest}
+      filmUsage={filmUsage}
+      hasTeamCard={hasTeamCard}
       busy={busy}
       onStop={() => void run(chat.stop(message.id))}
       onUndo={() => { setProblem(null); onUndo(message); }}
@@ -451,6 +469,7 @@ export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndo
                 whole={entry.wish === open || (!open && entry.wish === wishes[wishes.length - 1])}
                 busy={busy || teamWorks}
                 shownElsewhereWorkIds={shownElsewhereWorkIds}
+                filmUsage={filmUsage}
                 connections={connections}
                 onAnswer={(work, text) => void run(team.answer(work.id, text))}
                 onAgree={(work) => void run(team.agree(work.id, work.script?.rev))}

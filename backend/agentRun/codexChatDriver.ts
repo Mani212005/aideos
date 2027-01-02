@@ -6,8 +6,9 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { agentEnvironment } from "./agents";
+import { parseCodexRateLimits } from "./connectionProbes";
+import { hasTokenUsage, type RunStop, type TokenUsage } from "./connectionTypes";
 import type { AgentDriver, RunOutcome } from "./driver";
-import type { RunStop } from "./connectionTypes";
 import { signalTree, tail, trackAgentStop } from "./processGroup";
 
 interface Item {
@@ -18,6 +19,15 @@ interface Item {
   arguments?: Record<string, unknown>;
   status?: string;
   text?: string;
+}
+
+interface CodexTokenBreakdown {
+  totalTokens?: number;
+  inputTokens?: number;
+  cachedInputTokens?: number;
+  cacheWriteInputTokens?: number;
+  outputTokens?: number;
+  reasoningOutputTokens?: number;
 }
 
 interface Packet {
@@ -31,6 +41,7 @@ interface Packet {
     item?: Item;
     turn?: { status: string; error?: { message: string } };
     rateLimits?: { primary?: RateWindow; secondary?: RateWindow };
+    tokenUsage?: { total?: CodexTokenBreakdown; last?: CodexTokenBreakdown };
   };
   result?: {
     thread?: { id: string };
@@ -41,7 +52,55 @@ interface Packet {
   error?: { message: string };
 }
 
-interface RateWindow { usedPercent: number; resetsAt?: number }
+interface RateWindow { usedPercent: number; windowDurationMins?: number | null; resetsAt?: number | null }
+
+// Finite non-negative integer from a breakdown field, or undefined.
+function breakdownInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : undefined;
+}
+
+/** Parses an official Codex `TokenUsageBreakdown` into TokenUsage (read, written, and thinking when reported). */
+export function parseCodexTokenBreakdown(raw: CodexTokenBreakdown | undefined): TokenUsage | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const input = breakdownInt(raw.inputTokens);
+  const output = breakdownInt(raw.outputTokens);
+  const reasoning = breakdownInt(raw.reasoningOutputTokens);
+  const total = breakdownInt(raw.totalTokens);
+  const thinking = reasoning !== undefined && reasoning > 0 ? reasoning : undefined;
+  // OpenAI Responses API includes reasoning tokens inside outputTokens (total = input + output); separate them cleanly when included.
+  const separateReasoning = total !== undefined && input !== undefined && output !== undefined && total > input + output;
+  const written =
+    output === undefined
+      ? undefined
+      : thinking !== undefined && !separateReasoning
+        ? Math.max(0, output - thinking)
+        : output;
+  const out: TokenUsage = {
+    ...(input !== undefined ? { read: input } : {}),
+    ...(written !== undefined ? { written } : {}),
+    ...(thinking !== undefined ? { thinking } : {}),
+    ...(total !== undefined ? { total } : {}),
+  };
+  return hasTokenUsage(out) ? out : undefined;
+}
+
+// Subtracts baseline thread totals from cumulative thread totals on a resumed Codex thread so earlier turns are never double-counted.
+function subtractCodexBreakdown(total: CodexTokenBreakdown, base: CodexTokenBreakdown): CodexTokenBreakdown {
+  const diff = (a: number | undefined, b: number | undefined): number | undefined => {
+    const va = breakdownInt(a);
+    if (va === undefined) return undefined;
+    const vb = breakdownInt(b) ?? 0;
+    return Math.max(0, va - vb);
+  };
+  return {
+    totalTokens: diff(total.totalTokens, base.totalTokens),
+    inputTokens: diff(total.inputTokens, base.inputTokens),
+    cachedInputTokens: diff(total.cachedInputTokens, base.cachedInputTokens),
+    cacheWriteInputTokens: diff(total.cacheWriteInputTokens, base.cacheWriteInputTokens),
+    outputTokens: diff(total.outputTokens, base.outputTokens),
+    reasoningOutputTokens: diff(total.reasoningOutputTokens, base.reasoningOutputTokens),
+  };
+}
 
 // No command, file edit, external form or permission grant is needed by the film tools.
 function refusal(method: string): object {
@@ -73,6 +132,8 @@ export const codexChatDriver: AgentDriver = {
       let output = "";
       let stderr = "";
       let refill = "";
+      let turnUsage: TokenUsage | undefined;
+      let resumedBaseline: CodexTokenBreakdown | null | undefined;
       let stopping: RunStop | undefined;
       let outcome: RunOutcome | undefined;
       let interruptTimer: NodeJS.Timeout | undefined;
@@ -99,7 +160,8 @@ export const codexChatDriver: AgentDriver = {
         signal.removeEventListener("abort", cancel);
         outcome = { ok: stop === "end_turn", stop, exitCode: null, output: message || answer(),
           ...(sessionLost ? { sessionLost: true } : {}),
-          ...(maker && message ? { errorText: message } : {}) };
+          ...(maker && message ? { errorText: message } : {}),
+          ...(turnUsage ? { usage: turnUsage } : {}) };
         child.stdin.end();
         signalTree(child, "SIGTERM");
         killTimer = setTimeout(() => signalTree(child, "SIGKILL"), Math.min(options.killGraceMs, 400));
@@ -172,11 +234,32 @@ export const codexChatDriver: AgentDriver = {
           return;
         }
         if (method === "account/rateLimits/updated") {
+          const parsed = parseCodexRateLimits(params?.rateLimits);
+          if (parsed.allowance) emit({ type: "allowance", allowance: parsed.allowance });
           const windows = [params?.rateLimits?.primary, params?.rateLimits?.secondary];
           const reset = Math.max(...windows.map((w) => w && w.usedPercent >= 100 ? w.resetsAt ?? 0 : 0));
           refill = reset > 0 ? new Date(reset * 1000).toISOString() : "";
         }
         if (!params || params.threadId !== threadId || (turnId && params.turnId && params.turnId !== turnId)) return;
+        if (method === "thread/tokenUsage/updated" && params.tokenUsage) {
+          const { total, last } = params.tokenUsage;
+          let turnBreakdown: CodexTokenBreakdown | undefined;
+          if (total) {
+            if (resumedBaseline === undefined) {
+              // On a resumed thread, subtract earlier turns (`total - last`) once so this turn's totals are exact.
+              resumedBaseline = session && last ? subtractCodexBreakdown(total, last) : null;
+            }
+            turnBreakdown = resumedBaseline ? subtractCodexBreakdown(total, resumedBaseline) : total;
+          } else if (last) {
+            turnBreakdown = last;
+          }
+          const parsed = parseCodexTokenBreakdown(turnBreakdown);
+          if (parsed) {
+            turnUsage = parsed;
+            emit({ type: "usage", usage: parsed });
+          }
+          return;
+        }
         const item = params.item;
         if (method === "item/agentMessage/delta" && params.delta) {
           streamed.add(params.itemId ?? "");

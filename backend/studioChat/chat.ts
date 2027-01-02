@@ -9,10 +9,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { agentRunner, type AgentRunner, type RunConversation } from "../agentRun/runner";
-import type { RunResult } from "../agentRun/connectionTypes";
+import { addTokenUsage, AGENT_PAINTS, CONNECTION_LABEL, type RunResult, type TokenUsage } from "../agentRun/connectionTypes";
 import { voiceErrorInWords } from "../narrationCleanup";
 import type { RunAgent } from "../agentRun/agents";
-import { AGENT_PAINTS, CONNECTION_LABEL } from "../agentRun/connectionTypes";
 import type { RunEvent } from "../agentRun/driver";
 import { WAITING_FOR_PLACE } from "../agentRun/programSlots";
 import { RespeakError } from "../filmRespeak";
@@ -97,6 +96,10 @@ interface Live {
   writes: AgentWrites;
   /** Each script as it last read or wrote it; a write is refused when the file differs. */
   scripts: Partial<Record<ScriptPart, string>>;
+  /** Official tokens accumulated before the current turn (for retries on the same message). */
+  usageBeforeTurn?: TokenUsage;
+  /** Official tokens reported so far for this message. */
+  usage?: TokenUsage;
 }
 
 let live: Live | null = null;
@@ -203,7 +206,7 @@ function enqueue(filmId: string, messageId: string, runner: AgentRunner, retryPr
       const rulesHash = chatRulesHash(paints);
       const replacedRules = session !== undefined && conversation.session?.rulesHash !== rulesHash;
       const hasWords = { full: Boolean(readScriptText(wordsDir(filmId, "full")).trim()), short: Boolean(shortScriptNow(filmFolder(filmId), filmId).script.trim()) };
-      live = { filmId, messageId, doing: "Thinking", said: "", agent, rulesHash, scripts: {}, writes: new AgentWrites(filmId, unbuiltOfChat(filmId)) };
+      live = { filmId, messageId, doing: "Thinking", said: "", agent, rulesHash, scripts: {}, writes: new AgentWrites(filmId, unbuiltOfChat(filmId)), ...(message.usage ? { usageBeforeTurn: message.usage, usage: message.usage } : {}) };
       update(filmId, messageId, { state: "working", startedAt: new Date().toISOString(), agentLabel: CONNECTION_LABEL[agent] });
       return {
         prompt: retryPrompt
@@ -231,6 +234,7 @@ function hear(event: RunEvent): void {
   if (live.doing.startsWith(WAITING_FOR_PLACE)) live.doing = "Thinking";
   if (event.type === "text") live.said += event.text;
   else if (event.type === "session") live.session = event.id;
+  else if (event.type === "usage") live.usage = addTokenUsage(live.usageBeforeTurn, event.usage);
   else if (event.type === "tool") {
     const name = /aideos_[a-z_]+/.exec(event.title)?.[0] ?? "";
     // Words before a tool call are thinking aloud; the answer is what comes after the last one.
@@ -266,11 +270,13 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
     const inFilm = run?.writes.ownerEdited ? ownChange(run.writes.steps) : message.startedAt ? findChange(filmId, messageId) : undefined;
     const change = message.startedAt ? withScript(filmId, messageId, inFilm) : inFilm;
     const text = (answer || run?.said || "").trim();
+    const finalUsage = result.usage ? addTokenUsage(run?.usageBeforeTurn, result.usage) : run?.usage;
     // An ok turn with no words and no change is not an answer: ask once more in the same session, then fail plainly.
     if (result.ok && !result.cancelled && !text && !change) {
       if (!emptyRetries.has(messageId)) {
         emptyRetries.add(messageId);
         message.state = "waiting";
+        if (finalUsage) message.usage = finalUsage;
         writeConversation(filmId, conversation);
         if (enqueue(filmId, messageId, runner, EMPTY_RETRY_PROMPT)) return;
       }
@@ -279,6 +285,7 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
         state: "failed",
         endedAt: result.endedAt,
         error: "The agent ended without an answer or a change. Send it again to try once more.",
+        ...(finalUsage ? { usage: finalUsage } : {}),
       } satisfies Partial<ChatMessage>);
       writeConversation(filmId, conversation);
       settleInterruptedStoryboard(filmId, "The agent ended without finishing the storyboard.", true);
@@ -292,6 +299,7 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
       ...(change ? { change } : {}),
       ...(!result.ok && !result.cancelled ? { error: result.hint ?? result.summary } : {}),
       ...(result.alternatives?.length ? { alternatives: result.alternatives.slice(0, 4) } : {}),
+      ...(finalUsage ? { usage: finalUsage } : {}),
     } satisfies Partial<ChatMessage>);
     writeConversation(filmId, conversation);
     const stopReason = result.cancelled
@@ -545,7 +553,7 @@ export function viewChat(filmId: string, agent: AgentRunner = agentRunner()): Ch
   const shown = messages.map((message) => {
       const atTeam = message.toTeam ? teamRunner().heard(filmId, message.toTeam, message.id) : null;
       if (atTeam) return { ...message, atTeam };
-      if (live?.messageId === message.id) return { ...message, doing: live.doing, answer: live.said.trim() };
+      if (live?.messageId === message.id) return { ...message, doing: live.doing, answer: live.said.trim(), ...(live.usage ? { usage: live.usage } : {}) };
       // A run ends with the Studio process: a message still marked as open belongs to one that was closed.
       const open = message.state === "working" || (message.state === "waiting" && status.running === undefined && status.queued === 0);
       if (message.spoken?.state === "speaking" && speaking.get(filmId) !== message.id) {
