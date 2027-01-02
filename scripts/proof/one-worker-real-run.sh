@@ -17,6 +17,7 @@ if [[ -z "${RUNNER_TEMP:-}" ]]; then
 fi
 export AIDEOS_VIDEOS_DIR="${AIDEOS_VIDEOS_DIR:-$RUNNER_TEMP/videos}"
 export AIDEOS_NARRATION_CLEANUP="${AIDEOS_NARRATION_CLEANUP:-off}"
+export AIDEOS_PRONUNCIATION_CHECK="${AIDEOS_PRONUNCIATION_CHECK:-off}"
 
 CHROME_PROFILE="$RUNNER_TEMP/one-worker-chrome"
 SERVER_LOG="$RUNNER_TEMP/one-worker-vite.log"
@@ -350,12 +351,17 @@ async function connect() {
             log("Clicked 'Yes, go on' (making voice and resuming same session)");
             stopsClicked.push({ stop: "script-and-voice", atSec: Number(elapsed()) });
             proofWait("start", 8);
-            for (let w = 0; w < 90; w++) {
+            let leftScriptStop = false;
+            for (let w = 0; w < 60; w++) {
               const cur = await fetch(`${baseUrl}/api/films/${filmId}/work`).then((r) => r.json()).catch(() => ({ work: [] }));
-              if (cur.work?.[0]?.state !== "needs_you") break;
+              if (cur.work?.[0]?.state !== "needs_you") { leftScriptStop = true; break; }
               await wait(1000);
             }
             proofWait("end");
+            if (!leftScriptStop) {
+              const errText = await js('document.body.innerText.slice(-500)');
+              throw new Error(`Script approval did not advance after clicking 'Yes, go on': ${errText}`);
+            }
             await wait(2000);
           }
         } else if (await clickButton("Go on")) {
