@@ -330,7 +330,7 @@ describe("pruneUnusedTakesAfterExport safety invariants", () => {
       assert.equal(fallback[2]?.takeNumber, 3);
 
       // Once a processed take's master.wav is attached as voiceover.wav (even without own-voice.json), recordedTakes must not offer it again.
-      writeFixtureTake(pkgDir, { takeId: "long-20270102T100004Z-aaa004", takeNumber: 4, state: "processed", hasMaster: true, createdAt: "2027-01-02T10:00:04.000Z", cleanableAfterExport: true });
+      writeFixtureTake(pkgDir, { takeId: "long-20270102T100004Z-aaa004", takeNumber: 4, withMaster: true, createdAt: "2027-01-02T10:00:04.000Z", cleanableAfterExport: true });
       fs.copyFileSync(path.join(pkgDir, "voice-booth", "takes", "long-20270102T100004Z-aaa004", "master.wav"), path.join(pkgDir, "voiceover.wav"));
       assert.ok(!recordedTakes(pkgDir).some((t) => t.id === "long-20270102T100004Z-aaa004"));
     });
