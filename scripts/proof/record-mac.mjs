@@ -19,6 +19,12 @@ const STRIP_HEIGHT = 48;
 const OUT_HEIGHT = PAGE_HEIGHT + STRIP_HEIGHT;
 const FPS = 10;
 const MODEL_CLIS = ["claude", "codex", "gemini", "opencode", "agy"];
+const REQUIRED_MAC_CHROME_FLAGS = [
+  "--headless=new",
+  "--mute-audio",
+  "--use-mock-keychain",
+  "--password-store=basic",
+];
 
 function printHelp() {
   console.log([
@@ -35,7 +41,14 @@ function printHelp() {
     "Environment:",
     "  PROOF_TIMEOUT_SEC=<sec>   Max seconds before stopping the scenario (default: 180).",
     "                            Raise for long real-model runs, e.g. PROOF_TIMEOUT_SEC=1200.",
-    "  PROOF_CHROME_BIN=<path>   Override the Chrome binary path.",
+    "  PROOF_CHROME_BIN=<path>   Override the Chrome binary path (wrapped by record-mac.mjs to keep",
+    "                            Chrome's real HOME so macOS Keychain never pops up).",
+    "",
+    "Chrome rules on macOS (enforced by record-mac.mjs):",
+    "  Launch Chrome via $PROOF_CHROME_BIN with all four flags:",
+    "    --headless=new --mute-audio --use-mock-keychain --password-store=basic",
+    "  and --user-data-dir inside $RUNNER_TEMP. Any visible Chrome, missing flag, or empty-HOME Chrome",
+    "  is refused immediately and both Chrome and the test Studio are closed.",
     "",
     "Marking waits inside a scenario (only waits speed up; everything else stays at 1x real speed):",
     "  proof-wait start [factor]   Start speeding up frames (default factor: 8) and show Speed label.",
@@ -146,6 +159,96 @@ function installKeepHomeModelWrappers(wrapperDir, realHome, tempHome, realEnv) {
   return wrapped;
 }
 
+/**
+ * Installs a pass-through Chrome wrapper for PROOF_CHROME_BIN that refuses visible or un-flagged Chrome
+ * launches on macOS and restores real HOME for Chrome only (so macOS Keychain never pops up, while
+ * --user-data-dir keeps Chrome's profile in the scenario's temp folder).
+ */
+function installMacChromeWrapper(helperDir, realChromeBin, realHome) {
+  fs.mkdirSync(helperDir, { recursive: true });
+  const wrapperPath = path.join(helperDir, "proof-chrome");
+  const script = [
+    "#!/usr/bin/env bash",
+    "set -euo pipefail",
+    'missing=()',
+    'for req in --headless=new --mute-audio --use-mock-keychain --password-store=basic; do',
+    '  found=0',
+    '  for arg in "$@"; do',
+    '    if [[ "$arg" == "$req" ]]; then found=1; break; fi',
+    '  done',
+    '  if [[ "$found" -eq 0 ]]; then missing+=("$req"); fi',
+    'done',
+    'if [[ "${#missing[@]}" -gt 0 ]]; then',
+    '  echo "Refused to start Chrome on macOS: missing required flag(s): ${missing[*]}. Every Mac proof Chrome must pass --headless=new --mute-audio --use-mock-keychain --password-store=basic." >&2',
+    "  exit 1",
+    "fi",
+    `export HOME=${shellQuote(realHome)}`,
+    `exec ${shellQuote(realChromeBin)} "$@"`,
+    "",
+  ].join("\n");
+  fs.writeFileSync(wrapperPath, script, { mode: 0o755 });
+  return wrapperPath;
+}
+
+/** Returns PIDs listening on the local Chrome CDP port. */
+function findListeningPids(port) {
+  try {
+    const out = execFileSync("lsof", ["-tiTCP:" + String(port), "-sTCP:LISTEN"], { encoding: "utf8" }).trim();
+    return out
+      .split(/\s+/)
+      .map((s) => Number(s))
+      .filter((n) => Number.isInteger(n) && n > 1);
+  } catch {
+    return [];
+  }
+}
+
+/** Verifies that the Chrome process serving PROOF_CDP_PORT is headless, silent, mock-keychain, and not using the empty temp HOME. */
+function assertSafeMacChromeOnPort(cdpPort, tempHome) {
+  const pids = findListeningPids(cdpPort);
+  if (pids.length === 0) return;
+  const pid = pids[0];
+  let cmdLine;
+  let envLine;
+  try {
+    cmdLine = execFileSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" }).trim();
+    envLine = execFileSync("ps", ["eww", "-p", String(pid)], { encoding: "utf8" }).trim();
+  } catch {
+    return;
+  }
+  const missing = REQUIRED_MAC_CHROME_FLAGS.filter((flag) => !cmdLine.includes(flag));
+  if (missing.length > 0) {
+    throw Error(
+      `Refused test Chrome on macOS (pid ${pid}): missing required flag(s): ${missing.join(" ")}. Launch Chrome via $PROOF_CHROME_BIN with --headless=new --mute-audio --use-mock-keychain --password-store=basic so no Chrome window or Keychain dialog opens on the owner's screen.`,
+    );
+  }
+  if (envLine.includes(`HOME=${tempHome}`)) {
+    throw Error(
+      `Refused test Chrome on macOS (pid ${pid}): Chrome was started with the empty temp HOME (${tempHome}), which triggers a macOS Keychain popup. Launch Chrome via $PROOF_CHROME_BIN so Chrome keeps real HOME while --user-data-dir stays in $RUNNER_TEMP.`,
+    );
+  }
+}
+
+/** Stops the scenario process group and any remaining Chrome process listening on the CDP port. */
+async function stopScenarioAndChrome(scenarioProc, cdpPort) {
+  const killPids = (pids, signal) => {
+    for (const pid of pids) {
+      try { process.kill(pid, signal); } catch { /* already exited */ }
+    }
+  };
+  if (scenarioProc?.pid) {
+    try { process.kill(-scenarioProc.pid, "SIGTERM"); } catch { /* group exited */ }
+    try { scenarioProc.kill("SIGTERM"); } catch { /* proc exited */ }
+  }
+  killPids(findListeningPids(cdpPort), "SIGTERM");
+  await wait(350);
+  if (scenarioProc?.pid) {
+    try { process.kill(-scenarioProc.pid, "SIGKILL"); } catch { /* group exited */ }
+    try { scenarioProc.kill("SIGKILL"); } catch { /* proc exited */ }
+  }
+  killPids(findListeningPids(cdpPort), "SIGKILL");
+}
+
 /** Installs the tiny `proof-wait` helper on PATH so scenarios mark only their waiting stretches. */
 function installWaitHelper(helperDir, waitStateFile) {
   fs.mkdirSync(helperDir, { recursive: true });
@@ -172,7 +275,7 @@ function installWaitHelper(helperDir, waitStateFile) {
 }
 
 /** Renders a 1280x48 PNG info strip placed below the 1280x720 Studio page (nothing on the page is covered). */
-async function renderStripPng(chromeBin, tmpDir, outPng, { sha, standIn, speedLabel }) {
+async function renderStripPng(chromeBin, realHome, tmpDir, outPng, { sha, standIn, speedLabel }) {
   const profileDir = path.join(tmpDir, `strip-chrome-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
   const cdpPort = await findFreePort();
   const html = `<!doctype html><html><head><meta charset="utf-8"><style>
@@ -196,6 +299,9 @@ async function renderStripPng(chromeBin, tmpDir, outPng, { sha, standIn, speedLa
     chromeBin,
     [
       "--headless=new",
+      "--mute-audio",
+      "--use-mock-keychain",
+      "--password-store=basic",
       "--disable-gpu",
       "--no-first-run",
       "--no-default-browser-check",
@@ -205,7 +311,7 @@ async function renderStripPng(chromeBin, tmpDir, outPng, { sha, standIn, speedLa
       `--window-size=${PAGE_WIDTH},${STRIP_HEIGHT}`,
       `data:text/html;charset=utf-8,${encodeURIComponent(html)}`,
     ],
-    { stdio: "ignore" },
+    { stdio: "ignore", env: { ...process.env, HOME: realHome } },
   );
 
   let ws;
@@ -344,7 +450,7 @@ async function main() {
 
   const sha = git("rev-parse", "HEAD");
   const source = fs.readFileSync(scenarioAbs, "utf8");
-  const { standIn } = checkScenarioSource(source, { file: scenarioRel });
+  const { standIn } = checkScenarioSource(source, { file: scenarioRel, rootDir: root });
   const chromeBin = findChrome();
   const cdpPort = await findFreePort();
 
@@ -366,6 +472,7 @@ async function main() {
   fs.mkdirSync(farmDir, { recursive: true });
   fs.cpSync(path.join(root, "examples", "hello-scene"), path.join(videosDir, "hello-scene"), { recursive: true });
   installWaitHelper(helperBinDir, waitStateFile);
+  const chromeWrapper = installMacChromeWrapper(helperBinDir, chromeBin, realHome);
 
   const pathPrefix = [helperBinDir, path.join(root, "bin")];
   if (keepHome) {
@@ -382,7 +489,7 @@ async function main() {
     if (stripCache.has(factor)) return stripCache.get(factor);
     const pngPath = path.join(tmpDir, `strip-${factor}x.png`);
     const speedLabel = factor > 1 ? `Speed: ${factor}x (waiting)` : "";
-    await renderStripPng(chromeBin, tmpDir, pngPath, { sha, standIn, speedLabel });
+    await renderStripPng(chromeBin, realHome, tmpDir, pngPath, { sha, standIn, speedLabel });
     stripCache.set(factor, pngPath);
     return pngPath;
   };
@@ -412,7 +519,7 @@ async function main() {
       XDG_CACHE_HOME: path.join(homeDir, ".cache"),
       PROOF_MAC: "1",
       PROOF_CDP_PORT: String(cdpPort),
-      PROOF_CHROME_BIN: chromeBin,
+      PROOF_CHROME_BIN: chromeWrapper,
       PROOF_WAIT_FILE: waitStateFile,
       PATH: `${pathPrefix.join(":")}:${process.env.PATH ?? ""}`,
     };
@@ -421,10 +528,11 @@ async function main() {
     let timedOut = false;
     let scenarioDone = false;
     let scenarioExit = null;
-    scenarioProc = spawn("bash", ["-eu", scenarioAbs], { cwd: root, env, stdio: "inherit" });
+    // Own process group so cleanup reliably closes Chrome and the test Studio even on failure or refusal.
+    scenarioProc = spawn("bash", ["-eu", scenarioAbs], { cwd: root, env, stdio: "inherit", detached: true });
     const scenarioTimer = setTimeout(() => {
       timedOut = true;
-      try { scenarioProc.kill("SIGTERM"); } catch { /* ignore */ }
+      void stopScenarioAndChrome(scenarioProc, cdpPort);
     }, timeoutSec * 1000);
     const scenarioFinished = new Promise((resolve, reject) => {
       scenarioProc.on("error", (err) => { clearTimeout(scenarioTimer); reject(err); });
@@ -441,14 +549,16 @@ async function main() {
     if (!firstPage) {
       await scenarioFinished;
       throw Error(
-        `Scenario ${scenarioRel} exited before opening Chrome on PROOF_CDP_PORT=${cdpPort}. Launch Chrome with --remote-debugging-port=\${PROOF_CDP_PORT:-9222}.`,
+        `Scenario ${scenarioRel} exited before opening Chrome on PROOF_CDP_PORT=${cdpPort}. Launch Chrome via $PROOF_CHROME_BIN with --remote-debugging-port=\${PROOF_CDP_PORT:-9222} --headless=new --mute-audio --use-mock-keychain --password-store=basic.`,
       );
     }
+    assertSafeMacChromeOnPort(cdpPort, homeDir);
 
     let seq = 0;
     let latestFrame = null;
     let lastScreencastAt = 0;
     let screenshotInFlightId = null;
+    let screenshotInFlightAt = 0;
     let reconnecting = false;
 
     const attachCdpPage = async (targetPage) => {
@@ -459,6 +569,7 @@ async function main() {
       });
       ws = sock;
       screenshotInFlightId = null;
+      screenshotInFlightAt = 0;
       sock.addEventListener("message", (ev) => {
         const msg = JSON.parse(String(ev.data));
         if (msg.method === "Page.screencastFrame") {
@@ -483,7 +594,7 @@ async function main() {
 
     await attachCdpPage(firstPage);
 
-    // Heartbeat: if screencast stalls (e.g. cold Vite compile, static page, or target swap), capture a fallback screenshot and re-arm screencast.
+    // Heartbeat: if screencast is quiet (e.g. cold Vite compile, static page, or target swap), capture a fallback screenshot cleanly.
     heartbeatTimer = setInterval(() => {
       if (scenarioDone) return;
       if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -502,14 +613,15 @@ async function main() {
         })();
         return;
       }
-      const silentMs = Date.now() - lastScreencastAt;
-      if (silentMs > 900 && screenshotInFlightId === null) {
+      const now = Date.now();
+      if (screenshotInFlightId !== null && now - screenshotInFlightAt > 2000) {
+        screenshotInFlightId = null;
+      }
+      if (now - lastScreencastAt > 900 && screenshotInFlightId === null) {
         const id = ++seq;
         screenshotInFlightId = id;
+        screenshotInFlightAt = now;
         ws.send(JSON.stringify({ id, method: "Page.captureScreenshot", params: { format: "jpeg", quality: 82 } }));
-      }
-      if (silentMs > 2500) {
-        ws.send(JSON.stringify({ id: ++seq, method: "Page.startScreencast", params: { format: "jpeg", quality: 82, maxWidth: PAGE_WIDTH, maxHeight: PAGE_HEIGHT, everyNthFrame: 1 } }));
       }
     }, 500);
     heartbeatTimer.unref();
@@ -641,9 +753,8 @@ async function main() {
     if (heartbeatTimer) clearInterval(heartbeatTimer);
     if (pumpTimer) clearInterval(pumpTimer);
     try { ws?.close(); } catch { /* ignore */ }
-    try { scenarioProc?.kill("SIGTERM"); } catch { /* ignore */ }
+    await stopScenarioAndChrome(scenarioProc, cdpPort);
     try { currentSeg?.proc?.stdin?.end(); } catch { /* ignore */ }
-    await wait(250);
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }

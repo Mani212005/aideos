@@ -14,8 +14,14 @@ SERVER_PID=""
 CHROME_PID=""
 
 cleanup() {
-  [[ -n "$CHROME_PID" ]] && kill "$CHROME_PID" 2>/dev/null || true
-  [[ -n "$SERVER_PID" ]] && kill "$SERVER_PID" 2>/dev/null || true
+  if [[ -n "$CHROME_PID" ]]; then
+    kill "$CHROME_PID" 2>/dev/null || true
+    pkill -P "$CHROME_PID" 2>/dev/null || true
+  fi
+  if [[ -n "$SERVER_PID" ]]; then
+    pkill -P "$SERVER_PID" 2>/dev/null || true
+    kill "$SERVER_PID" 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT
 
@@ -49,6 +55,8 @@ fi
   --disable-extensions \
   --disable-background-networking \
   --mute-audio \
+  --use-mock-keychain \
+  --password-store=basic \
   --no-first-run \
   --no-default-browser-check \
   --user-data-dir="$CHROME_PROFILE" \

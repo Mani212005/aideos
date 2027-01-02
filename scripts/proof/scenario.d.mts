@@ -14,7 +14,7 @@ export function parseStandInHeader(source: string, file?: string): { standIn: st
 export function findStandInFindings(source: string): Array<{ kind: "model" | "audio" | "other"; label: string }>;
 export function checkScenarioSource(
   source: string,
-  options?: { file?: string; requireRealModel?: boolean },
+  options?: { file?: string; requireRealModel?: boolean; rootDir?: string; readFile?: (relPath: string) => string | null },
 ): { standIn: string; isNone: boolean; findings: Array<{ kind: "model" | "audio" | "other"; label: string }> };
 export function checkHowItShowsLines(body: string, durationSec?: number): Array<{ text: string; seconds: number[] }>;
 export function checkPrHonestyLines(

@@ -5,6 +5,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 /** Runtime directories whose non-test changes require a proof film driven by a real model. */
@@ -104,18 +105,73 @@ const MODEL_STAND_IN_PATTERNS = [
 const AUDIO_STAND_IN_PATTERNS = [
   { label: "synthetic audio library override", pattern: /\bAIDEOS_AUDIO_LIBRARY\b/ },
   { label: "generated sine or silent audio", pattern: /\b(?:anullsrc|sine=(?:frequency=|f=|[0-9]))/ },
+  { label: "generated WAV tone in code", pattern: /\bencodeWav\b[\s\S]*\bMath\.sin\b|\bMath\.sin\b[\s\S]*\bencodeWav\b/ },
 ];
 
 const OTHER_STAND_IN_PATTERNS = [
   { label: "testSupport stand-in helper", pattern: /\b(?:fakeGoogle|fakeVcd|fakeKokoro|farmStub|s3ObjectStoreDouble|soundtrackTones|fixtureProduction)\b/ },
 ];
 
-/** Scans a scenario script for stand-in helpers, fake maker binaries, generated audio, or hand-written state files. */
-export function findStandInFindings(source) {
-  const code = source
+const HELPER_EXTENSIONS = ["", ".ts", ".mts", ".cts", ".mjs", ".js", ".cjs", ".sh"];
+
+function stripCommentLines(source) {
+  return source
     .split(/\r?\n/)
-    .filter((line) => !/^\s*#/.test(line))
+    .filter((line) => !/^\s*(?:#|\/\/)/.test(line))
     .join("\n");
+}
+
+function normalizeProofPath(candidate) {
+  const cleaned = path.posix.normalize(candidate.replaceAll("\\", "/").replace(/^\/+/, ""));
+  if (!cleaned.startsWith("scripts/proof/") || cleaned.includes("/../") || PROOF_SYSTEM_FILES.has(cleaned)) return null;
+  return cleaned;
+}
+
+function resolveProofFile(baseFile, rawRef, readFile) {
+  const trimmed = rawRef.trim().replace(/^['"`]|['"`]$/g, "");
+  if (!trimmed || /^[a-z]+:\/\//i.test(trimmed)) return null;
+  const baseDir = baseFile.includes("/") ? path.posix.dirname(baseFile) : "scripts/proof";
+  const baseCandidate = trimmed.startsWith("scripts/proof/") ? trimmed : path.posix.join(baseDir, trimmed);
+  for (const ext of HELPER_EXTENSIONS) {
+    if (ext && /\.(?:[cm]?[jt]s|sh)$/.test(baseCandidate)) continue;
+    const normalized = normalizeProofPath(baseCandidate + ext);
+    if (!normalized) continue;
+    const text = readFile(normalized);
+    if (typeof text === "string") return { file: normalized, source: text };
+  }
+  return null;
+}
+
+/** Extracts candidate helper file references under scripts/proof from a scenario shell script. */
+function extractScriptHelperRefs(source) {
+  const code = stripCommentLines(source);
+  const refs = new Set();
+  const explicitPath = /(?:scripts\/proof\/|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?\/|\$\(dirname\s+[^)]+\)\/|\.\/)([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.(?:[cm]?[jt]s|sh))\b/g;
+  for (const match of code.matchAll(explicitPath)) {
+    const full = match[0].startsWith("scripts/proof/") ? match[0] : match[1];
+    refs.add(full);
+  }
+  return [...refs];
+}
+
+/** Extracts one level of local imports or sourced files from a helper under scripts/proof. */
+function extractOneLevelImports(source) {
+  const code = stripCommentLines(source);
+  const refs = new Set();
+  const jsImport = /(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?["'](\.{1,2}\/[^"'\n]+|scripts\/proof\/[^"'\n]+)["']|(?:import|require)\(\s*["'](\.{1,2}\/[^"'\n]+|scripts\/proof\/[^"'\n]+)["']\s*\)/g;
+  for (const match of code.matchAll(jsImport)) {
+    refs.add(match[1] || match[2]);
+  }
+  const shSource = /(?:^|[;\n])\s*(?:source|\.)\s+["']?(\.{1,2}\/[^"'\s;]+|scripts\/proof\/[^"'\s;]+)["']?/gm;
+  for (const match of code.matchAll(shSource)) {
+    refs.add(match[1]);
+  }
+  return [...refs];
+}
+
+/** Scans a scenario script (or helper) for stand-in helpers, fake maker binaries, generated audio, or hand-written state files. */
+export function findStandInFindings(source) {
+  const code = stripCommentLines(source);
   const findings = [];
   for (const rule of MODEL_STAND_IN_PATTERNS) {
     if (rule.pattern.test(code)) findings.push({ kind: "model", label: rule.label });
@@ -137,12 +193,51 @@ function withoutRealPhrases(text) {
   return text.replace(/\breal\s+(?:model|maker|agent|opencode|claude|codex|agy)\b/gi, "");
 }
 
-/** Checks a scenario script's `# Stand-in:` header and body against honesty and real-model rules. */
+function defaultReadFile(rootDir) {
+  if (!rootDir) return null;
+  return (relPath) => {
+    try {
+      return readFileSync(path.join(rootDir, relPath), "utf8");
+    } catch {
+      return null;
+    }
+  };
+}
+
+/** Checks a scenario script (and any helper files it starts or imports one level deep under scripts/proof) against honesty and real-model rules. */
 export function checkScenarioSource(source, options = {}) {
   const file = options.file || "scenario";
   const requireRealModel = Boolean(options.requireRealModel);
+  const readFile = options.readFile ?? defaultReadFile(options.rootDir);
   const { standIn, isNone } = parseStandInHeader(source, file);
-  const findings = findStandInFindings(source);
+  const findings = [...findStandInFindings(source)];
+
+  if (readFile) {
+    const normalizedScenario = normalizeProofPath(file) || file;
+    const seen = new Set([normalizedScenario]);
+    const directHelpers = [];
+    for (const ref of extractScriptHelperRefs(source)) {
+      const resolved = resolveProofFile(normalizedScenario, ref, readFile);
+      if (!resolved || seen.has(resolved.file)) continue;
+      seen.add(resolved.file);
+      directHelpers.push(resolved);
+    }
+    const allHelpers = [...directHelpers];
+    for (const helper of directHelpers) {
+      for (const ref of extractOneLevelImports(helper.source)) {
+        const resolved = resolveProofFile(helper.file, ref, readFile);
+        if (!resolved || seen.has(resolved.file)) continue;
+        seen.add(resolved.file);
+        allHelpers.push(resolved);
+      }
+    }
+    for (const helper of allHelpers) {
+      for (const finding of findStandInFindings(helper.source)) {
+        findings.push({ kind: finding.kind, label: `${finding.label} in ${helper.file}` });
+      }
+    }
+  }
+
   const modelFindings = findings.filter((f) => f.kind === "model");
   const audioFindings = findings.filter((f) => f.kind === "audio");
   const scrubbedStandIn = withoutRealPhrases(standIn);
@@ -234,11 +329,11 @@ export function checkHowItShowsLines(body, durationSec) {
   const maxSec = typeof durationSec === "number" && Number.isFinite(durationSec) ? Math.ceil(durationSec) : null;
   const parsed = [];
   for (const entry of entries) {
-    const timestamps = [...entry.matchAll(/(?<![\d:])(\d+):([0-5]\d)(?![\d:])/g)];
+    const timestamps = [...entry.matchAll(/(?<![\d:])(\d+):([0-5]\d)(?!\d|:\d)/g)];
     if (timestamps.length === 0) {
       throw Error(`Each line under "How this film shows the change:" must name a time in m:ss (missing time in: "${entry}").`);
     }
-    const textWithoutTimes = entry.replace(/(?<![\d:])\d+:[0-5]\d(?![\d:])/g, "").replace(/[-\u2013\u2014:,.\s]/g, "");
+    const textWithoutTimes = entry.replace(/(?<![\d:])\d+:[0-5]\d(?!\d|:\d)/g, "").replace(/[-\u2013\u2014:,.\s]/g, "");
     if (!textWithoutTimes) {
       throw Error(`Each line under "How this film shows the change:" must say what happens at that time ("${entry}").`);
     }
@@ -307,7 +402,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exit(2);
   }
   try {
-    const { standIn } = checkScenarioSource(readFileSync(file, "utf8"), { file });
+    const rootDir = process.cwd();
+    const rel = path.relative(rootDir, path.resolve(file)).replaceAll(path.sep, "/");
+    const { standIn } = checkScenarioSource(readFileSync(file, "utf8"), { file: rel, rootDir });
     console.log(standIn);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

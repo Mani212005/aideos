@@ -124,6 +124,17 @@ test("public changes require a video even with a plausible invisible claim", (t)
   // A scenario declaring `# Stand-in: none` while writing work.json is refused.
   file("scripts/proof/dishonest.sh", "#!/usr/bin/env bash\n# Stand-in: none\nwriteFileSync('work.json', '{}')\n");
   assert.match(check("", 1), /declares "# Stand-in: none" but uses stand-in/);
+
+  // A scenario declaring `# Stand-in: none` that hides a fake maker in a helper under scripts/proof is refused.
+  file("scripts/proof/helper-maker.mjs", "fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/sh')\n");
+  file("scripts/proof/uses-maker-helper.sh", "#!/usr/bin/env bash\n# Stand-in: none\nnode scripts/proof/helper-maker.mjs\n");
+  assert.match(check("", 1), /fake maker executable/);
+
+  // A scenario declaring `# Stand-in: none` whose helper imports a second helper (one level) that writes work.json is refused.
+  file("scripts/proof/helper-work-lib.ts", "export function seed() { fs.writeFileSync('work.json', '[]'); }\n");
+  file("scripts/proof/helper-work-entry.ts", "import { seed } from './helper-work-lib';\nseed();\n");
+  file("scripts/proof/uses-work-helper.sh", "#!/usr/bin/env bash\n# Stand-in: none\nbun scripts/proof/helper-work-entry.ts\n");
+  assert.match(check("", 1), /hand-written work\.json/);
 });
 
 test("scenario honesty checker, timed lines, and proof-system isolation enforce all rules", () => {
@@ -158,6 +169,44 @@ test("scenario honesty checker, timed lines, and proof-system isolation enforce 
   assert.throws(
     () => checkScenarioSource("#!/usr/bin/env bash\n# Stand-in: none\nffmpeg -i sine=f=440 out.wav\n", { file: "a.sh" }),
     /generated sine or silent audio/,
+  );
+  assert.throws(
+    () =>
+      checkScenarioSource(
+        "#!/usr/bin/env bash\n# Stand-in: none\nconst s = Float32Array.from({length: 10}, (_, i) => Math.sin(i));\nfs.writeFileSync('master.wav', encodeWav(s, 48000));\n",
+        { file: "a.sh" },
+      ),
+    /generated WAV tone in code/,
+  );
+  assert.equal(
+    checkScenarioSource(
+      "#!/usr/bin/env bash\n# Stand-in: generated tone voice\nconst s = Float32Array.from({length: 10}, (_, i) => Math.sin(i));\nfs.writeFileSync('master.wav', encodeWav(s, 48000));\n",
+      { file: "a.sh", requireRealModel: true },
+    ).standIn,
+    "generated tone voice",
+  );
+  // Helper files referenced under scripts/proof (and one level of imports) are scanned too.
+  const helperFiles: Record<string, string> = {
+    "scripts/proof/one-worker-real-run.mjs": "import { makeWork } from './one-worker-lib';\nmakeWork();\n",
+    "scripts/proof/one-worker-lib.ts": "export const makeWork = () => fs.writeFileSync('work.json', '[]');\n",
+    "scripts/proof/storyboard-real.ts": "fs.writeFileSync(path.join(bin, 'opencode'), '#!/bin/sh');\n",
+  };
+  const readHelper = (rel: string) => helperFiles[rel] ?? null;
+  assert.throws(
+    () =>
+      checkScenarioSource("#!/usr/bin/env bash\n# Stand-in: none\nnode \"$(dirname \"$0\")/one-worker-real-run.mjs\"\n", {
+        file: "scripts/proof/one-worker.sh",
+        readFile: readHelper,
+      }),
+    /hand-written work\.json.*scripts\/proof\/one-worker-lib\.ts/,
+  );
+  assert.throws(
+    () =>
+      checkScenarioSource("#!/usr/bin/env bash\n# Stand-in: none\nbun scripts/proof/storyboard-real.ts\n", {
+        file: "scripts/proof/storyboard.sh",
+        readFile: readHelper,
+      }),
+    /fake maker executable.*scripts\/proof\/storyboard-real\.ts/,
   );
 
   // Honest scripts reading work.json, touching network.json, logging to opencode.log, or declaring "silent voice, real model" are NOT false positives.
@@ -194,7 +243,7 @@ test("scenario honesty checker, timed lines, and proof-system isolation enforce 
     /outside the film's length/,
   );
   assert.equal(
-    checkHowItShowsLines("How this film shows the change:\n- 0:04 opens Mix panel\n- 0:14 places real effect", 25).length,
+    checkHowItShowsLines("How this film shows the change:\n- 0:04: opens Mix panel\n- 0:14 places real effect", 25).length,
     2,
   );
 

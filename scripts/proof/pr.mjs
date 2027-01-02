@@ -89,6 +89,16 @@ function verifyRecorderAttestation(bytes, recorded) {
   }
 }
 
+function readAtRef(ref) {
+  return (relPath) => {
+    try {
+      return git("show", `${ref}:${relPath}`);
+    } catch {
+      return null;
+    }
+  };
+}
+
 function verifyScenarioMatchesRecording(recorded, meta, requireRealModel) {
   let source;
   try {
@@ -96,7 +106,7 @@ function verifyScenarioMatchesRecording(recorded, meta, requireRealModel) {
   } catch (error) {
     throw Error(`Scenario script "${meta.demo}" does not exist at commit ${recorded}. Commit the demo script before recording.`, { cause: error });
   }
-  const checked = checkScenarioSource(source, { file: meta.demo, requireRealModel });
+  const checked = checkScenarioSource(source, { file: meta.demo, requireRealModel, readFile: readAtRef(recorded) });
   if (checked.standIn !== meta.standIn) {
     throw Error(`Video Stand-in metadata ("${meta.standIn}") does not match ${meta.demo} ("${checked.standIn}").`);
   }
@@ -173,15 +183,12 @@ async function verifyVideo(body, head, base, files) {
 }
 
 function checkChangedScenarios(files, head, requireRealModel) {
+  const readFile = readAtRef(head);
   for (const file of files) {
     if (!/^scripts\/proof\/[^/]+\.sh$/.test(file) || file === "scripts/proof/record.sh") continue;
-    let source;
-    try {
-      source = git("show", `${head}:${file}`);
-    } catch {
-      continue; // Deleted scenario file.
-    }
-    checkScenarioSource(source, { file, requireRealModel });
+    const source = readFile(file);
+    if (source === null) continue; // Deleted scenario file.
+    checkScenarioSource(source, { file, requireRealModel, readFile });
   }
 }
 
