@@ -668,8 +668,9 @@ export function skipStoryboard(filmId: string, format: StoryboardFormat): Storyb
   return saveStoryboardDoc(filmId, next);
 }
 
-/** Owner-only: retries drawing after a failure (keeps the failure count). */
+/** Owner-only: retries drawing after a failure (keeps the failure count), or starts drawing on an empty board. */
 export function retryStoryboard(filmId: string, format: StoryboardFormat): StoryboardDoc {
+  if (!hasStoryboardGate(filmId)) enableStoryboardGate(filmId);
   const doc = readStoryboard(filmId, format);
   const timing = storyboardTimingState(filmId, format);
   const next: StoryboardDoc = {

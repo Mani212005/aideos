@@ -33,6 +33,7 @@ import {
   beginStoryboardDraw,
   enableStoryboardGate,
   finishStoryboardDraw,
+  hasStoryboardGate,
   interruptStoryboardDraw,
   plannedStoryboardScenes,
   readStoryboard,
@@ -50,9 +51,12 @@ import { renderStoryboardSvg, StoryboardSvgRefusal, validateStoryboardSvg } from
 import {
   buildStoryboardSlots,
   formatOrderRanges,
+  hasNewStoryboardActivity,
   missingStoryboardOrders,
   plainStoryboardError,
   STORYBOARD_STALL_NOTICE_MS,
+  storyboardChangeKey,
+  storyboardInitiallySeenKey,
   storyboardStallNotice,
   styleReferenceFrameId,
 } from "../../src/storyboard/storyboardSlots";
@@ -1197,4 +1201,67 @@ test("GET /api/films/:example/storyboard returns idle stop for read-only example
   assert.equal(parsed.ok, true);
   assert.equal(parsed.stop?.needs, "ready");
   assert.equal(parsed.stop?.state, "idle");
+});
+
+test("quiet Storyboard tab mark appears for new activity while elsewhere and clears when visited", () => {
+  const empty = { format: "long" as const, state: "idle" as const, round: 1, frames: [] };
+  assert.equal(storyboardChangeKey(empty), null);
+  assert.equal(hasNewStoryboardActivity(empty, null, false), false);
+
+  const review = {
+    format: "long" as const,
+    state: "review" as const,
+    round: 1,
+    frames: [{ id: "f1", order: 1, source: "drawn" as const, scriptLine: "Hi", file: "f1.png", width: 1280, height: 720, sha256: "a", round: 1, updatedAt: "2027-01-02T00:00:00Z" }],
+  };
+  assert.equal(storyboardInitiallySeenKey(review), null);
+  assert.equal(hasNewStoryboardActivity(review, null, false), true, "mark shows while owner is on Script or Film");
+  assert.equal(hasNewStoryboardActivity(review, null, true), false, "mark hides while owner is on Storyboard");
+
+  const seenReview = storyboardChangeKey(review);
+  assert.equal(hasNewStoryboardActivity(review, seenReview, false), false, "mark stays clear after visiting until something changes");
+
+  const approved = { ...review, state: "approved" as const };
+  assert.equal(storyboardInitiallySeenKey(approved), storyboardChangeKey(approved), "already-approved film opens quietly");
+  assert.equal(hasNewStoryboardActivity(approved, storyboardInitiallySeenKey(approved), false), false);
+
+  const staleApproved = { ...approved, stale: { changed: true } };
+  assert.equal(hasNewStoryboardActivity(staleApproved, storyboardInitiallySeenKey(approved), false), true, "stale change re-triggers quiet mark");
+});
+
+test("voice-off film wish does not mention a voice and empty-board retry enables the storyboard gate", async (t) => {
+  const slug = "sb-voice-off-empty-draw";
+  const dir = makeFilmDir(slug, { gated: false, voiceOff: true, withVoice: false });
+  const desk = await teamDesk(t, slug, {
+    runSeat: async () => {
+      await writeStoryboardFrame(slug, "long", {
+        id: "v1",
+        order: 1,
+        source: "drawn",
+        svg: wideSvg("Silent Scene"),
+        scriptLine: "Scene one.",
+        fromSec: 0,
+        toSec: 3,
+      });
+      finishStoryboardDraw(slug, "long");
+      return { ok: true, output: "Done.", cancelled: false, stop: "end_turn", exitCode: 0 };
+    },
+  }, { solo: true });
+  try {
+    assert.equal(hasStoryboardGate(slug), false);
+    retryStoryboard(slug, "long");
+    assert.equal(hasStoryboardGate(slug), true, "clicking Draw storyboard on an empty board enables the gate");
+
+    await desk.runner.storyboardChanged(slug, "long", "retry");
+    await desk.runner.whenIdle();
+
+    const leads = desk.runner.list(slug).filter((w) => w.job === "orchestrator");
+    assert.equal(leads.length, 1);
+    assert.equal(leads[0].what, "Make the film from my script.");
+    assert.doesNotMatch(leads[0].what, /voice/i);
+    assert.equal(readStoryboard(slug, "long")?.state, "review");
+  } finally {
+    desk.runner.stopAll(slug);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

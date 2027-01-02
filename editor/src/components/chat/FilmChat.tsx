@@ -260,6 +260,7 @@ export interface FilmChatProps {
   onUndoWork: (work: Work) => void;
   /** Shows the words that wait for a yes. */
   onWords: () => void;
+  onOpenStoryboard?: () => void;
   onExport: () => void;
   maker: MakerAndWish;
   /** The makers the owner can give the work to. */
@@ -280,7 +281,7 @@ export interface FilmChatProps {
   onClose: () => void;
 }
 
-export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndoWork, onWords, onExport, maker, connections, onSeat, film, comments, onSee, onOpenScript, onWatch, onUndo, onRecord, onClose }: FilmChatProps) {
+export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndoWork, onWords, onOpenStoryboard, onExport, maker, connections, onSeat, film, comments, onSee, onOpenScript, onWatch, onUndo, onRecord, onClose }: FilmChatProps) {
   const { name, seat, trouble, connecting, missing, wish: open, asking, teamWorks, chatTone, word } = maker;
   const { busy } = chat;
   // A notice given while the team worked is gone once it stops: it may no longer be true.
@@ -460,6 +461,7 @@ export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndo
                 onInstead={(job, agent, model) => void run(team.instead(job, agent, model))}
                 onAgain={(missing) => void run(again(entry.wish, missing))}
                 onWords={onWords}
+                onOpenStoryboard={onOpenStoryboard}
                 onRecord={onRecord}
                 onExport={() => { void run(team.agree(entry.wish.lead.id)); onExport(); }}
               />

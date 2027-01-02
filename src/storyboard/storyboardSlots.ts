@@ -5,6 +5,7 @@
  */
 
 import type {
+  StoryboardFormat,
   StoryboardFrame,
   StoryboardPlannedScene,
   StoryboardSlot,
@@ -189,4 +190,46 @@ export function storyboardStallNotice(input: {
       ? `${input.safeCount} of ${input.totalPlanned} pictures are safe.`
       : `${input.safeCount} ${input.safeCount === 1 ? "picture is" : "pictures are"} safe.`;
   return `No new picture has arrived for ${quietFor}. ${safeText} You can keep waiting, press Stop, or switch models in the chat.`;
+}
+
+export interface StoryboardBadgeInput {
+  format: StoryboardFormat;
+  state: StoryboardState;
+  round: number;
+  frames: readonly { id: string }[];
+  error?: string;
+  stale?: { changed: boolean };
+}
+
+/** Stable key for meaningful storyboard updates shown to the owner on the Storyboard tab mark. */
+export function storyboardChangeKey(stop: StoryboardBadgeInput | null | undefined): string | null {
+  if (!stop) return null;
+  if (stop.state === "idle" && stop.frames.length === 0 && !stop.stale?.changed && !stop.error) {
+    return null;
+  }
+  return `${stop.format}:${stop.state}:r${stop.round}:f${stop.frames.length}:${stop.stale?.changed ? "stale" : "ok"}:${stop.error ?? ""}`;
+}
+
+/**
+ * Initial seen-key when opening a film: already-approved or skipped boards start quietly without a new-item mark
+ * unless they are stale, whereas active drawing, review, or stopped boards show the quiet mark until visited.
+ */
+export function storyboardInitiallySeenKey(stop: StoryboardBadgeInput | null | undefined): string | null {
+  if (!stop) return null;
+  if ((stop.state === "approved" || stop.state === "skipped") && !stop.stale?.changed) {
+    return storyboardChangeKey(stop);
+  }
+  return null;
+}
+
+/** True when the Storyboard tab should show its quiet new-item mark while the owner is on another tab. */
+export function hasNewStoryboardActivity(
+  stop: StoryboardBadgeInput | null | undefined,
+  seenKey: string | null,
+  onStoryboardTab: boolean,
+): boolean {
+  if (onStoryboardTab) return false;
+  const current = storyboardChangeKey(stop);
+  if (!current) return false;
+  return current !== seenKey;
 }
