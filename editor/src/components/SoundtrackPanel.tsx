@@ -251,7 +251,6 @@ export function SoundtrackPanel({
         <Button size="sm" aria-label="Close mix panel" onClick={onClose}><X className="h-3.5 w-3.5" /></Button>
       </div>
       <div className="space-y-5 overflow-y-auto p-3">
-        <p className="text-xs leading-relaxed text-ink-mute">Music and effects stay under the narration. Changes save with your film.</p>
         {error ? <p role="alert" className="whitespace-pre-wrap border border-line bg-paper-2 p-2 text-xs leading-relaxed">{error}</p> : null}
         {(["music", "sfx"] as const).map((channel) => {
           const value = channel === "music" ? draftMusic ?? music : draftEffects ?? sfx;
@@ -277,7 +276,7 @@ export function SoundtrackPanel({
             </div>
             <p className="mt-1 text-xs leading-relaxed text-ink-mute">{beatNote(film)}</p>
           </div> : null}
-          {!sections.length ? <p className="text-xs text-ink-mute">{isCinema ? "Cinema music comes from the film's manifest and audio library." : "No music sections. Ask your agent to add a soundtrack."}</p> : sections.map((section, index) => {
+          {!sections.length ? <p className="text-xs text-ink-mute">{isCinema ? "Cinema music comes from the film's manifest and audio library." : "No music."}</p> : sections.map((section, index) => {
             const title = library.items.find((item) => item.id === section.item)?.title ?? section.item;
             const musicItems = library.items.filter((item) => item.kind === "music" && item.licence.attribution === null);
             const fitting = musicItems.filter((item) => item.roles.includes(section.role));

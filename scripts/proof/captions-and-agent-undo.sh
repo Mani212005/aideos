@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# File Description: Continuous proof demo for #1150 and #1171: saves and processes uneven-word-timing takes in Wide and Short, plays both with word-synced captions, measures per-word timing diffs, and runs a real free OpenCode model in chat to add "Harbor Dawn" visibly at 00:01 and then undo it back to exact original bytes.
+# File Description: Continuous proof demo for #1150 and #1171: saves and processes uneven-word-timing takes in Wide and Short, plays both with word-synced captions, measures per-word timing diffs, and runs a real Gemini model (gemini-4-carbon) in chat to add "Harbor Dawn" visibly at 00:01 and then undo it back to exact original bytes.
 # Stand-in: the voice recording is test tones
 # Inputs and outputs: Isolated hello-scene copy in AIDEOS_VIDEOS_DIR -> Chrome CDP session on PROOF_CDP_PORT with marked proof-wait stretches around remote model turns.
 # Used by: scripts/proof/record-mac.mjs (`PROOF_TIMEOUT_SEC=1200 node scripts/proof/record-mac.mjs --keep-home scripts/proof/captions-and-agent-undo.sh out/proof.mp4`).
@@ -50,7 +50,7 @@ for _ in $(seq 1 120); do
   sleep 0.15
 done
 
-# Prepare Wide and Short scripts, save+process test-tone takes via real Voice Booth routes, and verify OpenCode readiness BEFORE opening Chrome so the film starts cleanly.
+# Prepare Wide and Short scripts, save+process test-tone takes via real Voice Booth routes, and verify OpenCode and Gemini readiness BEFORE opening Chrome so the film starts cleanly.
 bun - "$PWD" "$AIDEOS_VIDEOS_DIR" "http://127.0.0.1:$PORT" <<'SETUP'
 import fs from "node:fs";
 import path from "node:path";
@@ -333,7 +333,7 @@ const sendChat = async (text: string, expectedAnswered: number) => {
 try {
   await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
   await waitFor(`document.querySelector('button[aria-label="Play video"]:not(:disabled)')`, "Wide preview ready", 30000);
-  await waitFor(`document.querySelector('[data-testid="film-chat"]')?.getAttribute('data-maker-state') === 'ready'`, "OpenCode ready", 20000);
+  await waitFor(`document.querySelector('[data-testid="film-chat"]')?.getAttribute('data-maker-state') === 'ready'`, "Gemini ready", 20000);
   await seekToSec(0, "00:00");
   await wait(400);
 
@@ -362,7 +362,7 @@ try {
   mark("Tall pause");
   await wait(300);
 
-  // 3. Back to Wide at 00:01 (frame 36) -> real free OpenCode adds "Harbor Dawn" visibly, then undoes it.
+  // 3. Back to Wide at 00:01 (frame 36) -> real Gemini (gemini-4-carbon) adds "Harbor Dawn" visibly, then undoes it.
   mark("Back to Wide at 00:01");
   await clickText("Wide");
   await waitFor(`document.querySelector('button[aria-label="Play video"]:not(:disabled)')`, "Wide return");
@@ -370,7 +370,7 @@ try {
   await wait(600);
 
   const hashBefore = fileSha(filmPath);
-  mark("Send Turn 1 to real free OpenCode");
+  mark("Send Turn 1 to real Gemini");
   await sendChat("Add a short text overlay saying 'Harbor Dawn' in scene 1 at 0.5s to 2.5s.", 1);
   const hashAfterChange = fileSha(filmPath);
   const hasHarborDawn = fs.readFileSync(filmPath, "utf8").toLowerCase().includes("harbor dawn");
@@ -382,7 +382,7 @@ try {
   await seekToSec(1.2, "00:01");
   await wait(2200);
 
-  mark("Send Turn 2 undo to real free OpenCode");
+  mark("Send Turn 2 undo to real Gemini");
   await sendChat("Undo your last change so the film is back to how it was before.", 2);
   const hashAfterUndo = fileSha(filmPath);
   const hasContradiction = await evalJs<boolean>(`document.body.innerText.includes("The film did not change.")`);
