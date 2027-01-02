@@ -18,6 +18,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Film } from "../../src/dl/schema";
 import { changeFilm, FILM_ID, packageDir, readFilm, VIDEOS_DIR } from "../pipeline/filmStore";
 import { hasExplicitEffects, hasExplicitMusic, prepareDefaultSoundtrack, primaryFormatFor } from "../defaultSoundtrack";
+import { isDesigned } from "../scriptToFilm";
 import { parseSvgDocument, repeatedSvgIds } from "../../src/dl/scene/svgDocument";
 import { validateSceneWithNodeAssets } from "../scene/validateSceneNode";
 import { buildDesign, formatBuildStatus, type DesignBuildStatus } from "../designSpec/build";
@@ -239,6 +240,8 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       if (storyboardRefused) return reply(storyboardRefused, true);
       const replace = ownerChoseNew ? options.askedAbout?.() ?? [] : [];
       if (ownerChoseNew && replace.length === 0) return reply("Not built: nobody asked the owner about a clash yet. Build without ownerChoseNew.", true);
+      const beforeBuild = readFilm(filmId);
+      const wasDesigned = Boolean(beforeBuild && isDesigned(beforeBuild));
       const status = buildDesign(filmId, "agent", { ...(requestId ? { requestId } : {}), replace });
       options.onBuild?.(status);
       const body = formatBuildStatus(filmId, status);
@@ -247,7 +250,7 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       const needsScore = Boolean(
         saved &&
         (saved.soundtrack?.defaultScore ||
-          (!saved.soundtrack &&
+          (!wasDesigned &&
             ((saved.production?.music !== "off" && !hasExplicitMusic(saved)) ||
               (saved.production?.sfx !== "off" && !hasExplicitEffects(saved))))),
       );

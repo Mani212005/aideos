@@ -546,6 +546,7 @@ async function connect() {
         await wait(7000);
       }
     } else {
+      log(`EXPORT DEBUG production=${JSON.stringify(savedFilm.production)} soundtrack=${JSON.stringify(savedFilm.soundtrack ? { defaultScore: savedFilm.soundtrack.defaultScore, sections: savedFilm.soundtrack.sections?.length, sfx: savedFilm.soundtrack.sfx?.length } : null)}`);
       throw new Error(`Real export did not produce an MP4 file: ${exportError || "unknown export error"}`);
     }
   }

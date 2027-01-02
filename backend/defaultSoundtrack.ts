@@ -92,6 +92,8 @@ function actsFor(film: Film, format: DeliveryFormat, library: AudioLibrary, comp
       { role: "payoff", from: storyEnd, to: end },
     ]);
   }
+  // Short wide films whose chapters are shorter than the 3 s crossfade fall back to one continuous track (never looped).
+  plans.push(single);
   const plan = plans.find((acts) => acts.every((act, i) => candidates(act, i, acts.length, film, format, library).length));
   if (!plan) throw new Error(`No default soundtrack fits ${film.id} (${format}): choose longer role-matched tracks or shorten chapters; no silent looping allowed.`);
   return plan;
