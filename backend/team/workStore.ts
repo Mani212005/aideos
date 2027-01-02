@@ -54,6 +54,8 @@ const workSchema = z.object({
   storyboard: z.object({ format: z.enum(["long", "reel"]), round: z.number(), state: z.string() }).optional(),
   makes: z.enum(["long", "reel"]).optional(),
   after: z.string().optional(),
+  solo: z.literal(true).optional(),
+  checked: z.literal(true).optional(),
 });
 
 /** The folder with the copies that take a piece of work back. */

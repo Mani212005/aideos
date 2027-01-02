@@ -529,17 +529,22 @@ export function interruptStoryboardDraw(
 }
 
 /** Builds plain retry instructions that preserve safe pictures and ask only for the missing ones. */
-export function retryStoryboardInstructions(filmId: string, format: StoryboardFormat): string {
+export function retryStoryboardInstructions(
+  filmId: string,
+  format: StoryboardFormat,
+  options: { solo?: boolean } = {},
+): string {
   const shapeLabel = format === "reel" ? "the Short" : "the wide film";
+  const solo = options.solo === true;
   const doc = readStoryboard(filmId, format);
   if (doc?.pendingRevisionIds?.length) {
     const ids = doc.pendingRevisionIds.join(", ");
-    return `Resume redrawing ONLY the requested storyboard ${doc.pendingRevisionIds.length === 1 ? "picture" : "pictures"} (${ids}) for ${shapeLabel} with the pictures job, keeping every other picture untouched, then call aideos_finish_storyboard.`;
+    return `Resume redrawing ONLY the requested storyboard ${doc.pendingRevisionIds.length === 1 ? "picture" : "pictures"} (${ids}) for ${shapeLabel}${solo ? "" : " with the pictures job"}, keeping every other picture untouched, then call aideos_finish_storyboard.`;
   }
   const plannedScenes = plannedStoryboardScenes(filmId, format);
   const frames = doc?.frames ?? [];
   if (frames.length === 0) {
-    return `Draw the storyboard for ${shapeLabel} with the pictures job.`;
+    return `Draw the storyboard for ${shapeLabel}${solo ? "" : " with the pictures job"}.`;
   }
   const slots = buildStoryboardSlots({
     state: "drawing",
@@ -551,9 +556,15 @@ export function retryStoryboardInstructions(filmId: string, format: StoryboardFo
   const missing = missingStoryboardOrders(slots);
   const safeRange = formatOrderRanges(safeOrders);
   if (missing.length > 0) {
-    return `Keep the ${safeOrders.length} saved storyboard ${safeOrders.length === 1 ? "picture" : "pictures"} (${safeRange}) untouched. Give ONLY the pictures job to draw the ${missing.length} missing ${missing.length === 1 ? "picture" : "pictures"} (${missing.join(", ")}) for ${shapeLabel}, then call aideos_finish_storyboard.`;
+    const drawPart = solo
+      ? `Draw only the ${missing.length} missing ${missing.length === 1 ? "picture" : "pictures"} (${missing.join(", ")}) for ${shapeLabel}, then call aideos_finish_storyboard.`
+      : `Give ONLY the pictures job to draw the ${missing.length} missing ${missing.length === 1 ? "picture" : "pictures"} (${missing.join(", ")}) for ${shapeLabel}, then call aideos_finish_storyboard.`;
+    return `Keep the ${safeOrders.length} saved storyboard ${safeOrders.length === 1 ? "picture" : "pictures"} (${safeRange}) untouched. ${drawPart}`;
   }
-  return `All ${safeOrders.length} storyboard pictures (${safeRange}) for ${shapeLabel} are already saved. Give ONLY the pictures job to check them and call aideos_finish_storyboard.`;
+  const checkPart = solo
+    ? "Check them and call aideos_finish_storyboard."
+    : "Give ONLY the pictures job to check them and call aideos_finish_storyboard.";
+  return `All ${safeOrders.length} storyboard pictures (${safeRange}) for ${shapeLabel} are already saved. ${checkPart}`;
 }
 
 /** Owner-only: saves or removes a comment (with optional pin) on one storyboard picture. */

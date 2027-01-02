@@ -64,7 +64,7 @@ const finish = (text) => {
 (async () => {
   say({ type: "system", subtype: "init", session_id: session });
   const releaseFile = ${JSON.stringify(releaseFile)};
-  if (prompt.includes("Your job right now is ONLY the storyboard")) {
+  if (prompt.includes("Your step right now is ONLY the storyboard") || prompt.includes("Your job right now is ONLY the storyboard")) {
     await tool("aideos_storyboard_brief", { filmId, format: "long" });
     const svg1 = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1280 720'><rect width='1280' height='720' fill='#fbf7f1'/><rect x='96' y='110' width='480' height='440' rx='24' fill='#a63d2f'/><circle cx='910' cy='330' r='160' fill='#1d1917'/><text x='140' y='300' font-size='58' font-weight='700' fill='#fffcf8'>Harbor Dawn</text></svg>";
     const svg2 = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1280 720'><rect width='1280' height='720' fill='#fbf7f1'/><rect x='96' y='110' width='480' height='440' rx='24' fill='#1e5c43'/><circle cx='910' cy='330' r='160' fill='#ee9430'/><text x='140' y='300' font-size='58' font-weight='700' fill='#fffcf8'>Tower Lamp</text></svg>";
@@ -72,6 +72,12 @@ const finish = (text) => {
     await tool("aideos_write_storyboard_frame", { filmId, format: "long", id: "f2", order: 2, source: "drawn", svg: svg2, scriptLine: "A keeper climbs the tower and lights the old lamp.", fromSec: 4, toSec: 10, plannedCount: 2 });
     await tool("aideos_finish_storyboard", { filmId, format: "long" });
     return finish("Drew the storyboard.");
+  }
+  if (prompt.includes("The owner approved the storyboard") && prompt.includes("visuals, movement, and check")) {
+    await tool("aideos_write_file", { filmId, path: "visuals/lamp.svg", content: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='30' fill='#e07a5f'/></svg>" });
+    while (!fs.existsSync(releaseFile)) await wait(50);
+    await tool("aideos_design_check", { filmId });
+    return finish("Painted, timed, and checked every scene. No faults found.");
   }
   if (prompt.includes("You are responsible for what is seen")) {
     await tool("aideos_write_file", { filmId, path: "visuals/lamp.svg", content: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='30' fill='#e07a5f'/></svg>" });

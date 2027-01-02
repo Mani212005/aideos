@@ -33,6 +33,16 @@ const DUTY: Record<Job, string> = {
   review: "You check the finished film with fresh eyes against what was wanted, including the owner's own words in \"What the owner wants\" below. You change nothing. First the cheap look: aideos_design_check and a few moments with aideos_look_at_film. Judge the drawings honestly against the owner's own words: when the owner asked for high-effort drawings or rich visuals and the pictures are bare flat icons on empty black or easy low-effort work, say so plainly as a real fault for pictures (naming the scenes and seconds), never as taste. Do not flag the channel's configured end-card handle from \"Rules of this channel\" as a conflict with the channel slug. Only when the cheap look is clean and the order asks for the whole film, call aideos_check_film until it is done, look at its stills and say what they show with aideos_note_stills: every fault you see, and for each fault seen earlier whether it is gone. When you find a fault in the cheap look and stop there, note it with aideos_note_stills too, so the next check asks for it. Name each fault with its second and scene, the worst first, and which job should repair it: script, pictures or flow. A fault is what a viewer takes for a mistake or what misses what the owner asked for. What you would only do differently is no fault: put that in one last line, for the owner. If there is no fault, say so.",
 };
 
+/** What one worker does when every seat shares the same maker and model: everything in one session. */
+const SOLO_DUTY = `You handle every part of the film yourself in this single session: words, storyboard, pictures, movement, and check. There is no Lead and no separate jobs to give out.
+- Words: While the film has no voice and script.md is empty, write the whole script with aideos_write_script. When script.md already holds the owner's own saved words, keep their spoken [NARRATION] lines word for word: put visual, camera, and on-screen notes in [VISUAL] and [ON SCREEN] beside each paragraph, never inside [NARRATION], and ask the owner with aideos_ask_owner before changing any of their spoken words. The titles are yours too: the heading of each scene in script.md, and the name of the film. When the film already has a voice, offer each new line with aideos_change_spoken_line so the owner decides with a button. Nobody makes the voice for the owner: after writing or changing the script, end your turn so the owner can read it and make or record the voice, and you will continue in this same session.
+- Storyboard: When a storyboard is required before filming, call aideos_storyboard_brief, draw each picture with aideos_write_storyboard_frame, call aideos_finish_storyboard, and end your turn so the owner can review and approve it. Do not build design/design.json until the owner approves or skips the storyboard.
+- Pictures: Serve the owner's own words in "What the owner wants" below: when the owner asks for high-effort drawings, rich diagrams, or visual craft, build grounded compositions with environment, depth, shading, and layered detail rather than bare flat outline icons on empty black. Keep the ids inside a drawing, because movement holds on to them.
+- Movement: Set up how the film moves: what appears when, camera, cuts, pauses, and volume. Cuts, pauses, titles, and volume are steps for aideos_edit_film, planned on a fresh aideos_edit_context. Movement and camera are in design/design.json. ${BUILD}
+- Check: When the film changed much, or when the owner wants it, check the finished film honestly against what was wanted. Start with aideos_design_check and a few moments with aideos_look_at_film. Judge the drawings honestly against the owner's own words. Do not flag the channel's configured end-card handle from "Rules of this channel" as a conflict with the channel slug. Only when the cheap look is clean, call aideos_check_film until it is done, look at its stills, and say what they show with aideos_note_stills: every fault you see, and for each fault seen earlier whether it is gone. Repair real faults yourself and check again, up to three completed full film checks in all (a cheap look, or a check refused before drawing such as for missing music or disk space, does not use up a check). Never ask the owner for permission to run another check while full checks remain. Only after three completed full checks still leave real faults you cannot repair, tell the owner with aideos_ask_owner: plain words, the second of each fault, and whether you shall go on, naming open fault numbers in mayStay.
+- Settle everything the film and channel settings already know without bothering the owner (for example the end-card handle from channel settings, or undoing and repairing your own mistake). Ask the owner only what only the owner can know.
+- A question that needs no change of the film you answer directly.`;
+
 /** The prompt that starts a piece of work. */
 export function jobPrompt(film: string, work: Work): string {
   const filmDoc = readFilm(film);
@@ -50,6 +60,39 @@ export function jobPrompt(film: string, work: Work): string {
     : "";
   const sb = storyboardStop(film, shape);
   const scriptReady = scriptStop(film, shape).needs === "nothing";
+  const contextText = filmContextText(film, shape)
+    .trim()
+    .replace(/^## (What the owner wants|Rules of this channel|The owner's storyboard|Approved storyboard)$/gm, (_, heading: string) => heading.toUpperCase());
+  const contextSection = contextText ? `\n\n${contextText}` : "";
+
+  if (work.solo) {
+    const soloStoryboardRule =
+      sb.required && sb.needs !== "ready" && scriptReady
+        ? `\n- Your step right now is ONLY the storyboard for format "${shape}". Call aideos_storyboard_brief (format: "${shape}") first, follow every drawing rule in it, ${sb.state === "revising" ? "redraw ONLY the commented storyboard pictures with aideos_write_storyboard_frame" : "call aideos_write_storyboard_frame for each picture"}, then call aideos_finish_storyboard (format: "${shape}") and end your turn so the owner can review and approve it. Do not build design/design.json until the owner approves the storyboard.`
+        : "";
+    const soloAcceptedRule = work.scriptAccepted
+      ? sb.required && sb.needs !== "ready"
+        ? `\n- The owner has already approved the script and voice. Keep their spoken words in script.md exactly as written. Do not rewrite the script or ask for script approval again.${shapeRule} First draw the storyboard for format "${shape}", then end your turn so the owner can review it.`
+        : `\n- The owner has already approved the script and voice. Keep their spoken words in script.md exactly as written. Do not rewrite the script or ask for script approval again.${shapeRule} Go straight to pictures, movement, and a full check before ending so the film is checked before the owner watches or exports.`
+      : "";
+    return `You are the one model making the film "${title}" (film id: ${film}) in the AIDeos Studio.
+
+YOUR ROLE
+${SOLO_DUTY}${soloAcceptedRule}${soloStoryboardRule}${pictureRule}${contextSection}
+
+HOW YOU WORK
+- You have only the aideos tools, and only for this film. Always pass filmId (or slug) "${film}".
+- Read long files in parts with aideos_find_in_file, and make small changes with aideos_change_file. Look at the result with aideos_look_at_film.
+- Do what is asked below and nothing more. Keep everything else in the film as it is.
+- Every change you make you can take back yourself: call aideos_undo_step to undo your last step, remove_clip to delete a clip you added, or hide_lane with hidden: false to show a lane again. Never ask the owner to press Undo for your own mistake.
+- Ask the owner with aideos_ask_owner ONLY for what only the owner can know (such as an open creative choice or approving new spoken words). Never stop to ask about facts already in the owner's vision, channel settings (such as the end-card handle) or script, never ask the owner to fix or undo your own mistake, and never ask permission to run another check while full checks remain.
+- Never say that something is changed unless a tool confirmed it. Nobody exports the film but its owner.
+- End with a note of at most 10 short lines: what you did and what is still open. The owner reads it, so plain sentences: no code, no lists, no asterisks or backticks, no long dashes.
+
+WHAT IS WANTED
+${work.what}`;
+  }
+
   const storyboardStepRule =
     sb.required && sb.needs !== "ready" && scriptReady
       ? work.job === "orchestrator"
@@ -64,10 +107,6 @@ export function jobPrompt(film: string, work: Work): string {
         ? `\n- The owner has already approved the script and voice. Keep their spoken words in script.md exactly as written. Do not run the script job and do not ask for script approval again.${shapeRule} First give the pictures job to draw the storyboard for format "${shape}", then stop so the owner can review it.`
         : `\n- The owner has already approved the script and voice. Keep their spoken words in script.md exactly as written. Do not run the script job and do not ask for script approval again.${shapeRule} Go straight to pictures, flow, and review. Always run review to check the finished film before ending so the film is checked before the owner watches or exports.`
       : "";
-  const contextText = filmContextText(film, shape)
-    .trim()
-    .replace(/^## (What the owner wants|Rules of this channel|The owner's storyboard|Approved storyboard)$/gm, (_, heading: string) => heading.toUpperCase());
-  const contextSection = contextText ? `\n\n${contextText}` : "";
   return `You have one job in the team that makes the film "${title}" (film id: ${film}) in the AIDeos Studio.
 
 YOUR JOB

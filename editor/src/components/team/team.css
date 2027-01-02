@@ -12,6 +12,7 @@
 [data-job="review"] { --fish-turn: 235deg; --fish-full: 0.75; }
 
 .team-water { position: relative; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); justify-items: center; align-items: end; height: 100px; padding: 0 8px 10px; overflow: hidden; background: linear-gradient(var(--nb-select-tint), color-mix(in srgb, var(--nb-select-tint) 45%, var(--nb-paper-2))); }
+.team-water-solo { grid-template-columns: 1fr; }
 .team-fish { position: relative; width: 38px; height: 38px; transition: translate 900ms ease-out, scale 700ms ease-out, opacity 500ms; }
 .team-fish[data-job="orchestrator"] { width: 50px; height: 50px; }
 .team-fish .goldfish { width: 100%; height: 100%; }

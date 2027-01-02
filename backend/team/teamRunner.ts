@@ -31,7 +31,7 @@ import { recordingsNote, refuseYes, scriptQuestion, scriptStop, markVoiceless } 
 import { resolveStoryboardFormat, storyboardQuestion, storyboardStop } from "./storyboardStop";
 import { earlierFaults, LEAVE_THEM, leaveQuestion, noteSeen, openLines, ownerLeaves, type Seen, type SeenFault } from "./seenFaults";
 import { TeamRefusal, type TeamStore } from "./teamStore";
-import { JOB_LABEL, type FilmCheck, type ScriptStop, type Seat, type Shape, type Work } from "./types";
+import { isOneWorkerTeam, JOB_LABEL, type FilmCheck, type ScriptStop, type Seat, type Shape, type Work } from "./types";
 import { copiesOf, isUnfinished, loadWork, saveWork, STUDIO_CLOSED, unbuiltOf } from "./workStore";
 
 /** The most lines one job hands to the next; empty ones do not count. */
@@ -51,6 +51,39 @@ const CHECK_WAIT_MS = 25 * 1000;
 
 /** What the owner is asked before the export. */
 const EXPORT_QUESTION = "The team has stopped so you can look at the film. Export it when you like it, or say what should change.";
+const SOLO_EXPORT_QUESTION = "Stopped so you can look at the film. Export it when you like it, or say what should change.";
+/** Tools that require an approved script (and voice, when not voiceless) before a solo worker may call them. */
+const POST_SCRIPT_TOOLS: ReadonlySet<string> = new Set([
+  "aideos_storyboard_brief",
+  "aideos_write_storyboard_frame",
+  "aideos_finish_storyboard",
+  "aideos_look_brief",
+  "aideos_look_check",
+  "aideos_design_brief",
+  "aideos_write_file",
+  "aideos_change_file",
+  "aideos_design_build",
+  "aideos_edit_film",
+  "aideos_check_film",
+  "aideos_note_stills",
+  "aideos_trace_picture",
+  "aideos_add_picture",
+  "aideos_add_clip",
+  "aideos_pin_take",
+]);
+/** Tools that require an approved or skipped storyboard before a solo worker may call them. */
+const POST_STORYBOARD_TOOLS: ReadonlySet<string> = new Set([
+  "aideos_write_file",
+  "aideos_change_file",
+  "aideos_design_build",
+  "aideos_edit_film",
+  "aideos_check_film",
+  "aideos_note_stills",
+  "aideos_trace_picture",
+  "aideos_add_picture",
+  "aideos_add_clip",
+  "aideos_pin_take",
+]);
 /** What stands with the second shape while the first is made. */
 const AFTER_OTHER: Record<Shape, string> = { long: "Starts after the Short", reel: "Starts after the wide film" };
 
@@ -129,8 +162,12 @@ interface Task {
   scriptOpen?: boolean;
   /** Of a Lead: the owner was asked about that script and has not said yes yet, only something in words. */
   scriptAsked?: boolean;
-  /** Of a Lead: something in the film changed since the owner last looked at it as finished. */
+  /** Of a solo worker: it wrote or offered a script in this turn and must pause for the owner if required. */
+  wroteScript?: boolean;
+  /** Of a Lead or solo worker: something in the film changed since the owner last looked at it as finished. */
   changedFilm?: boolean;
+  /** Of a solo worker: it changed the film at least once in this wish, so it becomes ready to export. */
+  didChangeFilm?: boolean;
   /** Of the piece of work a wish began with: how many whole checks were made since the owner last said something. */
   checks?: number;
   /** Of that same piece of work: every fault somebody saw in the film. */
@@ -221,7 +258,9 @@ export class TeamRunner {
   ): Promise<Work> {
     const tasks = this.of(film);
     if (!this.deps.toolsUrl("")) throw new TeamRefusal(409, "The Studio is still starting. Try again in a moment.");
-    const seat = this.deps.teams.read(film).team[job];
+    const team = this.deps.teams.read(film).team;
+    const seat = team[job];
+    const solo = job === "orchestrator" && !by && isOneWorkerTeam(team);
     const refused = await this.deps.refuseSeat(seat);
     if (refused) throw new TeamRefusal(409, refused.message);
     const busy = this.deps.busyWith(film);
@@ -243,6 +282,7 @@ export class TeamRunner {
             what,
             script: stop,
             question: outcome.message,
+            ...(solo ? { solo: true as const } : {}),
             ...(options?.makes ? { makes: options.makes } : {}),
           };
           tasks.push({ film, work, seen: new Map(), scriptOpen: true, scriptAsked: true });
@@ -259,6 +299,7 @@ export class TeamRunner {
       state: "waiting",
       what,
       ...(by ? { by } : {}),
+      ...(solo ? { solo: true as const } : {}),
       ...(scriptAccepted ? { scriptAccepted: true } : {}),
       ...(options?.makes ? { makes: options.makes } : {}),
       ...(options?.after ? { after: options.after, now: AFTER_OTHER[options.makes ?? "reel"] } : {}),
@@ -273,6 +314,7 @@ export class TeamRunner {
   async give(leadId: string, job: Exclude<Job, "orchestrator">, what: string): Promise<Work> {
     const lead = this.find(leadId);
     if (!lead?.abort || lead.abort.signal.aborted) throw new TeamRefusal(409, "Your work is over.");
+    if (lead.work.solo) throw new TeamRefusal(409, "You are the only worker on this film; do the work yourself instead of giving jobs.");
     if (job === "script" && lead.work.scriptAccepted) throw new TeamRefusal(409, "The owner already approved the script and voice. Keep their spoken words exactly as written and give pictures, flow, or review jobs instead.");
     const shape = shapeOf(lead.film, lead.work);
     if (job !== "script" && (lead.scriptOpen || scriptStop(lead.film, shape).takes)) throw new TeamRefusal(409, "The owner reads the script and says yes to it with a button before anybody goes on with it. End your turn; they are asked, and you are called again.");
@@ -308,6 +350,49 @@ export class TeamRunner {
     }
   }
 
+  /** Enforces the owner's script and storyboard stops for a solo worker calling tools directly. Returns a refusal sentence, or null when allowed. */
+  refuseTool(id: string, tool: string): string | null {
+    const task = this.find(id);
+    if (!task?.work.solo) return null;
+    if (tool === "aideos_write_script" && task.work.scriptAccepted) {
+      return "The owner already approved the script and voice. Keep their spoken words in script.md exactly as written and go on with the visuals, movement, and check.";
+    }
+    const shape = shapeOf(task.film, task.work);
+    const script = scriptStop(task.film, shape);
+    if (
+      POST_SCRIPT_TOOLS.has(tool) &&
+      (task.scriptOpen || (task.wroteScript && script.needs !== "nothing") || (!task.work.scriptAccepted && script.takes !== undefined))
+    ) {
+      return "The owner reads the script and says yes to it with a button before drawing or filming begins. End your turn now; they will be asked, and you will continue in this same session.";
+    }
+    const sb = storyboardStop(task.film, shape);
+    if (sb.required && sb.needs !== "ready" && script.needs === "nothing") {
+      if (POST_STORYBOARD_TOOLS.has(tool)) {
+        return "The owner must review and approve the storyboard before visuals, movement, or checks can start. Draw the storyboard with aideos_storyboard_brief, aideos_write_storyboard_frame and aideos_finish_storyboard, then end your turn.";
+      }
+      if ((tool === "aideos_write_storyboard_frame" || tool === "aideos_finish_storyboard") && sb.needs === "review") {
+        return "The storyboard is ready for the owner to review. End your turn and wait for their decision.";
+      }
+    }
+    return null;
+  }
+
+  /** Marks that a solo worker offered a spoken line change so it pauses for the owner at the end of its turn. */
+  noteScriptOffered(id: string): void {
+    const task = this.find(id);
+    if (!task?.work.solo) return;
+    task.wroteScript = true;
+    task.scriptOpen ||= this.deps.teams.read(task.film).stops.afterScript;
+  }
+
+  /** Marks that a solo worker ran a clean design check after its latest change. */
+  noteChecked(id: string): void {
+    const task = this.find(id);
+    if (!task?.work.solo) return;
+    task.work.checked = true;
+    this.changed(task.film);
+  }
+
   /** How a job stands that this Lead gave, or null when it gave no such job. */
   given(leadId: string, id: string): Work | null {
     const task = this.jobsOf(leadId).find((one) => one.work.id === id);
@@ -341,7 +426,8 @@ export class TeamRunner {
   tell(film: string, words: string, messageId: string): string | null {
     const lead = this.openLeads(film)[0];
     if (lead) {
-      lead.next = [lead.next, `The owner wrote while the team was working:\n${words}`].filter(Boolean).join("\n\n");
+      const heading = lead.work.solo ? "The owner wrote while you were working:" : "The owner wrote while the team was working:";
+      lead.next = [lead.next, `${heading}\n${words}`].filter(Boolean).join("\n\n");
       (lead.unread ??= new Set()).add(messageId);
       lead.given = lead.checks = 0;
       this.changed(film);
@@ -350,7 +436,18 @@ export class TeamRunner {
     }
     const job = this.of(film).find(({ work }) => isUnfinished(work));
     if (!job) return null;
-    const work: Work = { id: crypto.randomUUID(), job: "orchestrator", seat: this.deps.teams.read(film).team.orchestrator, state: "waiting", what: words, after: job.work.id, now: "Starts after the job that runs now" };
+    const team = this.deps.teams.read(film).team;
+    const solo = isOneWorkerTeam(team);
+    const work: Work = {
+      id: crypto.randomUUID(),
+      job: "orchestrator",
+      seat: team.orchestrator,
+      state: "waiting",
+      what: words,
+      after: job.work.id,
+      now: "Starts after the job that runs now",
+      ...(solo ? { solo: true as const } : {}),
+    };
     this.of(film).push({ film, work, seen: new Map(), unread: new Set([messageId]) });
     this.changed(film);
     this.pump();
@@ -428,7 +525,10 @@ export class TeamRunner {
         await this.useWideTake(film, used, attachShape);
         const now = scriptStop(film, shapeOf(film, task.work));
         if (now.needs === "nothing") {
-          task.next = [task.next, "The owner confirmed their recording and it is now attached to the film. Keep their spoken words exactly as written and go on with pictures, flow, and review."].filter(Boolean).join("\n\n");
+          const nextStep = task.work.solo
+            ? "The owner confirmed their recording and it is now attached to the film. Keep their spoken words exactly as written and go on with the storyboard, visuals, movement, and check."
+            : "The owner confirmed their recording and it is now attached to the film. Keep their spoken words exactly as written and go on with pictures, flow, and review.";
+          task.next = [task.next, nextStep].filter(Boolean).join("\n\n");
           const agreed = this.agree(film, id, now.rev);
           await this.makeShapes(film, used, attachShape);
           return agreed;
@@ -476,10 +576,13 @@ export class TeamRunner {
         this.askAboutScript(task);
         throw new TeamRefusal(409, refused);
       }
-      task.scriptOpen = task.scriptAsked = false;
+      task.scriptOpen = task.scriptAsked = task.wroteScript = false;
       markVoiceless(film);
       if (scriptStop(film, shapeOf(film, task.work)).needs === "nothing") task.work.scriptAccepted = true;
-      task.next = [task.next, "The owner has read the script and says yes. Keep their spoken words in script.md exactly as written, skip the script job, and go on with pictures, flow, and review."].filter(Boolean).join("\n\n");
+      const nextStep = task.work.solo
+        ? "The owner has read the script and says yes. Keep their spoken words in script.md exactly as written and go on with the storyboard, visuals, movement, and check."
+        : "The owner has read the script and says yes. Keep their spoken words in script.md exactly as written, skip the script job, and go on with pictures, flow, and review.";
+      task.next = [task.next, nextStep].filter(Boolean).join("\n\n");
       this.goOn(task);
       return { ...task.work };
     }
@@ -499,12 +602,15 @@ export class TeamRunner {
       this.agree(film, waiting.work.id, rev);
       return true;
     }
-    // If a Lead is currently running or awaiting a script job while the owner accepted script and voice directly, stop the script job and move on.
-    const runningLead = tasks.find((task) => task.work.job === "orchestrator" && isUnfinished(task.work) && ready(task.work) && (task.scriptOpen || this.jobsOf(task.work.id).some((job) => job.work.job === "script" && isUnfinished(job.work))));
+    // If a Lead or solo worker is currently running or awaiting a script job while the owner accepted script and voice directly, stop the script job and move on.
+    const runningLead = tasks.find((task) => task.work.job === "orchestrator" && isUnfinished(task.work) && ready(task.work) && (task.scriptOpen || task.wroteScript || this.jobsOf(task.work.id).some((job) => job.work.job === "script" && isUnfinished(job.work))));
     if (!runningLead) return false;
     runningLead.work.scriptAccepted = true;
-    runningLead.scriptOpen = runningLead.scriptAsked = false;
-    runningLead.next = [runningLead.next, "The owner has already approved the script and recorded the voice. Keep their spoken words in script.md exactly as written. Do not run the script job. Go straight to pictures, flow, and review."].filter(Boolean).join("\n\n");
+    runningLead.scriptOpen = runningLead.scriptAsked = runningLead.wroteScript = false;
+    const nextStep = runningLead.work.solo
+      ? "The owner has already approved the script and recorded the voice. Keep their spoken words in script.md exactly as written. Go straight to the storyboard, visuals, movement, and check."
+      : "The owner has already approved the script and recorded the voice. Keep their spoken words in script.md exactly as written. Do not run the script job. Go straight to pictures, flow, and review.";
+    runningLead.next = [runningLead.next, nextStep].filter(Boolean).join("\n\n");
     for (const job of this.jobsOf(runningLead.work.id)) {
       if (job.work.job === "script" && isUnfinished(job.work)) this.stop(film, job.work.id);
     }
@@ -615,22 +721,22 @@ export class TeamRunner {
         work.state === "needs_you" &&
         (work.storyboard?.format === format || shapeOf(film, work) === format),
     );
-    const nextNote =
+    const noteFor = (solo: boolean): string =>
       action === "approved"
-        ? `The owner approved the storyboard for ${format === "reel" ? "the Short" : "the wide film"}. Follow the approved storyboard as binding and go on with pictures, flow, and review.`
+        ? `The owner approved the storyboard for ${format === "reel" ? "the Short" : "the wide film"}. Follow the approved storyboard as binding and go on with ${solo ? "visuals, movement, and check" : "pictures, flow, and review"}.`
         : action === "skipped"
-          ? `The owner chose to make ${format === "reel" ? "the Short" : "the wide film"} without a storyboard. Go on with pictures, flow, and review.`
+          ? `The owner chose to make ${format === "reel" ? "the Short" : "the wide film"} without a storyboard. Go on with ${solo ? "visuals, movement, and check" : "pictures, flow, and review"}.`
           : action === "revising"
-            ? `The owner asked to change ${commented.length} storyboard ${commented.length === 1 ? "picture" : "pictures"} for ${format === "reel" ? "the Short" : "the wide film"}. Give ONLY the pictures job to redraw those exact picture IDs (${commented.map((f) => f.id).join(", ")}), keeping every other picture untouched:\n${commented
+            ? `The owner asked to change ${commented.length} storyboard ${commented.length === 1 ? "picture" : "pictures"} for ${format === "reel" ? "the Short" : "the wide film"}. ${solo ? `Redraw ONLY those exact picture IDs (${commented.map((f) => f.id).join(", ")}), keeping every other picture untouched, then call aideos_finish_storyboard and stop so the owner can review:` : `Give ONLY the pictures job to redraw those exact picture IDs (${commented.map((f) => f.id).join(", ")}), keeping every other picture untouched:`}\n${commented
                 .map((f) => {
                   const pin = f.comment?.pin ? ` (pointed at ${Math.round(f.comment.pin.x)}%, ${Math.round(f.comment.pin.y)}%)` : "";
                   return `- Picture ${f.order} (id "${f.id}"): "${f.comment?.text ?? ""}"${pin}`;
                 })
                 .join("\n")}`
-            : retryStoryboardInstructions(film, format);
+            : retryStoryboardInstructions(film, format, { solo });
 
     if (waiting) {
-      waiting.next = [waiting.next, nextNote].filter(Boolean).join("\n\n");
+      waiting.next = [waiting.next, noteFor(waiting.work.solo === true)].filter(Boolean).join("\n\n");
       delete waiting.work.storyboard;
       this.goOn(waiting);
       return { teamResumed: true, teamStarted: false };
@@ -646,7 +752,7 @@ export class TeamRunner {
       if (started) {
         const task = this.find(started.id);
         if (task && (action === "revising" || action === "retry")) {
-          task.next = nextNote;
+          task.next = noteFor(task.work.solo === true);
         }
       }
       return { teamResumed: false, teamStarted: Boolean(started) };
@@ -682,10 +788,11 @@ export class TeamRunner {
     this.needOwner(lead, storyboardQuestion(stop));
   }
 
-  // Whether a Lead cannot end without the words: the owner was asked about them, or their recording waits to be used.
-  private waitsForWords({ film, work, scriptAsked }: Task): boolean {
+  // Whether a Lead or solo worker cannot end without the words: the owner was asked about them, a new script awaits approval, or their recording waits to be used.
+  private waitsForWords({ film, work, scriptAsked, wroteScript, scriptOpen }: Task): boolean {
     const { needs, takes } = scriptStop(film, shapeOf(film, work));
     if (work.scriptAccepted && needs === "nothing") return false;
+    if (work.solo && wroteScript && (scriptOpen || needs !== "nothing")) return true;
     return work.job === "orchestrator" && (scriptAsked === true || takes !== undefined);
   }
 
@@ -771,6 +878,15 @@ export class TeamRunner {
       } finally {
         takenBack = writes.after({ tool, failed: bad });
         if (tool === "aideos_design_build" && !bad) for (const other of this.of(task.film)) if (other !== task) other.writes?.built();
+        if (task.work.solo && !bad) {
+          task.changedFilm = true;
+          task.didChangeFilm = true;
+          delete task.work.checked;
+          if (tool === "aideos_write_script") {
+            task.wroteScript = true;
+            task.scriptOpen ||= this.deps.teams.read(task.film).stops.afterScript;
+          }
+        }
         for (const one of holders) this.note(one);
         this.changed(task.film);
       }
@@ -935,8 +1051,13 @@ export class TeamRunner {
 
   /** Says who of the team works on a film now, in a sentence for the owner, or null when nobody does. */
   workingOn(film: string): string | null {
-    const at = this.of(film).filter((task) => task.abort).map(({ work }) => `${JOB_LABEL[work.job]} (${CONNECTION_LABEL[work.seat.agent]})`);
-    return at.length > 0 ? `The team is working on this film now: ${[...new Set(at)].join(", ")}.` : null;
+    const active = this.of(film).filter((task) => task.abort);
+    if (active.length === 0) return null;
+    if (active.length === 1 && active[0].work.solo) {
+      return `${CONNECTION_LABEL[active[0].work.seat.agent]} is working on this film now.`;
+    }
+    const at = active.map(({ work }) => `${JOB_LABEL[work.job]} (${CONNECTION_LABEL[work.seat.agent]})`);
+    return `The team is working on this film now: ${[...new Set(at)].join(", ")}.`;
   }
 
   /** Looks again at work that waits for its maker or for a voice: the owner changed the team, a film was spoken, or time went by. */
@@ -1171,7 +1292,7 @@ export class TeamRunner {
       ...(checkBudgetNote ? [checkBudgetNote] : []),
       ...(task.next ? [task.next] : []),
     ];
-    const goOn = [...news, "Go on with your job."].join("\n\n");
+    const goOn = [...news, work.solo ? "Continue your work." : "Go on with your job."].join("\n\n");
     const wanted = news.length === 0 ? order : task.session ? goOn : `${order}\n\n${goOn}`;
     const prompt = [wanted, work.job === "orchestrator" ? recordingsNote(film, shapeOf(film, work)) : ""].filter(Boolean).join("\n\n");
     // A film that is only an idea has nothing to watch yet.
@@ -1228,12 +1349,23 @@ export class TeamRunner {
     this.changed(task.film);
   }
 
-  // Ends work whose agent said its last words, unless it is a Lead that is called again: after its jobs, or by the owner who looks before the export.
+  // Ends work whose agent said its last words, unless it is a Lead or solo worker that pauses for the owner or is called again.
   private finish(task: Task, lastWords: string): void {
     const jobs = this.jobsOf(task.work.id);
     if (jobs.some((job) => !job.told)) {
       task.awaits = true;
       return this.callLead(task);
+    }
+    // A solo worker that wrote or offered a script stops for the owner just as after a script job.
+    if (task.work.solo && task.wroteScript) {
+      task.wroteScript = false;
+      const { needs } = scriptStop(task.film, shapeOf(task.film, task.work));
+      const acceptedAlready = task.work.scriptAccepted && needs === "nothing";
+      if (!acceptedAlready && (task.scriptOpen || needs !== "nothing")) {
+        task.work.result = lastWords;
+        return this.askAboutScript(task);
+      }
+      if (!task.scriptAsked) task.scriptOpen = false;
     }
     // What the owner said about the script was no yes, so the question stands.
     if (this.waitsForWords(task)) {
@@ -1253,12 +1385,12 @@ export class TeamRunner {
       Object.assign(task.work, { state: "waiting", now: "Reading what you wrote" } satisfies Partial<Work>);
       return this.changed(task.film);
     }
-    if (jobs.some((job) => changedFilm(job.work))) task.work.readyToExport = true;
+    if (task.didChangeFilm || jobs.some((job) => changedFilm(job.work))) task.work.readyToExport = true;
     // With the other shape still to come, the owner looks at both when the last one is ready.
     if (task.changedFilm && this.deps.teams.read(task.film).stops.beforeExport && this.followersOf(task.work.id).length === 0) {
       delete task.changedFilm;
       task.work.result = lastWords;
-      return this.needOwner(task, EXPORT_QUESTION);
+      return this.needOwner(task, task.work.solo ? SOLO_EXPORT_QUESTION : EXPORT_QUESTION);
     }
     this.end(task, "done", lastWords);
   }
@@ -1322,7 +1454,7 @@ export class TeamRunner {
     if (task.folder) fs.rmSync(task.folder, { recursive: true, force: true });
     for (const key of ["now", "question", "choices", "script", "storyboard", "alternatives", "sceneId"] as const) delete work[key];
     Object.assign(work, { state, endedAt: new Date().toISOString(), ...(result ? { result } : {}) } satisfies Partial<Work>);
-    for (const key of ["folder", "workDir", "session", "next", "asked", "choices", "held", "awaits", "unread", "needsRoom", "record", "sheet", "measured", "mayStay"] as const) delete task[key];
+    for (const key of ["folder", "workDir", "session", "next", "asked", "choices", "held", "awaits", "unread", "needsRoom", "record", "sheet", "measured", "mayStay", "wroteScript"] as const) delete task[key];
     if (!work.change && !this.jobsOf(work.id).some((job) => isUnfinished(job.work))) this.dropCopies(task);
     this.changed(task.film);
     const lead = work.by ? this.find(work.by) : undefined;

@@ -292,6 +292,47 @@ export function buildProcessingSteps(input: {
     voiceStep = { id: "voice", label: "Voice", state: "pending", detail: "Needs recording" };
   }
 
+  if (wish?.lead.solo && jobs.length === 0) {
+    const solo = wish.lead;
+    const nowText = (solo.now ?? "").toLowerCase();
+    const soloPercent = solo.check?.state === "running" && typeof solo.check.percent === "number" ? solo.check.percent : undefined;
+    const checkingNow = solo.check?.state === "running" || /check|stills/.test(nowText);
+    const movingNow = !checkingNow && /timeline|move|flow/.test(nowText);
+    const soloChecked = solo.check?.state === "done" ? solo.check.passed : solo.checked === true;
+
+    let picturesStep: ProcessingStep;
+    let flowStep: ProcessingStep;
+    let reviewStep: ProcessingStep;
+
+    if (wishDone) {
+      picturesStep = { id: "pictures", label: "Pictures", state: "done", detail: solo.change?.title ?? "Done" };
+      flowStep = { id: "flow", label: "Movement", state: "done", detail: "Done" };
+      reviewStep = solo.check?.state === "done" && !solo.check.passed
+        ? { id: "review", label: "Check", state: "needs_you", detail: solo.check.faults.length ? `${solo.check.faults.length} found` : "Needs a look" }
+        : soloChecked
+          ? { id: "review", label: "Check", state: "done", detail: "Checked" }
+          : { id: "review", label: "Check", state: "pending", detail: "Not checked yet" };
+    } else if (solo.state === "working") {
+      picturesStep = checkingNow || movingNow
+        ? { id: "pictures", label: "Pictures", state: "done", detail: "Done" }
+        : { id: "pictures", label: "Pictures", state: "active", detail: solo.now ?? "Drawing" };
+      flowStep = checkingNow
+        ? { id: "flow", label: "Movement", state: "done", detail: "Done" }
+        : movingNow
+          ? { id: "flow", label: "Movement", state: "active", detail: solo.now ?? "Editing" }
+          : { id: "flow", label: "Movement", state: "pending", detail: "Left" };
+      reviewStep = checkingNow
+        ? { id: "review", label: "Check", state: "active", detail: solo.now ?? "Checking", ...(soloPercent !== undefined ? { percent: soloPercent } : {}) }
+        : { id: "review", label: "Check", state: "pending", detail: "Left" };
+    } else {
+      picturesStep = mapJobStep("pictures", "Pictures", solo, filmHasDesign, wishDone);
+      flowStep = mapJobStep("flow", "Movement", undefined, filmHasDesign, wishDone);
+      reviewStep = mapJobStep("review", "Check", undefined, filmHasDesign, wishDone);
+    }
+
+    return [scriptStep, voiceStep, picturesStep, flowStep, reviewStep];
+  }
+
   const picturesStep = mapJobStep("pictures", "Pictures", newestForJob(jobs, "pictures"), filmHasDesign, wishDone);
   const flowStep = mapJobStep("flow", "Movement", newestForJob(jobs, "flow"), filmHasDesign, wishDone);
   const reviewStep = mapJobStep("review", "Check", newestForJob(jobs, "review"), filmHasDesign, wishDone);
@@ -321,8 +362,8 @@ function describeRunningActivity(wish: Wish): {
   const stuck = stuckWork
     ? {
         work: stuckWork,
-        jobLabel: JOB_LABEL[stuckWork.job],
-        reason: stuckWork.now ?? `${JOB_LABEL[stuckWork.job]} is waiting for its maker.`,
+        jobLabel: stuckWork.solo ? "All jobs" : JOB_LABEL[stuckWork.job],
+        reason: stuckWork.now ?? (stuckWork.solo ? "Waiting for its maker." : `${JOB_LABEL[stuckWork.job]} is waiting for its maker.`),
         alternatives: stuckWork.alternatives ?? [],
       }
     : undefined;
@@ -330,15 +371,15 @@ function describeRunningActivity(wish: Wish): {
   const asking = askingWork
     ? {
         work: askingWork,
-        jobLabel: JOB_LABEL[askingWork.job],
-        question: askingWork.question ?? "Your team has a question before going on.",
+        jobLabel: askingWork.solo ? "All jobs" : JOB_LABEL[askingWork.job],
+        question: askingWork.question ?? (askingWork.solo ? "Waiting for your answer before going on." : "Your team has a question before going on."),
         choices: askingWork.choices ?? [],
       }
     : undefined;
 
   if (asking) {
     return {
-      headline: `${asking.jobLabel} needs your answer`,
+      headline: asking.work.solo ? "Your turn" : `${asking.jobLabel} needs your answer`,
       detail: asking.choices.length > 0 ? "Choose an answer below, or write your own." : "Write your answer below.",
       activeJobLabel: asking.jobLabel,
       asking,
@@ -347,28 +388,30 @@ function describeRunningActivity(wish: Wish): {
   }
   if (stuck) {
     return {
-      headline: `${stuck.jobLabel} is waiting`,
+      headline: stuck.work.solo ? "Waiting to continue" : `${stuck.jobLabel} is waiting`,
       detail: "Pick another maker below, or manage your makers.",
       activeJobLabel: stuck.jobLabel,
       stuck,
     };
   }
   if (activeWork) {
-    const jobLabel = JOB_LABEL[activeWork.job];
-    const now = activeWork.now ?? (activeWork.job === "orchestrator" ? "Planning your film" : `Working on ${jobLabel.toLowerCase()}`);
+    const jobLabel = activeWork.solo ? "All jobs" : JOB_LABEL[activeWork.job];
+    const now = activeWork.now ?? (activeWork.solo ? "Making your film" : activeWork.job === "orchestrator" ? "Planning your film" : `Working on ${jobLabel.toLowerCase()}`);
     return {
       headline: now,
-      detail: activeWork.sceneId ? `${jobLabel}, scene ${activeWork.sceneId}` : `${jobLabel} is at work.`,
+      detail: activeWork.solo
+        ? activeWork.sceneId ? `Scene ${activeWork.sceneId}` : "Working on your film."
+        : activeWork.sceneId ? `${jobLabel}, scene ${activeWork.sceneId}` : `${jobLabel} is at work.`,
       activeJobLabel: jobLabel,
       activeSceneId: activeWork.sceneId,
       checkPercent,
     };
   }
-  const leadNow = wish.lead.now ?? "Starting your team";
+  const leadNow = wish.lead.now ?? (wish.lead.solo ? "Starting" : "Starting your team");
   return {
     headline: leadNow,
-    detail: "Your team is getting ready to build the scenes.",
-    activeJobLabel: JOB_LABEL[wish.lead.job],
+    detail: wish.lead.solo ? "Getting ready to build the scenes." : "Your team is getting ready to build the scenes.",
+    activeJobLabel: wish.lead.solo ? "All jobs" : JOB_LABEL[wish.lead.job],
   };
 }
 
@@ -416,8 +459,13 @@ export function deriveFilmScreen(input: FilmProcessingInput): FilmScreenState {
         : null;
   if (readyWish && readyDismissedForWishId !== readyWish.lead.id && formatReady) {
     const incomplete = failedJobNames(readyWish);
-    const reviewWork = newestForJob(readyWish.jobs, "review");
-    const reviewPassed = Boolean(reviewWork && reviewWork.state === "done" && reviewWork.check?.passed !== false);
+    const reviewWork = readyWish.lead.solo ? readyWish.lead : newestForJob(readyWish.jobs, "review");
+    const reviewPassed = Boolean(
+      reviewWork &&
+      (readyWish.lead.solo
+        ? (reviewWork.check?.state === "done" ? reviewWork.check.passed : reviewWork.checked === true)
+        : reviewWork.state === "done" && reviewWork.check?.passed !== false),
+    );
     const checked = !incomplete && reviewPassed;
     const steps = buildProcessingSteps({ activeFilm, formatReady, linesToRecordCount, wish: readyWish });
     const headline = incomplete

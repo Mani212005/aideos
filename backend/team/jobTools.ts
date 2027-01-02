@@ -48,6 +48,7 @@ interface JobTool {
 }
 
 const DESIGN_FILE = "design/design.json";
+const TEAM_ONLY_TOOLS: ReadonlySet<string> = new Set(["aideos_give_job", "aideos_job_result"]);
 
 // A path as an agent may write it, as the name of the file in the film.
 const fileName = (file: unknown): string => String(file).replace(/^\.?\//, "");
@@ -104,15 +105,22 @@ async function placesOf(film: string, format: FilmCheck["format"], faults: SeenF
 }
 
 /** What the tools need to know about the running team. */
-export type RunningTeam = Pick<TeamRunner, "running" | "doing" | "ask" | "give" | "given" | "writerOf" | "takeFile" | "change" | "undoStep" | "check" | "looked">;
+export type RunningTeam = Pick<
+  TeamRunner,
+  "running" | "doing" | "ask" | "give" | "given" | "writerOf" | "takeFile" | "change" | "undoStep" | "check" | "looked" | "refuseTool" | "noteScriptOffered" | "noteChecked"
+>;
 
 /** Builds the server of one piece of work, or null when no such work runs. */
 export function createJobMcpServer(id: string, team: RunningTeam): McpServer | null {
   const task = team.running(id);
   if (!task) return null;
   const { film, work, folder, seen } = task;
-  const server = new McpServer({ name: "aideos", version: "1.0.0" }, { instructions: "The tools of the AIDeos Studio for your job in one film." });
-  const missing = new Set(Object.keys(JOB_TOOLS).filter((name) => JOB_TOOLS[name].jobs.includes(work.job)));
+  const server = new McpServer({ name: "aideos", version: "1.0.0" }, { instructions: work.solo ? "The tools of the AIDeos Studio for one film." : "The tools of the AIDeos Studio for your job in one film." });
+  const missing = new Set(
+    work.solo
+      ? Object.keys(JOB_TOOLS).filter((name) => !TEAM_ONLY_TOOLS.has(name))
+      : Object.keys(JOB_TOOLS).filter((name) => JOB_TOOLS[name].jobs.includes(work.job)),
+  );
   const register = server.registerTool.bind(server) as (name: string, config: { inputSchema?: object }, run: ToolRun) => unknown;
   let lastBuild: DesignBuildStatus | undefined;
   // Leaves out what the job does not need, and holds the rest to the film and to files nobody else is writing.
@@ -124,6 +132,8 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
     return register(name, config, async (args, extra) => {
       const other = names.find((argument) => args[argument] !== film);
       if (other) return reply(`Your job is in the film "${film}"; you may not touch "${String(args[other])}".`, true);
+      const refused = team.refuseTool(id, name);
+      if (refused) return reply(refused, true);
       const scene = [args.sceneId, args.shotId, args.shot].find((one) => typeof one === "string") as string | undefined;
       team.doing(id, doing, scene);
       for (const file of uses ?? []) {
@@ -139,6 +149,8 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
       if (!changes) {
         const out = await run(args, extra);
         if (fileName(args.path) === SCRIPT && !out.isError) seen.set(SCRIPT, script);
+        if (name === "aideos_change_spoken_line" && !out.isError) team.noteScriptOffered(id);
+        if (name === "aideos_design_check" && !out.isError) team.noteChecked(id);
         return out;
       }
       const done = await team.change(id, name, () => run(args, extra), (out) => out.isError === true);
@@ -189,7 +201,7 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
     },
     ({ filmId, format }) => guarded(async () => {
       const cheap = checkFilmDesignById(filmId).findings.filter(({ severity }) => severity === "error");
-      if (cheap.length > 0) return reply(`Nothing was drawn yet, because the film has faults that show without it:\n${cheap.slice(0, 20).map(({ where, message }) => `- ${where}: ${message}`).join("\n")}\nEnd and name them, so they are repaired first.`, true);
+      if (cheap.length > 0) return reply(`Nothing was drawn yet, because the film has faults that show without it:\n${cheap.slice(0, 20).map(({ where, message }) => `- ${where}: ${message}`).join("\n")}\n${work.solo ? "Repair them first before running the full check." : "End and name them, so they are repaired first."}`, true);
       const result = await team.check(id, format);
       if (typeof result === "string") return reply(result, true);
       const { check, sheet, measured, earlier, left } = result;
@@ -217,10 +229,11 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
     },
     ({ faults, earlier, format }) => {
       const { check, same } = team.looked(id, { faults, earlier }, format);
-      if (!check && format && faults.length > 0) return reply("Noted for the next check. This was no check of the film. End and name each fault with its second and the job that should repair it.");
+      const fixStep = work.solo ? "Repair each fault and check again." : "End and name each fault with its second and the job that should repair it.";
+      if (!check && format && faults.length > 0) return reply(`Noted for the next check. This was no check of the film. ${fixStep}`);
       if (!check) return reply("There is no check of the film as it is now. Call aideos_check_film first, or say the format when you only looked at a few moments.", true);
-      if (same.length > 0) return reply(`Fault ${same.join(" and ")} cannot be gone: the film is the same as when it was seen. The check did not pass. Look at that second again and answer "still there", or end and name it; if it is no fault, only the owner can leave it.`, true);
-      return reply(check.passed ? "Noted: the film passes the check." : `Noted. ${check.faults.length} ${check.faults.length === 1 ? "fault is" : "faults are"} open. End and name each with its second and the job that should repair it.`);
+      if (same.length > 0) return reply(`Fault ${same.join(" and ")} cannot be gone: the film is the same as when it was seen. The check did not pass. Look at that second again and answer "still there", or ${work.solo ? "repair it" : "end and name it"}; if it is no fault, only the owner can leave it.`, true);
+      return reply(check.passed ? "Noted: the film passes the check." : `Noted. ${check.faults.length} ${check.faults.length === 1 ? "fault is" : "faults are"} open. ${work.solo ? "Repair each fault and check again." : "End and name each with its second and the job that should repair it."}`);
     },
   );
   server.registerTool(
