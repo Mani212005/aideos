@@ -11,6 +11,7 @@ import { FORMATS } from "../formats";
 import { HudSafeOverlay } from "../components/cinema/HudSafeOverlay";
 import { Button, cn, Skeleton } from "../components/ui";
 import type { PreviewController } from "./previewController";
+import { previewNotice } from "./previewNotice";
 import {
   fetchExactFrame,
   fetchPlaybackFrames,
@@ -58,6 +59,8 @@ export interface FilmPreviewCanvasProps {
   refreshKey?: string | number;
   /** Overlays Shorts / Reels platform HUD exclusion zones on top of the active preview frame. */
   showHudOverlay?: boolean;
+  /** True while a model is actively editing the film: keeps the last good picture and suppresses raw file-name errors. */
+  working?: boolean;
   /** Drawn over the picture, exactly as large as it. */
   overlay?: ReactNode;
   className?: string;
@@ -123,6 +126,7 @@ export function FilmPreviewCanvas({
   clickToPlay = false,
   refreshKey,
   showHudOverlay = false,
+  working = false,
   overlay,
   className,
 }: FilmPreviewCanvasProps) {
@@ -392,11 +396,12 @@ export function FilmPreviewCanvas({
   }, [clickToPlay, controller, live]);
 
   const status = session && !session.supported ? session : null;
-  // One sentence about a picture that is not the film as it is now, with the technical words kept for copying.
-  const fault = error ?? (live?.held ? { message: "The last change cannot be shown yet, so this is the picture from before it.", details: live.held } : null);
+  // One sentence about a picture that is not the film as it is now; hides raw file-name errors while a model works.
+  const notice = previewNotice({ error, held: live?.held, working });
+  const fault = notice && notice.kind !== "updating" ? notice : null;
   const durationFrames = live?.durationFrames ?? 0;
   // What the preview is doing, for anything that must wait until the picture matches the film (journeys, the caption object).
-  const previewState = status ? "unsupported" : error ? "error" : staging || !live ? "staging" : exactShown?.session === live.session && exactShown.frame === controller.getCurrentFrame() ? "ready" : "drawing";
+  const previewState = status ? "unsupported" : error && !working ? "error" : staging || !live ? "staging" : exactShown?.session === live.session && exactShown.frame === controller.getCurrentFrame() ? "ready" : "drawing";
   const fps = live?.fps ?? film.fps ?? 30;
 
   return (
@@ -450,6 +455,12 @@ export function FilmPreviewCanvas({
               </ul>
             )}
           </div>
+        </div>
+      ) : null}
+
+      {notice?.kind === "updating" && !status ? (
+        <div role="status" className="pointer-events-none absolute left-2 top-2 rounded bg-matte/85 px-2.5 py-1 font-sans text-xs text-matte-text">
+          {notice.message}
         </div>
       ) : null}
 

@@ -106,7 +106,11 @@ export function settleFilm(
   options?: { resumeSlug?: string; manifestFps?: number | readonly number[] },
 ): { controls: ProductionControls | undefined; notes: string[] } {
   if (!answers) return { controls: wanted, notes: [] };
-  const asked: ProductionControls | undefined = answers.ground === "plain" ? { ...wanted, background: "plain" } : wanted;
+  const noMusic = /^(?:none|no music)$/i.test(answers.music.trim());
+  const asked: ProductionControls | undefined =
+    answers.ground === "plain" || (noMusic && wanted?.music === undefined)
+      ? { ...wanted, ...(answers.ground === "plain" ? { background: "plain" as const } : {}), ...(noMusic && wanted?.music === undefined ? { music: "off" as const } : {}) }
+      : wanted;
   const profile = answers.channel === NO_CHANNEL ? null : loadChannelProfile(answers.channel);
   const { settings, from } = ruleSettings(profile ? channelRules(profile) : {});
   const notes = RULE_SETTINGS

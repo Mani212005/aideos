@@ -480,3 +480,19 @@ test("the chat takes painted pictures only from its run's folder, and no video c
   assert.equal((await add(run)).isError, undefined);
   assert.ok(readFilm(id));
 });
+
+test("aideos_design_build fills default music and sound effects on a new Studio film that has no defaultScore yet", async (t) => {
+  const { film, pkg, use, write, build, designWith, stored } = await rebuildDesk(t);
+  // Start undesigned with no prior build record or soundtrack, matching a brand-new film created in Studio.
+  fs.rmSync(path.join(pkg, "design/base-film.json"), { force: true });
+  const { scene: _sc, design: _de, soundtrack: _s, music: _m, audio: _a, sfx: _sfx, ...withoutSound } = stored().film;
+  writeFilm(film, withoutSound, { owner: false, baseRev: stored().rev });
+  assert.equal(stored().film.soundtrack, undefined);
+
+  const message = await use(write("design/design.json", designWith(closer)), build);
+  assert.match(message.answer ?? "", /PASS/);
+  const after = stored().film;
+  assert.ok(after.soundtrack?.defaultScore, "new Studio film must receive defaultScore on aideos_design_build");
+  assert.ok((after.soundtrack?.sections.length ?? 0) > 0, "new Studio film must receive default music");
+  assert.ok((after.soundtrack?.sfx.length ?? 0) > 0, "new Studio film must receive default sound effects");
+});

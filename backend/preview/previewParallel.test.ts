@@ -23,6 +23,7 @@ import { nativeSceneFilm, PROBE_SVG } from "../testSupport/nativeSceneFilm";
 import { extractAudioPeaksAsync } from "../timeline/waveform";
 import { createPreviewEngine } from "./previewEngine";
 import { PreviewWorkerRefusal, type PreviewWorker, type WorkerReply } from "./previewWorker";
+import { previewNotice } from "../../editor/src/preview/previewNotice";
 
 // A small valid Film for preview engine tests: the fixture film under the given id.
 const sampleFilm = (id: string): Film => ({ ...loadFixtureFilm("fixture-canvas-a"), id });
@@ -177,13 +178,20 @@ test("a file of the film that was missing is played as soon as it is back", asyn
   const videos = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-preview-back-"));
   const was = process.env.AIDEOS_VIDEOS_DIR;
   process.env.AIDEOS_VIDEOS_DIR = videos;
+  const art = path.join(videos, "back-film", "prop.svg");
   const voice = path.join(videos, "back-film", "voiceover.wav");
   const worker: PreviewWorker = {
     request: async () => ({ header: { ok: true, fps: 30, durationFrames: 120, formats: { long: [1920, 1080], reel: null } }, body: Buffer.alloc(0) }),
     close: () => undefined,
   };
   // Like the real one, looks for the file in the videos folder and, when it is not there, in the project.
-  const emit = () => mockEmitResult(fs.existsSync(voice) ? voice : path.resolve("videos/back-film/voiceover.wav"));
+  const emit = (): EmitResult => {
+    const base = mockEmitResult(fs.existsSync(voice) ? voice : path.resolve("videos/back-film/voiceover.wav"));
+    return {
+      ...base,
+      files: [...base.files, { path: "stage/prop.svg", from: fs.existsSync(art) ? art : path.resolve("videos/back-film/prop.svg") }],
+    };
+  };
   const engine = createPreviewEngine({ binary: makeExecutableScript(videos, "fake-render", "exit 0"), worker, emit });
   t.after(() => {
     engine.close();
@@ -191,9 +199,18 @@ test("a file of the film that was missing is played as soon as it is back", asyn
     else process.env.AIDEOS_VIDEOS_DIR = was;
     fs.rmSync(videos, { recursive: true, force: true });
   });
+  // Missing visual artwork refuses preview until the file is back.
   await assert.rejects(engine.openSession(sampleFilm("back-film"), "long"), /does not exist/);
+  fs.mkdirSync(path.dirname(art), { recursive: true });
+  fs.writeFileSync(art, PROBE_SVG);
+  // Missing audio does not block the picture; when voiceover appears, audio starts automatically without restart.
+  const pictureOnly = await engine.openSession(sampleFilm("back-film"), "long");
+  assert.equal(pictureOnly.supported, true);
+  assert.equal(pictureOnly.audio, null);
   writeSineWav(voice, 1);
-  assert.equal((await engine.openSession(sampleFilm("back-film"), "long")).supported, true);
+  const withSound = await engine.openSession(sampleFilm("back-film"), "long");
+  assert.equal(withSound.supported, true);
+  assert.ok(withSound.audio);
 });
 
 test("extractAudioPeaksAsync reads a 12 s tone without blocking the event loop", async () => {
@@ -465,4 +482,88 @@ test("previewEngine: a change that cannot be drawn keeps the last picture and sa
     else process.env.AIDEOS_VIDEOS_DIR = prevVideosDir;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("previewEngine: a missing sound file does not take the picture away, and plays once the sound file appears", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-preview-missing-sfx-"));
+  const prevVideosDir = process.env.AIDEOS_VIDEOS_DIR;
+  process.env.AIDEOS_VIDEOS_DIR = tmpDir;
+  const voicePath = path.join(tmpDir, "sfx-film", "voiceover.wav");
+  const missingSfxPath = path.join(tmpDir, "sfx-film", "paper-slide.wav");
+  writeSineWav(voicePath, 1);
+
+  const loadedIrs: Array<{ assets: Array<{ id: string; kind: string; path: string }>; audio: Array<{ asset: string }> }> = [];
+  const engine = createPreviewEngine({
+    binary: makeExecutableScript(tmpDir, "fake-render", "exit 0"),
+    worker: {
+      request: async (message) => {
+        if (message.op === "load" && typeof message.ir === "string") {
+          loadedIrs.push(JSON.parse(fs.readFileSync(message.ir, "utf8")));
+        }
+        return { header: { formats: { long: [1920, 1080] }, fps: 30, durationFrames: 120 }, body: Buffer.alloc(0) };
+      },
+      close() {},
+    },
+    emit: () => ({
+      ir: {
+        schema: "aideos.render-ir/1",
+        film: { id: "sfx-film", fps: 30, durationFrames: 120 },
+        formats: { long: { width: 1920, height: 1080 } },
+        assets: [
+          { id: "voiceover", kind: "audio", path: "audio/voiceover.wav" },
+          { id: "sfx-0", kind: "audio", path: "audio/sfx-0.wav" },
+        ],
+        audio: [
+          { asset: "voiceover", startFrame: 0, durationFrames: 120, gain: 1 },
+          { asset: "sfx-0", startFrame: 15, durationFrames: 30, gain: 0.7 },
+        ],
+        stage: [],
+      } as unknown as EmitResult["ir"],
+      files: [
+        { path: "audio/voiceover.wav", from: voicePath },
+        { path: "audio/sfx-0.wav", from: missingSfxPath },
+      ],
+    }),
+  });
+  try {
+    // Missing paper-slide.wav must NOT throw or blank the picture; voiceover still stays in audio.
+    const first = await engine.openSession(sampleFilm("sfx-film"), "long");
+    assert.equal(first.supported, true);
+    assert.equal(first.held, undefined);
+    assert.ok(first.audio, "existing voiceover audio stays active");
+    assert.equal(loadedIrs.length, 1);
+    assert.deepEqual(loadedIrs[0].assets.map((a) => a.id), ["voiceover"]);
+    assert.deepEqual(loadedIrs[0].audio.map((c) => c.asset), ["voiceover"]);
+
+    // As soon as paper-slide.wav exists on disk, a reopen includes it with a new audio key.
+    writeSineWav(missingSfxPath, 0.5);
+    const second = await engine.openSession(sampleFilm("sfx-film"), "long");
+    assert.equal(second.supported, true);
+    assert.notEqual(second.audio, first.audio);
+    assert.equal(loadedIrs.length, 2);
+    assert.deepEqual(loadedIrs[1].assets.map((a) => a.id), ["voiceover", "sfx-0"]);
+  } finally {
+    engine.close();
+    if (prevVideosDir === undefined) delete process.env.AIDEOS_VIDEOS_DIR;
+    else process.env.AIDEOS_VIDEOS_DIR = prevVideosDir;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("previewNotice: hides raw file-name errors while a model is working and surfaces them honestly when idle", () => {
+  const fileError = { message: "A file of the film does not exist: paper-slide.wav", details: "Opening the preview failed (HTTP 400)" };
+  const whileWorking = previewNotice({ error: fileError, working: true });
+  assert.deepEqual(whileWorking, { kind: "updating", message: "Updating the picture..." });
+  assert.doesNotMatch(whileWorking!.message, /paper-slide\.wav|does not exist/i);
+
+  const heldWhileWorking = previewNotice({ error: null, held: "A file of the film does not exist: scene-01.svg", working: true });
+  assert.deepEqual(heldWhileWorking, { kind: "updating", message: "Updating the picture..." });
+
+  const whenIdle = previewNotice({ error: fileError, working: false });
+  assert.equal(whenIdle?.kind, "error");
+  assert.equal(whenIdle?.message, fileError.message);
+
+  const heldWhenIdle = previewNotice({ error: null, held: "bad svg", working: false });
+  assert.equal(heldWhenIdle?.kind, "held");
+  assert.equal(heldWhenIdle?.details, "bad svg");
 });

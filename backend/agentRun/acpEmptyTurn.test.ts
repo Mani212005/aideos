@@ -173,4 +173,121 @@ describe("ACP empty turn after refusal", () => {
     assert.match(withSess.prompts[1], /shell is not available/i);
     assert.equal(withSess.state, "failed");
   });
+
+  it("resumes Antigravity sessions via session/resume when the server advertises resume, and emits no session id when it does not", async () => {
+    await withTempDir(async (dir) => {
+      const logFile = path.join(dir, "methods.json");
+      const writeResumeStandIn = (advertiseResume: boolean) => {
+        fs.writeFileSync(
+          path.join(dir, "agy"),
+          `#!/usr/bin/env node
+const fs = require("node:fs");
+const rl = require("node:readline").createInterface({ input: process.stdin });
+const logPath = ${JSON.stringify(logFile)};
+const record = (entry) => {
+  const cur = fs.existsSync(logPath) ? JSON.parse(fs.readFileSync(logPath, "utf8")) : [];
+  cur.push(entry);
+  fs.writeFileSync(logPath, JSON.stringify(cur));
+};
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    console.log(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentInfo: { name: "agy", version: "1.6.7" },
+        agentCapabilities: {
+          mcpCapabilities: { http: true },
+          ${advertiseResume ? "sessionCapabilities: { resume: {} }," : ""}
+        },
+      },
+    }));
+  } else if (msg.method === "session/new") {
+    record({ method: "session/new" });
+    console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "agy-sess-77" } }));
+  } else if (msg.method === "session/resume") {
+    record({ method: "session/resume", sessionId: msg.params.sessionId });
+    console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }));
+  } else if (msg.method === "session/prompt") {
+    record({ method: "session/prompt", sessionId: msg.params.sessionId });
+    console.log(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } } } }));
+    console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } }));
+  }
+});
+`,
+          { mode: 0o755 },
+        );
+      };
+
+      // 1. Server advertises resume -> turn 1 emits session id, turn 2 calls session/resume with the same id.
+      writeResumeStandIn(true);
+      const events1: RunEvent[] = [];
+      const turn1 = await acpDriver.run(
+        {
+          agent: "agy",
+          prompt: "Turn 1",
+          mcpUrl: "http://127.0.0.1:1/api/mcp",
+          scratch: dir,
+          env: { PATH: `${dir}:${process.env.PATH}` },
+          conversation: {},
+          timeoutMs: 5000,
+          killGraceMs: 500,
+          cancelWaitMs: 500,
+          idleTimeoutMs: 5000,
+        },
+        (e) => events1.push(e),
+        new AbortController().signal,
+      );
+      assert.equal(turn1.ok, true);
+      const sessEv = events1.find((e): e is Extract<RunEvent, { type: "session" }> => e.type === "session");
+      assert.equal(sessEv?.id, "agy-sess-77");
+
+      const turn2 = await acpDriver.run(
+        {
+          agent: "agy",
+          prompt: "Turn 2",
+          mcpUrl: "http://127.0.0.1:1/api/mcp",
+          scratch: dir,
+          env: { PATH: `${dir}:${process.env.PATH}` },
+          conversation: { session: sessEv!.id },
+          timeoutMs: 5000,
+          killGraceMs: 500,
+          cancelWaitMs: 500,
+          idleTimeoutMs: 5000,
+        },
+        () => {},
+        new AbortController().signal,
+      );
+      assert.equal(turn2.ok, true);
+      const calls = JSON.parse(fs.readFileSync(logFile, "utf8")) as Array<{ method: string; sessionId?: string }>;
+      assert.deepEqual(
+        calls.map((c) => `${c.method}:${c.sessionId ?? ""}`),
+        ["session/new:", "session/prompt:agy-sess-77", "session/resume:agy-sess-77", "session/prompt:agy-sess-77"],
+      );
+
+      // 2. Older server that does not advertise resume -> emits no session id so callers do not fail trying to resume.
+      writeResumeStandIn(false);
+      const eventsOld: RunEvent[] = [];
+      const oldTurn = await acpDriver.run(
+        {
+          agent: "agy",
+          prompt: "Old server",
+          mcpUrl: "http://127.0.0.1:1/api/mcp",
+          scratch: dir,
+          env: { PATH: `${dir}:${process.env.PATH}` },
+          conversation: {},
+          timeoutMs: 5000,
+          killGraceMs: 500,
+          cancelWaitMs: 500,
+          idleTimeoutMs: 5000,
+        },
+        (e) => eventsOld.push(e),
+        new AbortController().signal,
+      );
+      assert.equal(oldTurn.ok, true);
+      assert.equal(eventsOld.some((e) => e.type === "session"), false);
+    });
+  });
 });

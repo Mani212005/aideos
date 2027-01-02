@@ -65,6 +65,8 @@ test("a plain ground is the owner's word when he says so about the film or in it
   assert.equal(settleFilm(answers("letters"), undefined).controls?.background, "plain");
   assert.equal(settleFilm({ ...answers("none"), ground: "plain" }, undefined).controls?.background, "plain");
   assert.equal(settleFilm({ ...answers("none"), ground: "any" }, undefined).controls?.background, undefined);
+  assert.equal(settleFilm({ ...answers("none"), music: "none" }, undefined).controls?.music, "off");
+  assert.equal(settleFilm({ ...answers("none"), music: "warm acoustic" }, undefined).controls?.music, undefined);
 });
 
 test("a film started before keeps its settings, also when its owner answers the questions later", () => {

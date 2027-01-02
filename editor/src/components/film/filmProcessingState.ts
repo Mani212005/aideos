@@ -230,7 +230,7 @@ function mapJobStep(
         detail: work.check.faults.length ? `${work.check.faults.length} found` : "Needs a look",
       };
     }
-    return { id, label, state: "done", detail: work.change?.title ?? (id === "review" ? "Checked" : "Done") };
+    return { id, label, state: "done", detail: id === "review" ? "Checked" : "Done" };
   }
   if (work.state === "failed") {
     return { id, label, state: "failed", detail: firstLine(work.result) || "Did not finish" };
@@ -311,15 +311,19 @@ export function buildProcessingSteps(input: {
     const soloPercent = solo.check?.state === "running" && typeof solo.check.percent === "number" ? solo.check.percent : undefined;
     const checkingNow = solo.check?.state === "running" || /check|stills/.test(nowText);
     const movingNow = !checkingNow && /timeline|move|flow/.test(nowText);
-    const soloChecked = solo.check?.state === "done" ? solo.check.passed : solo.checked === true;
+    const soloChecked = solo.check?.state === "done" && solo.check.passed === true;
 
     let picturesStep: ProcessingStep;
     let flowStep: ProcessingStep;
     let reviewStep: ProcessingStep;
 
     if (wishDone) {
-      picturesStep = { id: "pictures", label: "Pictures", state: "done", detail: solo.change?.title ?? "Done" };
-      flowStep = { id: "flow", label: "Movement", state: "done", detail: "Done" };
+      picturesStep = filmHasDesign
+        ? { id: "pictures", label: "Pictures", state: "done", detail: "Done" }
+        : { id: "pictures", label: "Pictures", state: "pending", detail: "Not run" };
+      flowStep = filmHasDesign
+        ? { id: "flow", label: "Movement", state: "done", detail: "Done" }
+        : { id: "flow", label: "Movement", state: "pending", detail: "Not run" };
       reviewStep = solo.check?.state === "done" && !solo.check.passed
         ? { id: "review", label: "Check", state: "needs_you", detail: solo.check.faults.length ? `${solo.check.faults.length} found` : "Needs a look" }
         : soloChecked
@@ -502,21 +506,29 @@ export function deriveFilmScreen(input: FilmProcessingInput): FilmScreenState {
     const reviewPassed = Boolean(
       reviewWork &&
       (readyWish.lead.solo
-        ? (reviewWork.check?.state === "done" ? reviewWork.check.passed : reviewWork.checked === true)
+        ? (reviewWork.check?.state === "done" && reviewWork.check.passed === true)
         : reviewWork.state === "done" && reviewWork.check?.passed !== false),
     );
-    const checked = !incomplete && reviewPassed;
     const steps = buildProcessingSteps({ activeFilm, formatReady, linesToRecordCount, wish: readyWish });
+    const unbuiltSteps = steps.filter((s) => (s.id === "pictures" || s.id === "flow") && s.state !== "done");
+    const unbuiltNames = unbuiltSteps.map((s) => s.label).join(" and ");
+    const checked = !incomplete && unbuiltSteps.length === 0 && reviewPassed;
     const headline = incomplete
       ? "Part of your film did not finish"
-      : checked
-        ? "Your film is ready"
-        : "Your film is built, not checked yet";
+      : unbuiltSteps.length === 2
+        ? "Your film is not built yet"
+        : unbuiltSteps.length === 1
+          ? "Part of your film is not built yet"
+          : checked
+            ? "Your film is ready"
+            : "Your film is built, not checked yet";
     const detail = incomplete
       ? `${incomplete} did not finish. You can watch what is ready, continue making it, or export.`
-      : checked
-        ? "Checked and ready. Watch your film or export it when you are happy with it."
-        : "The scenes are built, but the final check has not passed yet. Run the check, watch your film, or export.";
+      : unbuiltSteps.length > 0
+        ? `${unbuiltNames} ${unbuiltSteps.length === 1 ? "has" : "have"} not run yet. Continue making your film, or watch the rough draft.`
+        : checked
+          ? "Checked and ready. Watch your film or export it when you are happy with it."
+          : "The scenes are built, but the final check has not passed yet. Run the check, watch your film, or export.";
     return {
       mode: "processing",
       view: {

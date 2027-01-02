@@ -35,3 +35,23 @@ test("the same film and library always give the same score", () => {
   const first = scoreDefaultSoundtrack(silentFilm(), "long", library).soundtrack!.sections;
   assert.deepEqual(scoreDefaultSoundtrack(silentFilm(), "long", library).soundtrack!.sections, first);
 });
+
+test("a short multi-chapter wide film whose chapters are shorter than the 3 s crossfade falls back to one continuous track", () => {
+  const library = measuredLibrary();
+  const base = silentFilm();
+  const shortWide = {
+    ...base,
+    id: "short-wide-3ch",
+    voiceover: base.voiceover ? { ...base.voiceover, durationSec: 15 } : undefined,
+    chapters: ["Lift", "Drag", "Balance"],
+    shots: [
+      { ...base.shots[0], id: "s1", ch: "Lift", dur: 2.5 },
+      { ...base.shots[0], id: "s2", ch: "Drag", dur: 5 },
+      { ...base.shots[0], id: "s3", ch: "Balance", dur: 7.5 },
+    ],
+  };
+  const sections = scoreDefaultSoundtrack(shortWide, "long", library).soundtrack!.sections;
+  assert.equal(sections.length, 1, "falls back to one continuous track when chapters are shorter than the crossfade");
+  assert.equal(sections[0].role, "hook");
+  assert.equal(sections[0].from, 0);
+});

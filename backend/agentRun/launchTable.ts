@@ -52,6 +52,7 @@ const ACP_LAUNCH: Partial<Record<RunAgent, AcpLaunch>> = {
     authMethodId: "oauth-personal",
     isolatedGeminiDir: true,
     sessionMode: "default",
+    resumesSession: true,
     // "\u26a0 Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 8m57s."
     quotaNotice: /^\u26a0\ufe0f?\s*Individual quota reached\./,
   },
