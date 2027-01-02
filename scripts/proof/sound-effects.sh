@@ -1,76 +1,68 @@
 #!/usr/bin/env bash
-# File Description: Record a continuous Studio walkthrough of sound effects: picking a real recorded foley effect, auditioning it, placing it at a moment, moving it, setting its volume, removing it, and undoing.
-# Inputs and outputs: Isolated sfx-demo fixture and local audio cache in AIDEOS_VIDEOS_DIR -> visible Studio walkthrough on Xvfb display captured by record.sh.
-# Used by: .github/workflows/record-proof.yml before publishing the sound-effects PR.
+# File Description: Record a continuous Studio walkthrough of real Mixkit sound effects: fetching real library recordings from their true Mixkit URLs, auditioning, placing, moving, setting volume, removing, undoing, and measuring the real aideos-encode production mix at each effect's moment.
+# Stand-in: voiceover spoken by macOS say (real Mixkit sound effects fetched from their true URLs)
+# Inputs and outputs: Isolated sfx-demo fixture in AIDEOS_VIDEOS_DIR -> continuous Studio walkthrough and live native mix measurement captured on Chrome CDP.
+# Used by: scripts/proof/record-mac.mjs before publishing PR #1169.
 set -euo pipefail
 
-PORT=4178
+PORT="${PROOF_STUDIO_PORT:-4178}"
+CDP_PORT="${PROOF_CDP_PORT:-9222}"
+CHROME_BIN="${PROOF_CHROME_BIN:-$(command -v google-chrome || command -v chromium || command -v chromium-browser || echo '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')}"
 FILM_ID="sfx-demo"
 FILM_DIR="$AIDEOS_VIDEOS_DIR/$FILM_ID"
-CACHE_DIR="$AIDEOS_VIDEOS_DIR/.audio-library"
-LIB_OVERRIDE="$RUNNER_TEMP/sfx-library.json"
 SERVER_LOG="$RUNNER_TEMP/vite-sfx-proof.log"
 CHROME_PROFILE="$RUNNER_TEMP/chrome-sfx-proof"
 SERVER_PID=""
 CHROME_PID=""
 
 cleanup() {
-  [[ -n "$CHROME_PID" ]] && kill "$CHROME_PID" 2>/dev/null || true
-  [[ -n "$SERVER_PID" ]] && kill "$SERVER_PID" 2>/dev/null || true
+  if [[ -n "$CHROME_PID" ]]; then
+    pkill -P "$CHROME_PID" 2>/dev/null || true
+    kill "$CHROME_PID" 2>/dev/null || true
+  fi
+  if [[ -n "$SERVER_PID" ]]; then
+    pkill -P "$SERVER_PID" 2>/dev/null || true
+    kill "$SERVER_PID" 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT
 
 cp -R "$AIDEOS_VIDEOS_DIR/hello-scene" "$FILM_DIR"
-mkdir -p "$CACHE_DIR" "$CHROME_PROFILE"
-ffmpeg -loglevel error -y -f lavfi -i anullsrc=r=44100:cl=mono -t 10 -c:a pcm_s16le "$FILM_DIR/voiceover.wav"
+mkdir -p "$CHROME_PROFILE"
 
-node - "$FILM_DIR" "$FILM_ID" "$CACHE_DIR" "$LIB_OVERRIDE" <<'NODE'
+# Spoken voiceover (macOS say; real Mixkit foley recordings are fetched untouched from src/dl/audio/library.json).
+if command -v say >/dev/null 2>&1; then
+  say -r 165 -o "$RUNNER_TEMP/voiceover.aiff" \
+    "A tiny scene film: one persistent stage. Each beat transforms what is already there. Your videos live in the videos folder, outside git."
+  ffmpeg -loglevel error -y -i "$RUNNER_TEMP/voiceover.aiff" -ar 48000 -ac 1 -c:a pcm_s16le "$FILM_DIR/voiceover.wav"
+  rm -f "$RUNNER_TEMP/voiceover.aiff"
+else
+  echo "macOS say is required to record the spoken voiceover without synthesized tones." >&2
+  exit 1
+fi
+
+VO_DUR=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$FILM_DIR/voiceover.wav")
+FILM_DIR="$FILM_DIR" FILM_ID="$FILM_ID" VO_DUR="$VO_DUR" node <<'NODE'
 const fs = require("node:fs");
 const path = require("node:path");
-const crypto = require("node:crypto");
-const { execFileSync } = require("node:child_process");
 
-const [, , filmDir, filmId, cacheDir, libOverride] = process.argv;
+const filmDir = process.env.FILM_DIR;
+const filmId = process.env.FILM_ID;
+const voDur = Math.max(8, Number(process.env.VO_DUR) || 10);
 const filmPath = path.join(filmDir, "film.json");
 const rawText = fs.readFileSync(filmPath, "utf8").replaceAll("examples/hello-scene/", `videos/${filmId}/`);
 const film = JSON.parse(rawText);
 film.id = filmId;
 film.title = "Sound Effects Walkthrough";
-film.voiceover = { src: `videos/${filmId}/voiceover.wav`, durationSec: 10 };
+film.voiceover = { src: `videos/${filmId}/voiceover.wav`, durationSec: Number(voDur.toFixed(2)) };
 delete film.soundtrack;
 fs.writeFileSync(filmPath, JSON.stringify(film, null, 2));
-
-const committed = JSON.parse(fs.readFileSync(path.join(process.cwd(), "src/dl/audio/library.json"), "utf8"));
-const items = committed.items.map((item, idx) => {
-  if (item.kind === "sfx" && item.foley === true && item.licence.attribution === null) {
-    const wavPath = path.join(cacheDir, `${item.id}.wav`);
-    const dur = Math.min(0.8, Math.max(0.25, item.durationSec || 0.4));
-    const hz = 420 + (idx % 7) * 90;
-    execFileSync("ffmpeg", [
-      "-loglevel", "error", "-y",
-      "-f", "lavfi", "-i", `sine=frequency=${hz}:duration=${dur}:sample_rate=44100`,
-      "-af", "volume=-14dB,afade=t=out:st=0.05:d=0.2",
-      "-c:a", "pcm_s16le", wavPath,
-    ]);
-    const buf = fs.readFileSync(wavPath);
-    return {
-      ...item,
-      url: `https://example.com/proof/${item.id}.wav`,
-      archivePath: undefined,
-      sha256: crypto.createHash("sha256").update(buf).digest("hex"),
-      bytes: buf.length,
-      durationSec: dur,
-    };
-  }
-  return item;
-});
-fs.writeFileSync(libOverride, JSON.stringify({ ...committed, items }, null, 2));
 NODE
 
+# Run Studio against the real committed src/dl/audio/library.json (no override, no fake URLs).
 (
   cd editor
-  AIDEOS_VIDEOS_DIR="$AIDEOS_VIDEOS_DIR" AIDEOS_AUDIO_LIBRARY="$LIB_OVERRIDE" \
-    ./node_modules/.bin/vite --port "$PORT" --strictPort --host 127.0.0.1
+  AIDEOS_VIDEOS_DIR="$AIDEOS_VIDEOS_DIR" ./node_modules/.bin/vite --port "$PORT" --strictPort --host 127.0.0.1
 ) >"$SERVER_LOG" 2>&1 &
 SERVER_PID=$!
 
@@ -81,10 +73,15 @@ for _ in $(seq 1 80); do
   sleep 0.15
 done
 
-CHROME_BIN=$(command -v google-chrome || command -v chromium || command -v chromium-browser)
+HEADLESS_FLAGS=()
+if [[ "${PROOF_MAC:-0}" == "1" ]]; then
+  HEADLESS_FLAGS=(--headless=new)
+fi
+
 "$CHROME_BIN" \
+  "${HEADLESS_FLAGS[@]}" \
   --test-type \
-  --remote-debugging-port=9222 \
+  --remote-debugging-port="$CDP_PORT" \
   --no-sandbox \
   --disable-gpu \
   --disable-dev-shm-usage \
@@ -92,62 +89,98 @@ CHROME_BIN=$(command -v google-chrome || command -v chromium || command -v chrom
   --disable-background-networking \
   --autoplay-policy=no-user-gesture-required \
   --mute-audio \
+  --use-mock-keychain \
+  --password-store=basic \
   --no-first-run \
   --no-default-browser-check \
   --user-data-dir="$CHROME_PROFILE" \
   --window-position=0,0 \
   --window-size=1280,720 \
-  --app="http://127.0.0.1:$PORT/?film=$FILM_ID#cut" \
+  "http://127.0.0.1:$PORT/?film=$FILM_ID#cut" \
   >/dev/null 2>&1 &
 CHROME_PID=$!
 
 for _ in $(seq 1 60); do
-  if curl -sf "http://127.0.0.1:9222/json/list" | grep -q "webSocketDebuggerUrl"; then
+  targets=$(curl -sf "http://127.0.0.1:$CDP_PORT/json/list" 2>/dev/null || true)
+  if [[ "$targets" == *"webSocketDebuggerUrl"* ]]; then
     break
   fi
   sleep 0.15
 done
 
-CHROME_WIN=$(timeout 5 xdotool search --sync --onlyvisible --class 'chrome|chromium' 2>/dev/null | tail -1 || true)
-if [[ -n "$CHROME_WIN" ]]; then
-  xdotool windowmove "$CHROME_WIN" 0 0 windowsize "$CHROME_WIN" 1280 720 windowactivate "$CHROME_WIN" 2>/dev/null || true
+if [[ "${PROOF_MAC:-0}" != "1" ]] && command -v xdotool >/dev/null 2>&1; then
+  CHROME_WIN=$(timeout 5 xdotool search --sync --onlyvisible --class 'chrome|chromium' 2>/dev/null | tail -1 || true)
+  if [[ -n "$CHROME_WIN" ]]; then
+    xdotool windowmove "$CHROME_WIN" 0 0 windowsize "$CHROME_WIN" 1280 720 windowactivate "$CHROME_WIN" 2>/dev/null || true
+  fi
 fi
 
-node - <<'NODE'
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+# Resolve a built native aideos-render / aideos-encode binary so the production mix is measured live.
+RENDER_BIN="${AIDEOS_RENDER_BIN:-}"
+if [[ -z "$RENDER_BIN" ]]; then
+  for cand in \
+    "$PWD/native/target/release/aideos-render" \
+    "$PWD/native/target/debug/aideos-render"; do
+    if [[ -f "$cand" && -x "$cand" ]]; then
+      RENDER_BIN="$cand"
+      break
+    fi
+  done
+fi
+
+cat <<'TS' > "$RUNNER_TEMP/run-sfx.ts"
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+
+const repoRoot = process.cwd();
+
+const cdpPort = process.env.CDP_PORT!;
+const filmId = process.env.FILM_ID!;
+const filmDir = process.env.FILM_DIR!;
+const videosDir = process.env.AIDEOS_VIDEOS_DIR!;
+const runnerTemp = process.env.RUNNER_TEMP!;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const proofWait = (...args: string[]) => {
+  if (process.env.PROOF_WAIT_FILE) execFileSync("proof-wait", args, { stdio: "inherit" });
+};
 
 async function connectCdp() {
   for (let i = 0; i < 60; i++) {
     try {
-      const pages = await (await fetch("http://127.0.0.1:9222/json/list")).json();
+      const pages = (await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json()) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
       const target = pages.find((p) => p.type === "page" && p.webSocketDebuggerUrl);
-      if (target) {
+      if (target?.webSocketDebuggerUrl) {
         const ws = new WebSocket(target.webSocketDebuggerUrl);
-        await new Promise((resolve, reject) => {
-          ws.addEventListener("open", resolve, { once: true });
+        await new Promise<void>((resolve, reject) => {
+          ws.addEventListener("open", () => resolve(), { once: true });
           ws.addEventListener("error", reject, { once: true });
         });
         let seq = 0;
-        const pending = new Map();
+        const pending = new Map<number, { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }>();
         ws.addEventListener("message", (ev) => {
-          const msg = JSON.parse(String(ev.data));
+          const msg = JSON.parse(String(ev.data)) as { id?: number; error?: { message?: string }; result?: Record<string, unknown> };
           if (msg.id && pending.has(msg.id)) {
-            const { resolve, reject } = pending.get(msg.id);
+            const p = pending.get(msg.id)!;
             pending.delete(msg.id);
-            if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error)));
-            else resolve(msg.result);
+            if (msg.error) p.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+            else p.resolve(msg.result ?? {});
           }
         });
-        const send = (method, params = {}) =>
-          new Promise((resolve, reject) => {
+        const send = (method: string, params: Record<string, unknown> = {}) =>
+          new Promise<Record<string, unknown>>((resolve, reject) => {
             const id = ++seq;
             pending.set(id, { resolve, reject });
             ws.send(JSON.stringify({ id, method, params }));
           });
-        const evalJs = async (expression) => {
-          const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+        const evalJs = async <T = unknown>(expression: string): Promise<T> => {
+          const r = (await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })) as {
+            exceptionDetails?: { text?: string };
+            result?: { value?: T };
+          };
           if (r.exceptionDetails) throw new Error(r.exceptionDetails.text || "JS evaluation failed");
-          return r.result ? r.result.value : undefined;
+          return r.result?.value as T;
         };
         return { ws, send, evalJs };
       }
@@ -159,17 +192,21 @@ async function connectCdp() {
   throw new Error("Chrome CDP page target did not appear");
 }
 
-async function waitForExpr(evalJs, expr, label, timeoutMs = 15000) {
+async function waitForExpr(evalJs: <T>(expr: string) => Promise<T>, expr: string, label: string, timeoutMs = 30000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
-    if (await evalJs(expr)) return;
-    await wait(120);
+    if (await evalJs<boolean>(expr)) return;
+    await wait(150);
   }
   throw new Error(`Timed out waiting for ${label}`);
 }
 
-async function clickEl(send, evalJs, findExpr) {
-  const info = await evalJs(`(() => {
+async function clickEl(
+  send: (method: string, params?: Record<string, unknown>) => Promise<Record<string, unknown>>,
+  evalJs: <T>(expr: string) => Promise<T>,
+  findExpr: string,
+) {
+  const info = await evalJs<{ x: number; y: number; w: number; h: number } | null>(`(() => {
     const el = ${findExpr};
     if (!el) return null;
     el.scrollIntoView({ block: "center", inline: "center" });
@@ -182,10 +219,31 @@ async function clickEl(send, evalJs, findExpr) {
   await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: info.x, y: info.y, button: "left", clickCount: 1 });
 }
 
+function sha256File(filePath: string): string {
+  return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
+}
+
+function maxDb(values: number[], fromSec: number, toSec: number, windowSec = 0.2): number {
+  const i0 = Math.max(0, Math.floor(fromSec / windowSec));
+  const i1 = Math.min(values.length, Math.ceil(toSec / windowSec));
+  let best = -Infinity;
+  for (let i = i0; i < i1; i++) {
+    if (values[i] > best) best = values[i];
+  }
+  return best;
+}
+
+function fmtDb(v: number): string {
+  return Number.isFinite(v) ? `${v.toFixed(1)} dB` : "-inf dB (silent)";
+}
+
 (async () => {
+  const { filmSchema } = await import(path.join(repoRoot, "src/dl/schema.ts"));
+  const { levels, mixFilmAudioNatively, mixStemNatively } = await import(path.join(repoRoot, "backend/review/music.ts"));
   const { ws, send, evalJs } = await connectCdp();
   try {
-    await waitForExpr(evalJs, `Boolean(document.querySelector('[data-film-host]'))`, "Studio film stage", 20000);
+    await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+    await waitForExpr(evalJs, `Boolean(document.querySelector('[data-film-host]'))`, "Studio film stage", 25000);
     await wait(1200);
 
     // 1. Open Mix panel via Music row menu.
@@ -195,23 +253,25 @@ async function clickEl(send, evalJs, findExpr) {
     await waitForExpr(evalJs, `Boolean(document.querySelector('aside[aria-label="Soundtrack mix"]'))`, "Mix panel");
     await wait(1000);
 
-    // 2. Open real-recordings sound effects picker, set 3.00s, audition Air woosh, and place it.
+    // 2. Open real-recordings sound effects picker, set 3.00s, audition Air woosh (real Mixkit fetch), and place it.
     await clickEl(send, evalJs, `Array.from(document.querySelectorAll('aside[aria-label="Soundtrack mix"] button')).find((b) => b.textContent?.includes('Add effect'))`);
     await waitForExpr(evalJs, `Boolean(document.querySelector('[data-testid="sfx-library-picker"]'))`, "SFX picker");
-    await wait(900);
+    await wait(800);
     await evalJs(`(() => {
       const input = document.querySelector('#add-sfx-time');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
       setter.call(input, '3.00');
       input.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
+    // Audition triggers real fetch from https://assets.mixkit.co/active_storage/sfx/1489/1489.wav + SHA-256 verification.
     await clickEl(send, evalJs, `document.querySelector('button[aria-label="Preview Air woosh"]')`);
-    await wait(900);
+    await waitForExpr(evalJs, `!document.querySelector('button[aria-label="Preview Air woosh"]')?.disabled`, "Air woosh fetched", 30000);
+    await wait(1000);
     await clickEl(send, evalJs, `document.querySelector('[data-sfx-pick="whoosh-soft"]')`);
-    await waitForExpr(evalJs, `Boolean(document.querySelector('[data-testid="sfx-row-0"]'))`, "placed SFX row 0");
+    await waitForExpr(evalJs, `Boolean(document.querySelector('[data-testid="sfx-row-0"]'))`, "placed SFX row 0", 30000);
     await wait(1100);
 
-    // 3. Place a second real recording (Typewriter soft click) at 5.50s.
+    // 3. Place a second real Mixkit recording (Typewriter soft click) at 5.50s.
     await clickEl(send, evalJs, `Array.from(document.querySelectorAll('aside[aria-label="Soundtrack mix"] button')).find((b) => b.textContent?.includes('Add effect'))`);
     await waitForExpr(evalJs, `Boolean(document.querySelector('[data-testid="sfx-library-picker"]'))`, "SFX picker 2");
     await evalJs(`(() => {
@@ -222,7 +282,7 @@ async function clickEl(send, evalJs, findExpr) {
     })()`);
     await wait(500);
     await clickEl(send, evalJs, `document.querySelector('[data-sfx-pick="typewriter-click"]')`);
-    await waitForExpr(evalJs, `Boolean(document.querySelector('[data-testid="sfx-row-1"]'))`, "placed SFX row 1");
+    await waitForExpr(evalJs, `Boolean(document.querySelector('[data-testid="sfx-row-1"]'))`, "placed SFX row 1", 30000);
     await wait(1100);
 
     // 4. Move Air woosh from 3.00s to 2.25s with Enter.
@@ -247,20 +307,114 @@ async function clickEl(send, evalJs, findExpr) {
       slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
     })()`);
     await waitForExpr(evalJs, `document.querySelector('[data-testid="sfx-row-1"] output')?.textContent === '45%'`, "row 1 volume 45%");
-    await wait(1100);
+    await wait(1000);
 
     // 6. Remove Air woosh, then Undo ("Remove sound effect") to bring it back.
     await clickEl(send, evalJs, `document.querySelector('[data-testid="sfx-row-0"] button[aria-label^="Remove "]')`);
     await waitForExpr(evalJs, `!document.querySelector('[data-testid="sfx-row-1"]') && document.querySelector('[data-testid="sfx-row-0"]')?.textContent?.includes('Typewriter soft click')`, "removed row 0");
-    await wait(1100);
+    await wait(1000);
     await clickEl(send, evalJs, `document.querySelector('button[aria-label="Undo"]')`);
     await waitForExpr(evalJs, `document.body.innerText.includes('Undo "Remove sound effect"?')`, "undo confirmation dialog");
     await wait(600);
     await clickEl(send, evalJs, `Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) => b.textContent?.trim() === 'Undo')`);
     await waitForExpr(evalJs, `Boolean(document.querySelector('[data-testid="sfx-row-1"]')) && document.querySelector('#sfx-time-0')?.value === '2.25'`, "undo restored row 0");
-    await wait(1400);
+    await wait(1200);
+
+    // 7. Verify the real fetched Mixkit files on disk and measure the real aideos-encode production audio mix.
+    proofWait("start", "4");
+    const lib = JSON.parse(fs.readFileSync(path.join(process.cwd(), "src/dl/audio/library.json"), "utf8")) as {
+      items: Array<{ id: string; title: string; url: string; sha256: string; bytes: number }>;
+    };
+    const whooshItem = lib.items.find((i) => i.id === "whoosh-soft")!;
+    const clickItem = lib.items.find((i) => i.id === "typewriter-click")!;
+    const cacheDir = path.join(videosDir, ".audio-library");
+    const whooshPath = path.join(cacheDir, "whoosh-soft.wav");
+    const clickPath = path.join(cacheDir, "typewriter-click.wav");
+    const whooshSha = sha256File(whooshPath);
+    const clickSha = sha256File(clickPath);
+    if (whooshSha !== whooshItem.sha256) throw new Error(`whoosh-soft SHA mismatch: ${whooshSha} !== ${whooshItem.sha256}`);
+    if (clickSha !== clickItem.sha256) throw new Error(`typewriter-click SHA mismatch: ${clickSha} !== ${clickItem.sha256}`);
+
+    const savedFilm = filmSchema.parse(JSON.parse(fs.readFileSync(path.join(filmDir, "film.json"), "utf8")));
+    const mixWork = path.join(runnerTemp, "mix-measure");
+    fs.mkdirSync(mixWork, { recursive: true });
+    const effectsWav = path.join(mixWork, "effects.wav");
+    const fullMixWav = path.join(mixWork, "full-mix.wav");
+    await mixStemNatively(savedFilm, "long", "effects", effectsWav, mixWork);
+    await mixFilmAudioNatively(savedFilm, "long", fullMixWav, mixWork);
+
+    // Measure 200 ms windows (9600 samples at 48 kHz) of the real effects stem and full mix.
+    const sfxLevels = await levels(effectsWav, 9600);
+    const fullLevels = await levels(fullMixWav, 9600);
+    const quietBefore = maxDb(sfxLevels, 0.0, 1.8);
+    const atWhoosh = maxDb(sfxLevels, 2.2, 3.2);
+    const quietBetween = maxDb(sfxLevels, 4.6, 5.2);
+    const atClick = maxDb(sfxLevels, 5.4, 6.0);
+    const fullAtWhoosh = maxDb(fullLevels, 2.2, 3.2);
+    const fullAtClick = maxDb(fullLevels, 5.4, 6.0);
+    if (!(atWhoosh > -50)) throw new Error(`Expected audible Air woosh at 2.25s in production mix, got ${atWhoosh} dB`);
+    if (!(atClick > -55)) throw new Error(`Expected audible Typewriter soft click at 5.50s in production mix, got ${atClick} dB`);
+    if (quietBefore > -80) throw new Error(`Expected silent effects bus before 1.8s, got ${quietBefore} dB`);
+    proofWait("end");
+
+    console.log(
+      `Measured production mix (aideos-encode --mix-wav): effects bus quiet[0.0-1.8s]=${fmtDb(quietBefore)}, ` +
+      `whoosh-soft[2.25s]=${fmtDb(atWhoosh)} (full=${fmtDb(fullAtWhoosh)}), ` +
+      `quiet[4.6-5.2s]=${fmtDb(quietBetween)}, typewriter-click[5.50s @ 45%]=${fmtDb(atClick)} (full=${fmtDb(fullAtClick)})`,
+    );
+
+    const whooshPct = Math.round(((savedFilm.soundtrack?.sfx?.[0]?.volume ?? 0.75) as number) * 100);
+    const clickPct = Math.round(((savedFilm.soundtrack?.sfx?.[1]?.volume ?? 0.45) as number) * 100);
+    // 8. Show the verified Mixkit files + measured aideos-encode production mix right in the recorded tab (visible in the picture).
+    const summaryHtml = `<!doctype html><html><head><meta charset="utf-8"><style>
+      body{margin:0;background:#111318;color:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;padding:36px 48px;}
+      h1{margin:0 0 8px;font-size:24px;color:#fff;}
+      .sub{color:#9ca3af;font-size:14px;margin:0 0 24px;}
+      .grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;}
+      .card{background:#191d26;border:1px solid #2b3240;border-radius:10px;padding:18px 20px;}
+      h2{margin:0 0 12px;font-size:15px;color:#93c5fd;text-transform:uppercase;letter-spacing:.04em;}
+      table{width:100%;border-collapse:collapse;font-size:13px;}
+      td,th{padding:7px 8px;border-bottom:1px solid #262c38;text-align:left;vertical-align:top;}
+      th{color:#9ca3af;font-weight:500;}
+      code{font-family:Menlo,"SF Mono",monospace;font-size:12px;color:#e5e7eb;}
+      .ok{color:#4ade80;font-weight:600;}
+      .dim{color:#9ca3af;}
+    </style></head><body>
+      <h1>Production Audio Mix Verification (${filmId})</h1>
+      <p class="sub">Real Mixkit foley files fetched untouched from src/dl/audio/library.json and mixed through aideos-encode --mix-wav.</p>
+      <div class="grid">
+        <div class="card">
+          <h2>1. Real Library Files Fetched &amp; Verified</h2>
+          <table>
+            <tr><th>Effect</th><th>True Mixkit URL &amp; SHA-256</th></tr>
+            <tr>
+              <td><b>Air woosh</b><br><span class="dim">${whooshItem.bytes.toLocaleString()} bytes</span></td>
+              <td><code>${whooshItem.url}</code><br><span class="ok">SHA-256 match:</span> <code>${whooshSha.slice(0, 20)}...</code></td>
+            </tr>
+            <tr>
+              <td><b>Typewriter soft click</b><br><span class="dim">${clickItem.bytes.toLocaleString()} bytes</span></td>
+              <td><code>${clickItem.url}</code><br><span class="ok">SHA-256 match:</span> <code>${clickSha.slice(0, 20)}...</code></td>
+            </tr>
+          </table>
+        </div>
+        <div class="card">
+          <h2>2. Measured aideos-encode --mix-wav Output</h2>
+          <table>
+            <tr><th>Window</th><th>Effects stem RMS</th><th>Full mix RMS</th></tr>
+            <tr><td>0:00 - 0:01.8 (before)</td><td class="dim">${fmtDb(quietBefore)}</td><td class="dim">voice only</td></tr>
+            <tr><td><b>0:02.25 Air woosh (${whooshPct}%)</b></td><td class="ok">${fmtDb(atWhoosh)}</td><td>${fmtDb(fullAtWhoosh)}</td></tr>
+            <tr><td>0:04.6 - 0:05.2 (between)</td><td class="dim">${fmtDb(quietBetween)}</td><td class="dim">voice only</td></tr>
+            <tr><td><b>0:05.50 Typewriter click (${clickPct}%)</b></td><td class="ok">${fmtDb(atClick)}</td><td>${fmtDb(fullAtClick)}</td></tr>
+          </table>
+        </div>
+      </div>
+    </body></html>`;
+    await send("Page.navigate", { url: `data:text/html;charset=utf-8,${encodeURIComponent(summaryHtml)}` });
+    await wait(4500);
   } finally {
     ws.close();
   }
 })();
-NODE
+TS
+PORT="$PORT" CDP_PORT="$CDP_PORT" FILM_ID="$FILM_ID" FILM_DIR="$FILM_DIR" AIDEOS_RENDER_BIN="$RENDER_BIN" \
+  ./node_modules/.bin/tsx "$RUNNER_TEMP/run-sfx.ts"
