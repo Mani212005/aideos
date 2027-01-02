@@ -147,8 +147,9 @@ export class ConnectionManager {
   private recheckingAfterSignIn = new Set<AgentId>();
 
   constructor(deps: ConnectionManagerDeps = {}) {
-    this.configFile = deps.configFile ?? path.join(os.homedir(), ".aideos", "connections.json");
     this.env = deps.env ?? { ...environment };
+    const stateDir = this.env.AIDEOS_STATE_DIR || path.join(os.homedir(), ".aideos");
+    this.configFile = deps.configFile ?? path.join(stateDir, "connections.json");
     this.probeFn = deps.probe ?? probeAgent;
     this.timeoutMs = deps.timeoutMs ?? PROBE_TIMEOUT_MS;
     this.spawnFn = deps.spawn ?? spawn;
