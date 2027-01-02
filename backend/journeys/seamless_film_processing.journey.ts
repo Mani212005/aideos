@@ -173,26 +173,31 @@ journey("Seamless Film Flow: Use take auto-starts team with zero toasts, plain c
     await page.waitFor(`document.querySelector('[data-testid="films-home"]')`, "Films home");
 
     // 1. Create a new own-voice film with no running team yet and open it on Script so step 2 tests Use auto-starting a fresh team.
-    const createRes = await fetch(`${server.url}api/projects/new`, {
+    const created = await page.eval<{ status: number; filmId: string; error?: string }>(`fetch("/api/projects/new", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         title: "The harbor is quiet before",
         id: "harbor-quiet",
-        script: LINES.join("\n\n"),
+        script: ${JSON.stringify(LINES.join("\n\n"))},
         autoCompile: true,
         vision: {
           channel: "none",
           voice: "own-recording",
-          shapes: ["long"],
           shape: "Wide film (16:9)",
           style: "Cinematic 3D",
+          audience: "You decide",
+          feeling: "You decide",
+          music: "You decide",
+          extra: "You decide",
         },
       }),
-    });
-    assert.equal(createRes.status, 200, "expected /api/projects/new to create the own-voice film");
-    const created = (await createRes.json()) as { film?: { id: string } };
-    const filmId = created.film?.id ?? "";
+    }).then(async (r) => {
+      const data = await r.json().catch(() => ({}));
+      return { status: r.status, filmId: data.film?.id ?? "", error: data.error };
+    })`);
+    assert.equal(created.status, 200, `expected /api/projects/new to create the own-voice film: ${created.error ?? ""}`);
+    const filmId = created.filmId;
     assert.ok(filmId, "expected created film id");
     await page.goto(`${server.url}?film=${encodeURIComponent(filmId)}#script`);
     await page.waitFor(`document.querySelector('[data-testid="paper-page"]')`, "Paper page");
