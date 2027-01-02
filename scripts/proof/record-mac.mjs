@@ -18,7 +18,7 @@ const PAGE_HEIGHT = 720;
 const STRIP_HEIGHT = 48;
 const OUT_HEIGHT = PAGE_HEIGHT + STRIP_HEIGHT;
 const FPS = 10;
-const MODEL_CLIS = ["claude", "codex", "opencode", "agy"];
+const MODEL_CLIS = ["claude", "codex", "gemini", "opencode", "agy"];
 
 function printHelp() {
   console.log([
@@ -28,7 +28,7 @@ function printHelp() {
     "(1280x768 total) showing the Stand-in line, commit SHA (mac), and speed label during marked waits.",
     "",
     "Options:",
-    "  --keep-home   Keep the real HOME (and XDG dirs) for model CLIs (claude, codex, opencode, agy) only,",
+    "  --keep-home   Keep the real HOME (and XDG dirs) for model CLIs (claude, codex, gemini, opencode, agy) only,",
     "                so existing sign-ins work without reading or copying credential files. Studio's own",
     "                HOME, videos, settings, channels, delivery, and farm stay in isolated temp folders.",
     "",
@@ -104,7 +104,7 @@ function findExecutable(name, searchDirs) {
  * for the model binary itself, leaving Studio's HOME and all ~/.aideos state isolated in temp folders.
  * Never reads or copies any credential or sign-in files.
  */
-function installKeepHomeModelWrappers(wrapperDir, realHome, realEnv) {
+function installKeepHomeModelWrappers(wrapperDir, realHome, tempHome, realEnv) {
   fs.mkdirSync(wrapperDir, { recursive: true });
   const searchDirs = [
     ...(realEnv.PATH || "").split(":"),
@@ -115,17 +115,22 @@ function installKeepHomeModelWrappers(wrapperDir, realHome, realEnv) {
     "/opt/homebrew/bin",
     "/usr/local/bin",
   ];
+  const xdgMap = [
+    ["XDG_CONFIG_HOME", path.join(tempHome, ".config"), realEnv.XDG_CONFIG_HOME || path.join(realHome, ".config")],
+    ["XDG_DATA_HOME", path.join(tempHome, ".local", "share"), realEnv.XDG_DATA_HOME || path.join(realHome, ".local", "share")],
+    ["XDG_STATE_HOME", path.join(tempHome, ".local", "state"), realEnv.XDG_STATE_HOME || path.join(realHome, ".local", "state")],
+    ["XDG_CACHE_HOME", path.join(tempHome, ".cache"), realEnv.XDG_CACHE_HOME || path.join(realHome, ".cache")],
+  ];
   const wrapped = [];
   for (const name of MODEL_CLIS) {
     const realBin = findExecutable(name, searchDirs);
     if (!realBin) continue;
-    const xdgLines = [
-      ["XDG_CONFIG_HOME", realEnv.XDG_CONFIG_HOME || path.join(realHome, ".config")],
-      ["XDG_DATA_HOME", realEnv.XDG_DATA_HOME || path.join(realHome, ".local", "share")],
-      ["XDG_STATE_HOME", realEnv.XDG_STATE_HOME || path.join(realHome, ".local", "state")],
-      ["XDG_CACHE_HOME", realEnv.XDG_CACHE_HOME || path.join(realHome, ".cache")],
-    ]
-      .map(([k, v]) => `export ${k}=${shellQuote(v)}`)
+    // Restore XDG vars only when unset or pointing at the recorder's temp HOME so per-run scratch config dirs stay isolated.
+    const xdgLines = xdgMap
+      .map(
+        ([k, tmpVal, realVal]) =>
+          `if [ -z "\${${k}:-}" ] || [ "\${${k}}" = ${shellQuote(tmpVal)} ]; then export ${k}=${shellQuote(realVal)}; fi`,
+      )
       .join("\n");
     const script = [
       "#!/usr/bin/env bash",
@@ -364,7 +369,7 @@ async function main() {
 
   const pathPrefix = [helperBinDir, path.join(root, "bin")];
   if (keepHome) {
-    const wrapped = installKeepHomeModelWrappers(modelBinDir, realHome, process.env);
+    const wrapped = installKeepHomeModelWrappers(modelBinDir, realHome, homeDir, process.env);
     pathPrefix.unshift(modelBinDir);
     console.log(`--keep-home active: real HOME kept only for model CLIs (${wrapped.join(", ") || "none found"}); Studio state stays in ${homeDir}`);
   }
@@ -386,9 +391,10 @@ async function main() {
   let currentSeg = null;
   let ws;
   let pumpTimer;
+  let heartbeatTimer;
 
   try {
-    // Pre-render the normal 1x strip and common 8x wait strip so toggling wait speed is instant.
+    // Pre-render the normal 1x strip so the first segment opens immediately when frames arrive.
     const normalStrip = await getStripPng(1);
 
     const env = {
@@ -431,45 +437,82 @@ async function main() {
     });
 
     // Attach to the scenario's Chrome CDP page as soon as it opens (never captures the host desktop).
-    const page = await waitForCdpPage(cdpPort, () => scenarioDone);
-    if (!page) {
+    const firstPage = await waitForCdpPage(cdpPort, () => scenarioDone);
+    if (!firstPage) {
       await scenarioFinished;
       throw Error(
         `Scenario ${scenarioRel} exited before opening Chrome on PROOF_CDP_PORT=${cdpPort}. Launch Chrome with --remote-debugging-port=\${PROOF_CDP_PORT:-9222}.`,
       );
     }
 
-    ws = new WebSocket(page.webSocketDebuggerUrl);
-    await new Promise((resolve, reject) => {
-      ws.addEventListener("open", resolve, { once: true });
-      ws.addEventListener("error", reject, { once: true });
-    });
-
     let seq = 0;
     let latestFrame = null;
-    let screencastSeen = false;
-    ws.addEventListener("message", (ev) => {
-      const msg = JSON.parse(String(ev.data));
-      if (msg.method === "Page.screencastFrame") {
-        screencastSeen = true;
-        latestFrame = Buffer.from(msg.params.data, "base64");
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ id: ++seq, method: "Page.screencastFrameAck", params: { sessionId: msg.params.sessionId } }));
+    let lastScreencastAt = 0;
+    let screenshotInFlightId = null;
+    let reconnecting = false;
+
+    const attachCdpPage = async (targetPage) => {
+      const sock = new WebSocket(targetPage.webSocketDebuggerUrl);
+      await new Promise((resolve, reject) => {
+        sock.addEventListener("open", resolve, { once: true });
+        sock.addEventListener("error", reject, { once: true });
+      });
+      ws = sock;
+      screenshotInFlightId = null;
+      sock.addEventListener("message", (ev) => {
+        const msg = JSON.parse(String(ev.data));
+        if (msg.method === "Page.screencastFrame") {
+          lastScreencastAt = Date.now();
+          latestFrame = Buffer.from(msg.params.data, "base64");
+          if (sock.readyState === WebSocket.OPEN) {
+            sock.send(JSON.stringify({ id: ++seq, method: "Page.screencastFrameAck", params: { sessionId: msg.params.sessionId } }));
+          }
+        } else if (msg.id && msg.id === screenshotInFlightId) {
+          screenshotInFlightId = null;
+          if (msg.result?.data) {
+            latestFrame = Buffer.from(msg.result.data, "base64");
+          }
         }
-      } else if (msg.result?.data && !screencastSeen) {
-        latestFrame = Buffer.from(msg.result.data, "base64");
+      });
+      sock.addEventListener("close", () => {
+        if (ws === sock) ws = null;
+      });
+      sock.send(JSON.stringify({ id: ++seq, method: "Page.enable" }));
+      sock.send(JSON.stringify({ id: ++seq, method: "Page.startScreencast", params: { format: "jpeg", quality: 82, maxWidth: PAGE_WIDTH, maxHeight: PAGE_HEIGHT, everyNthFrame: 1 } }));
+    };
+
+    await attachCdpPage(firstPage);
+
+    // Heartbeat: if screencast stalls (e.g. cold Vite compile, static page, or target swap), capture a fallback screenshot and re-arm screencast.
+    heartbeatTimer = setInterval(() => {
+      if (scenarioDone) return;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        if (reconnecting) return;
+        reconnecting = true;
+        void (async () => {
+          try {
+            const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
+            const page = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
+            if (page && !scenarioDone) await attachCdpPage(page);
+          } catch {
+            // Chrome may be navigating or shutting down.
+          } finally {
+            reconnecting = false;
+          }
+        })();
+        return;
       }
-    });
-    ws.send(JSON.stringify({ id: ++seq, method: "Page.enable" }));
-    ws.send(JSON.stringify({ id: ++seq, method: "Emulation.setDeviceMetricsOverride", params: { width: PAGE_WIDTH, height: PAGE_HEIGHT, deviceScaleFactor: 1, mobile: false } }));
-    ws.send(JSON.stringify({ id: ++seq, method: "Page.startScreencast", params: { format: "jpeg", quality: 82, maxWidth: PAGE_WIDTH, maxHeight: PAGE_HEIGHT, everyNthFrame: 1 } }));
-    // If the page is initially static and emits no screencast frame within 600ms, seed one screenshot cleanly.
-    const seedTimer = setTimeout(() => {
-      if (!latestFrame && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ id: ++seq, method: "Page.captureScreenshot", params: { format: "jpeg", quality: 82 } }));
+      const silentMs = Date.now() - lastScreencastAt;
+      if (silentMs > 900 && screenshotInFlightId === null) {
+        const id = ++seq;
+        screenshotInFlightId = id;
+        ws.send(JSON.stringify({ id, method: "Page.captureScreenshot", params: { format: "jpeg", quality: 82 } }));
       }
-    }, 600);
-    seedTimer.unref();
+      if (silentMs > 2500) {
+        ws.send(JSON.stringify({ id: ++seq, method: "Page.startScreencast", params: { format: "jpeg", quality: 82, maxWidth: PAGE_WIDTH, maxHeight: PAGE_HEIGHT, everyNthFrame: 1 } }));
+      }
+    }, 500);
+    heartbeatTimer.unref();
 
     const finishedSegments = [];
     const usedWaitFactors = new Set();
@@ -502,12 +545,10 @@ async function main() {
       }
     };
 
-    await openSegment(1);
-
     pumpTimer = setInterval(() => {
-      if (!latestFrame || switching || !currentSeg) return;
+      if (!latestFrame || switching) return;
       const desiredFactor = readWaitFactor(waitStateFile);
-      if (desiredFactor !== activeFactor) {
+      if (!currentSeg || desiredFactor !== activeFactor) {
         switching = true;
         void (async () => {
           try {
@@ -540,10 +581,12 @@ async function main() {
     // Ensure wait mode is off for the 0.8s closing hold so the final state is readable at 1x.
     fs.rmSync(waitStateFile, { force: true });
     await wait(900);
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
     clearInterval(pumpTimer);
     pumpTimer = null;
     while (switching) await wait(30);
-    try { ws.close(); } catch { /* ignore */ }
+    try { ws?.close(); } catch { /* ignore */ }
     await closeSegment();
 
     if (timedOut) {
@@ -595,6 +638,7 @@ async function main() {
     execFileSync("node", [path.join(root, "scripts/proof/pr.mjs"), "inspect", outMp4], { cwd: root, stdio: "inherit" });
     console.log(`Saved Mac proof recording (${PAGE_WIDTH}x${OUT_HEIGHT}) to ${outMp4}`);
   } finally {
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
     if (pumpTimer) clearInterval(pumpTimer);
     try { ws?.close(); } catch { /* ignore */ }
     try { scenarioProc?.kill("SIGTERM"); } catch { /* ignore */ }

@@ -129,17 +129,22 @@ async function connect() {
       if (await evalJs(`Boolean(document.querySelector('[data-testid="film-chat"]'))`).catch(() => false)) break;
       await wait(150);
     }
-    // 1x real speed (~4s): shows Hello Scene with bottom-left chat box & model button fully uncovered above the 48px strip.
+    // 1x real speed (~4s): shows Hello Scene with bottom-left chat box, model button & timeline uncovered above the 48px strip.
+    await evalJs(`document.querySelector('button[aria-label*="Play" i], button[title*="Play" i]')?.click()`);
     await wait(4000);
 
-    // Marked wait stretch: 8s real wait plays at 4x (~2s video) with yellow "Speed: 4x (waiting)" badge in the bottom strip.
+    // Marked wait stretch: 8s real time plays at 4x (~2s video) with yellow "Speed: 4x (waiting)" badge in the bottom strip.
     proofWait("start", "4");
     await wait(8000);
     proofWait("end");
 
-    // Back to 1x real speed (~5s): label disappears, opens Script tab cleanly.
+    // Back to 1x real speed (~4s): speed badge disappears immediately, opens Script tab cleanly.
     await evalJs(`Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Script')?.click()`);
-    await wait(5000);
+    await wait(4000);
+
+    // Verify no email address leaks onto the page under --keep-home.
+    const emailLeak = await evalJs(`/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i.test(document.body?.innerText || '')`);
+    if (emailLeak) throw new Error("Account email address appeared on the recorded Studio page.");
   } finally {
     ws.close();
   }
