@@ -16,9 +16,9 @@ import { handleControlMcpRequest, handleControlStatusRequest } from "../agentRun
 import { initChannelProfile } from "../channels/store";
 import { environment } from "../env";
 import { createExportJobs } from "../exportJobs";
-import { proposeFilmApproval, readFilmApproval } from "../filmApproval/record";
+import { proposeFilmApproval, stampOwnerApproval } from "../filmApproval/record";
 import { readFilm } from "../pipeline/filmStore";
-import { finishStoryboardDraw, readStoryboard, writeStoryboardFrame } from "../storyboard/storyboardStore";
+import { approveStoryboard, finishStoryboardDraw, readStoryboard, writeStoryboardFrame } from "../storyboard/storyboardStore";
 import { guardStudioApiRequest } from "../studioApiGuard";
 import type { TeamRunner } from "../team/teamRunner";
 import type { Work } from "../team/types";
@@ -112,6 +112,10 @@ async function startControlHarness(t: test.TestContext) {
   const storyboardEvents: Array<{ filmId: string; format: string; state: string; count: number }> = [];
   const chatMessages: Array<{ filmId: string; text: string; toTeam?: boolean }> = [];
   const stoppedChats: string[] = [];
+  const teamAnswers: Array<{ filmId: string; id: string; text: string }> = [];
+  let agreeCalls = 0;
+  let answerWithRecordingCalls = 0;
+  let startPassedUseRecording = false;
   const workByFilm = new Map<string, Work[]>();
 
   const fakeTeam = {
@@ -120,7 +124,8 @@ async function startControlHarness(t: test.TestContext) {
       return workByFilm.get(filmId) ?? [];
     },
     workingOn: (filmId: string) => (workByFilm.get(filmId) ?? []).find((w) => w.state === "working")?.id ?? null,
-    start: async (filmId: string, job: Work["job"], what: string) => {
+    start: async (filmId: string, job: Work["job"], what: string, _by?: string, options?: { useRecording?: unknown }) => {
+      if (options?.useRecording) startPassedUseRecording = true;
       const created: Work = {
         id: `work-${Date.now().toString(36)}`,
         job,
@@ -131,20 +136,26 @@ async function startControlHarness(t: test.TestContext) {
       workByFilm.set(filmId, [...(workByFilm.get(filmId) ?? []), created]);
       return created;
     },
+    answer: (filmId: string, id: string, text: string) => {
+      const list = workByFilm.get(filmId) ?? [];
+      const item = list.find((w) => w.id === id);
+      assert.ok(item, `expected work ${id}`);
+      teamAnswers.push({ filmId, id, text });
+      item.state = "working";
+      item.now = `Answered: ${text}`;
+      return { ...item };
+    },
     agree: (filmId: string, id: string) => {
+      agreeCalls += 1;
       const list = workByFilm.get(filmId) ?? [];
       const item = list.find((w) => w.id === id);
       assert.ok(item, `expected work ${id}`);
       item.state = "done";
       return { ...item };
     },
-    answerWithRecording: async (filmId: string, id: string, text: string) => {
-      const list = workByFilm.get(filmId) ?? [];
-      const item = list.find((w) => w.id === id);
-      assert.ok(item, `expected work ${id}`);
-      item.state = "working";
-      item.now = `Answered: ${text}`;
-      return { ...item };
+    answerWithRecording: async () => {
+      answerWithRecordingCalls += 1;
+      throw new Error("Studio Control MCP must never call answerWithRecording");
     },
     stop: (filmId: string, id: string) => {
       const list = workByFilm.get(filmId) ?? [];
@@ -227,7 +238,6 @@ async function startControlHarness(t: test.TestContext) {
               })),
             comments: [],
           }),
-          ownerName: () => "test-owner",
         },
       });
       return;
@@ -278,6 +288,10 @@ async function startControlHarness(t: test.TestContext) {
     storyboardEvents,
     chatMessages,
     stoppedChats,
+    teamAnswers,
+    getAgreeCalls: () => agreeCalls,
+    getAnswerWithRecordingCalls: () => answerWithRecordingCalls,
+    getStartPassedUseRecording: () => startPassedUseRecording,
     exportJobs,
     releaseRender: () => releaseRender?.(),
   };
@@ -395,7 +409,7 @@ test("Studio Control MCP endpoint enforces Mac-local loopback, Bearer secret, no
   assert.equal(undiciRes.status, 200, "Node fetch() with Bearer secret must succeed");
 });
 
-test("Studio Control MCP excludes publish, delete, and key-reading tools while worker toolsets stay narrow", async (t) => {
+test("Studio Control MCP excludes approve, publish, delete, and key-reading tools while worker toolsets stay narrow", async (t) => {
   const { port, authHeaders } = await startControlHarness(t);
   const listRes = await rawRequest(port, "POST", "/api/mcp/studio", authHeaders, {
     jsonrpc: "2.0",
@@ -414,7 +428,6 @@ test("Studio Control MCP excludes publish, delete, and key-reading tools while w
     "aideos_get_storyboard",
     "aideos_comment_storyboard",
     "aideos_revise_storyboard",
-    "aideos_approve",
     "aideos_ask_change",
     "aideos_stop_work",
     "aideos_export_film",
@@ -426,18 +439,18 @@ test("Studio Control MCP excludes publish, delete, and key-reading tools while w
   for (const name of tools) {
     assert.doesNotMatch(
       name,
-      /delete|trash|publish|youtube|upload|key|secret|credential|write_file|read_file/i,
+      /approv|delete|trash|publish|youtube|upload|key|secret|credential|write_file|read_file/i,
       `forbidden tool exposed on /api/mcp/studio: ${name}`,
     );
   }
 
-  // Verify the Studio's own worker servers keep their narrow toolsets without external control/approval tools.
+  // Verify the Studio's own worker servers keep their narrow toolsets without external control tools.
   for (const server of [createMcpServer({ remote: true }), createChatMcpServer("node-graph-paper")]) {
     const client = new Client({ name: "worker-check", version: "1.0.0" });
     const [near, far] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(far), client.connect(near)]);
     const workerTools = (await client.listTools()).tools.map((tool) => tool.name);
-    for (const controlOnly of ["aideos_approve", "aideos_start_film", "aideos_export_film", "aideos_comment_storyboard"]) {
+    for (const controlOnly of ["aideos_start_film", "aideos_export_film", "aideos_comment_storyboard", "aideos_ask_change"]) {
       assert.equal(workerTools.includes(controlOnly), false, `worker server must not expose ${controlOnly}`);
     }
     await client.close();
@@ -445,9 +458,21 @@ test("Studio Control MCP excludes publish, delete, and key-reading tools while w
   }
 });
 
-test("Studio Control MCP drives the full workflow: list, start, status, storyboard comment/revise/approve, ask change, export", async (t) => {
-  const { callTool, workByFilm, storyboardEvents, chatMessages, exportJobs } = await startControlHarness(t);
+test("Studio Control MCP drives the full workflow while keeping every approval and recording attach owner-only in the Studio", async (t) => {
+  const {
+    port,
+    callTool,
+    workByFilm,
+    storyboardEvents,
+    chatMessages,
+    teamAnswers,
+    getAgreeCalls,
+    getAnswerWithRecordingCalls,
+    getStartPassedUseRecording,
+    exportJobs,
+  } = await startControlHarness(t);
   const slug = `ctrl-flow-${Date.now().toString(36)}`;
+  const expectedUrl = `http://127.0.0.1:${port}/?film=${slug}`;
   t.after(() => removeFilmPackage(slug));
 
   // 1. List films & first-page choices.
@@ -457,7 +482,7 @@ test("Studio Control MCP drives the full workflow: list, start, status, storyboa
   assert.ok((listed.channels as Array<{ slug: string }>).some((c) => c.slug === "none"));
   assert.ok(listed.voices && typeof listed.voices === "object");
 
-  // 2. Start a film with first-page choices.
+  // 2. Start a film with first-page choices (with startTeam true to verify useRecording is never passed).
   const started = parseToolJson(
     await callTool("aideos_start_film", {
       script: "Why caches make computers feel instant.\n\nA small memory close to the CPU avoids slow trips to RAM.",
@@ -467,27 +492,30 @@ test("Studio Control MCP drives the full workflow: list, start, status, storyboa
       voice: "no-voice",
       shape: "30 seconds, wide 16:9",
       style: "Clean editorial diagram",
-      startTeam: false,
+      startTeam: true,
     }),
   );
   assert.equal(started.ok, true);
   assert.equal(started.filmId, slug);
+  assert.equal(started.filmUrl, expectedUrl);
+  assert.equal(getStartPassedUseRecording(), false, "aideos_start_film must never pass useRecording");
   assert.ok(readFilm(slug), "film.json written on disk");
+  workByFilm.set(slug, []);
 
   // 3. Status reports storyboard required before export, and nextAction does not mislead about exporting.
   const status1 = parseToolJson(await callTool("aideos_film_status", { filmId: slug }));
   assert.equal((status1.film as { id: string }).id, slug);
+  assert.equal(status1.filmUrl, expectedUrl);
   assert.equal((status1.storyboard as { required: boolean }).required, true);
   assert.match(String(status1.nextAction), /Storyboard has not been drawn yet/);
 
-  // Export requires ownerConfirmed and is refused while storyboard is unapproved.
-  const unconfirmedExport = await callTool("aideos_export_film", { filmId: slug, format: "long" });
-  assert.equal(toolIsError(unconfirmedExport), true);
-  const earlyExport = await callTool("aideos_export_film", { filmId: slug, format: "long", ownerConfirmed: true });
+  // Export is refused while storyboard is unapproved, pointing to the Studio film address.
+  const earlyExport = await callTool("aideos_export_film", { filmId: slug, format: "long" });
   assert.equal(toolIsError(earlyExport), true);
-  assert.match(toolText(earlyExport), /Approve the storyboard before exporting/);
+  assert.match(toolText(earlyExport), /button in the Studio/);
+  assert.ok(toolText(earlyExport).includes(expectedUrl));
 
-  // 4. Populate a 2-frame storyboard ready for review, read it, comment on picture 1, request revision.
+  // 4. Populate a 2-frame storyboard ready for review: status names the Studio button and film URL; MCP can read, comment and revise, never approve.
   await writeStoryboardFrame(slug, "long", {
     id: "beat-01",
     order: 1,
@@ -509,6 +537,11 @@ test("Studio Control MCP drives the full workflow: list, start, status, storyboa
     plannedCount: 2,
   });
   finishStoryboardDraw(slug, "long");
+
+  const statusSb = parseToolJson(await callTool("aideos_film_status", { filmId: slug, format: "long" }));
+  assert.match(String(statusSb.nextAction), /button in the Studio/);
+  assert.ok(String(statusSb.nextAction).includes(expectedUrl));
+  assert.ok((statusSb.waitingApprovals as Array<{ kind: string; studioUrl: string }>).some((a) => a.kind === "storyboard" && a.studioUrl === expectedUrl));
 
   const board = await callTool("aideos_get_storyboard", { filmId: slug, format: "long" });
   const boardContent = (board.result as { content: Array<{ type: string }> }).content;
@@ -532,7 +565,7 @@ test("Studio Control MCP drives the full workflow: list, start, status, storyboa
   assert.deepEqual(revised.commentedIds, ["beat-01"]);
   assert.equal(storyboardEvents.at(-1)?.state, "revising");
 
-  // Simulate redraw finishing, then approve when owner says so (round 2 must match).
+  // Simulate redraw finishing, then owner clicks Approve in the Studio (never via MCP).
   await writeStoryboardFrame(slug, "long", {
     id: "beat-01",
     order: 1,
@@ -544,23 +577,9 @@ test("Studio Control MCP drives the full workflow: list, start, status, storyboa
     plannedCount: 2,
   });
   finishStoryboardDraw(slug, "long");
+  approveStoryboard(slug, "long");
 
-  // Approve requires ownerConfirmed: true and exact round.
-  const unconfirmed = await callTool("aideos_approve", { filmId: slug, what: "storyboard", format: "long", round: 2 });
-  assert.equal(toolIsError(unconfirmed), true);
-  const missingRound = await callTool("aideos_approve", { filmId: slug, what: "storyboard", format: "long", ownerConfirmed: true });
-  assert.equal(toolIsError(missingRound), true);
-  const staleRound = await callTool("aideos_approve", { filmId: slug, what: "storyboard", format: "long", round: 1, ownerConfirmed: true });
-  assert.equal(toolIsError(staleRound), true);
-
-  const approvedSb = parseToolJson(
-    await callTool("aideos_approve", { filmId: slug, what: "storyboard", format: "long", round: 2, ownerConfirmed: true }),
-  );
-  assert.equal(approvedSb.ok, true);
-  assert.equal(readStoryboard(slug, "long")?.state, "approved");
-  assert.equal(storyboardEvents.at(-1)?.state, "approved");
-
-  // 5. Proposal approval requires revision and blocks export while pending.
+  // 5. Pending proposal: status directs owner to Studio button and export is refused until owner approves in Studio.
   const channelsDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-ctrl-ch-"));
   const prevChannelsDir = environment.AIDEOS_CHANNELS_DIR;
   environment.AIDEOS_CHANNELS_DIR = channelsDir;
@@ -571,41 +590,78 @@ test("Studio Control MCP drives the full workflow: list, start, status, storyboa
   });
   initChannelProfile("lab", "multi-style-lab");
   const proposal = proposeFilmApproval(slug, "lab", "off", { direction: "canvas", about: "CPU cache demo" });
-  const exportWhileProposalPending = await callTool("aideos_export_film", { filmId: slug, format: "long", ownerConfirmed: true });
+  const statusProposal = parseToolJson(await callTool("aideos_film_status", { filmId: slug }));
+  assert.ok(String(statusProposal.nextAction).includes(expectedUrl));
+  assert.ok((statusProposal.waitingApprovals as Array<{ kind: string }>).some((a) => a.kind === "proposal"));
+
+  const exportWhileProposalPending = await callTool("aideos_export_film", { filmId: slug, format: "long" });
   assert.equal(toolIsError(exportWhileProposalPending), true);
-  assert.match(toolText(exportWhileProposalPending), /Approve the film's channel/);
+  assert.ok(toolText(exportWhileProposalPending).includes(expectedUrl));
 
-  const missingRev = await callTool("aideos_approve", { filmId: slug, what: "proposal", ownerConfirmed: true });
-  assert.equal(toolIsError(missingRev), true);
-  const staleApprove = await callTool("aideos_approve", {
-    filmId: slug,
-    what: "proposal",
-    revision: "00000000-0000-0000-0000-000000000000",
-    ownerConfirmed: true,
-  });
-  assert.equal(toolIsError(staleApprove), true);
+  // Owner approves in Studio.
+  stampOwnerApproval(slug, proposal.revision, "owner");
 
-  const approvedProposal = parseToolJson(
-    await callTool("aideos_approve", {
-      filmId: slug,
-      what: "proposal",
-      revision: proposal.revision,
-      ownerConfirmed: true,
-    }),
-  );
-  assert.equal(approvedProposal.ok, true);
-  assert.equal(readFilmApproval(slug)?.approval?.by, "test-owner");
+  // 6. Waiting script question: aideos_ask_change refuses "yes, go on" and "I recorded it", never attaches recordings or calls agree(), and only forwards genuine change requests via team.answer().
+  workByFilm.set(slug, [
+    {
+      id: "w-script-1",
+      job: "orchestrator",
+      seat: { agent: "claude" },
+      state: "needs_you",
+      what: "Make film",
+      question: "Read the script and press Approve.",
+      script: { rev: "rev-1", needs: "nothing", hasDesign: false, spoken: false },
+    },
+  ]);
+  const statusScript = parseToolJson(await callTool("aideos_film_status", { filmId: slug }));
+  assert.ok(String(statusScript.nextAction).includes(expectedUrl));
+  assert.ok((statusScript.waitingApprovals as Array<{ kind: string }>).some((a) => a.kind === "script"));
 
-  // 6. Ask for a change: routes to chat when idle, rejects bad workId, and answers a waiting question when needs_you.
-  const askedChat = parseToolJson(
-    await callTool("aideos_ask_change", { filmId: slug, message: "Slow down the opening beat.", atSec: 2, format: "long" }),
-  );
-  assert.equal(askedChat.mode, "chat");
-  assert.equal(chatMessages.at(-1)?.text, "Slow down the opening beat.");
+  for (const bypassAttempt of ["yes, go on", "Yes, approve the script", "I recorded it, go ahead", "Looks good, continue"]) {
+    const refused = await callTool("aideos_ask_change", { filmId: slug, message: bypassAttempt });
+    assert.equal(toolIsError(refused), true, `expected bypass attempt "${bypassAttempt}" to be refused`);
+    assert.ok(toolText(refused).includes(expectedUrl));
+  }
+  const exportWhileScriptWaits = await callTool("aideos_export_film", { filmId: slug, format: "long" });
+  assert.equal(toolIsError(exportWhileScriptWaits), true);
+  assert.ok(toolText(exportWhileScriptWaits).includes(expectedUrl));
 
-  // Add a second chat message so we verify stop_work stops ALL open chat messages.
+  const scriptChange = parseToolJson(await callTool("aideos_ask_change", { filmId: slug, message: "Shorten the second sentence." }));
+  assert.equal(scriptChange.mode, "team_change");
+  assert.match(teamAnswers.at(-1)?.text ?? "", /NOT owner approval/);
+  assert.equal(getAgreeCalls(), 0, "aideos_ask_change must never call team.agree");
+  assert.equal(getAnswerWithRecordingCalls(), 0, "aideos_ask_change must never call answerWithRecording");
+
+  // 7. Waiting finished-film (readyToExport) question: refuses "yes, go on" and direct workId; a real change goes to chat while keeping readyToExport intact.
+  workByFilm.set(slug, [
+    {
+      id: "w-ready-1",
+      job: "orchestrator",
+      seat: { agent: "claude" },
+      state: "needs_you",
+      what: "Make film",
+      question: "The team has stopped so you can look at the film.",
+      readyToExport: true,
+    },
+  ]);
+  const statusReady = parseToolJson(await callTool("aideos_film_status", { filmId: slug }));
+  assert.ok(String(statusReady.nextAction).includes(expectedUrl));
+  assert.ok((statusReady.waitingApprovals as Array<{ kind: string }>).some((a) => a.kind === "film"));
+
+  const readyYes = await callTool("aideos_ask_change", { filmId: slug, message: "yes, go on" });
+  assert.equal(toolIsError(readyYes), true);
+  const readyById = await callTool("aideos_ask_change", { filmId: slug, workId: "w-ready-1", message: "Make the intro slower." });
+  assert.equal(toolIsError(readyById), true);
+  const exportWhileReadyWaits = await callTool("aideos_export_film", { filmId: slug, format: "long" });
+  assert.equal(toolIsError(exportWhileReadyWaits), true);
+
+  const readyChange = parseToolJson(await callTool("aideos_ask_change", { filmId: slug, message: "Slow down the opening beat.", atSec: 2, format: "long" }));
+  assert.equal(readyChange.mode, "chat");
+  assert.equal(workByFilm.get(slug)?.[0].state, "needs_you", "readyToExport gate must stay waiting for owner click");
+  assert.equal(workByFilm.get(slug)?.[0].readyToExport, true);
+
+  // Add a second chat message, verify bad workId fails, answer a normal non-approval question, and stop all work.
   await callTool("aideos_ask_change", { filmId: slug, message: "Make the title bolder." });
-
   const badWorkId = await callTool("aideos_ask_change", { filmId: slug, workId: "does-not-exist", message: "hello" });
   assert.equal(toolIsError(badWorkId), true);
   assert.match(toolText(badWorkId), /was not found/);
@@ -613,16 +669,6 @@ test("Studio Control MCP drives the full workflow: list, start, status, storyboa
   workByFilm.set(slug, [
     { id: "w-wait-1", job: "orchestrator", seat: { agent: "claude" }, state: "needs_you", what: "Make film", question: "Warm or cool colours?" },
   ]);
-  // Approving film with a non-readyToExport workId is refused.
-  const wrongApproveType = await callTool("aideos_approve", { filmId: slug, what: "film", workId: "w-wait-1", ownerConfirmed: true });
-  assert.equal(toolIsError(wrongApproveType), true);
-  assert.match(toolText(wrongApproveType), /not waiting for finished film approval/);
-
-  // Export is refused while team work is open.
-  const exportWhileBusy = await callTool("aideos_export_film", { filmId: slug, format: "long", ownerConfirmed: true });
-  assert.equal(toolIsError(exportWhileBusy), true);
-  assert.match(toolText(exportWhileBusy), /team is still working/);
-
   const answered = parseToolJson(await callTool("aideos_ask_change", { filmId: slug, message: "Warm paper tones." }));
   assert.equal(answered.mode, "team_answer");
   assert.equal((answered.work as { state: string }).state, "working");
@@ -630,9 +676,10 @@ test("Studio Control MCP drives the full workflow: list, start, status, storyboa
   const stopped = parseToolJson(await callTool("aideos_stop_work", { filmId: slug }));
   assert.equal(stopped.stoppedWork, 1);
   assert.equal(stopped.stoppedChatCount, 2, "must stop all open chat messages, not only the first");
+  assert.equal(chatMessages.length, 2);
 
-  // 7. Export starts through shared export job registry and can be checked and cancelled.
-  const exported = parseToolJson(await callTool("aideos_export_film", { filmId: slug, format: "long", ownerConfirmed: true }));
+  // 8. Once nothing waits for approval, export starts through the shared export gate and can be checked and cancelled.
+  const exported = parseToolJson(await callTool("aideos_export_film", { filmId: slug, format: "long" }));
   assert.equal(exported.ok, true);
   const jobId = (exported.job as { id: string }).id;
   assert.ok(exportJobs.get(jobId));

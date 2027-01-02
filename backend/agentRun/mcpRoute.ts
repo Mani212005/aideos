@@ -152,7 +152,9 @@ export async function handleControlMcpRequest(
     return refuse(res, 400, err instanceof Error ? err.message : String(err));
   }
   auth.recordRequest(clientNameOf(body));
-  return serve(req, res, body, createStudioControlMcpServer(deps.serverDeps));
+  const endpointUrl = resolveControlEndpointUrl(req, null);
+  const studioOrigin = endpointUrl.replace(/\/api\/mcp\/studio$/, "");
+  return serve(req, res, body, createStudioControlMcpServer({ studioOrigin, ...deps.serverDeps }));
 }
 
 /** Serves the local Settings view of the external Studio Control MCP endpoint (GET /api/mcp/studio/status). */

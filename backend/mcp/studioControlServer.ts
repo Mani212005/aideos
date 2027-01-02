@@ -1,33 +1,30 @@
 /**
- * File Description: External Studio Control MCP server exposed on POST /api/mcp/studio for Claude Code and other local apps acting for the owner. Offers only safe Studio-control actions (list films, start a film with first-page choices, check progress, read/comment/revise the storyboard, approve when the owner says so, ask for a change, stop work, and export through the export gate). Never offers tools that publish, delete films, or read keys.
+ * File Description: External Studio Control MCP server exposed on POST /api/mcp/studio for Claude Code and other local apps acting for the owner. Offers only safe Studio-control actions (list films, start a film with first-page choices, check progress, read/comment/revise the storyboard, ask for a change, stop work, and export through the export gate). Never approves anything on the owner's behalf, never attaches recordings, and never offers tools that publish, delete films, or read keys.
  * Inputs and outputs: authenticated MCP tool calls -> calls to the same Studio backend functions the HTTP routes use.
- * Used by: backend/agentRun/mcpRoute.ts, backend/mcp/studioControl.test.ts.
+ * Used by: backend/agentRun/mcpRoute.ts, backend/mcp/studioControl.test.ts, backend/filmApproval/approveInStudio.test.ts.
  */
 
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { userInfo } from "node:os";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { GROUND_WISHES, NO_CHANNEL, VOICE_ANSWERS, YOU_DECIDE, type VoiceAnswer } from "../../src/vision";
-import type { StoryboardFormat } from "../../src/storyboard/storyboardTypes";
 import { listChannelProfiles } from "../channels/store";
-import { readFilmApproval, stampOwnerApproval } from "../filmApproval/record";
+import { readFilmApproval } from "../filmApproval/record";
 import { FILM_ID, readActiveFilmId, readFilm, writtenFilmFilePath } from "../pipeline/filmStore";
 import { readReelFilm } from "../reelCut/store";
 import { isDesigned } from "../scriptToFilm";
 import { startStudioExport, studioExportJobs } from "../server/routes/export";
 import { createProjectFilm, deriveFilmTitleFromScript, pickUniqueFilmId } from "../server/routes/projects";
 import {
-  approveStoryboard,
   readStoryboard,
   requestStoryboardRevision,
   setStoryboardComment,
 } from "../storyboard/storyboardStore";
 import { sendMessage, stopMessage, viewChat } from "../studioChat/chat";
 import { MAX_CHAT_TEXT } from "../studioChat/types";
-import { shapeTakeOf, tryUseRecordedTake } from "../team/recordedAnswer";
+import { saysRecorded } from "../team/recordedIntent";
 import { scriptStop } from "../team/scriptStop";
 import { resolveStoryboardFormat, storyboardStop } from "../team/storyboardStop";
 import { teamRunner } from "../team/studioTeam";
@@ -46,7 +43,8 @@ export interface StudioControlServerDeps {
   sendChat?: typeof sendMessage;
   stopChat?: typeof stopMessage;
   readChat?: typeof viewChat;
-  ownerName?: () => string;
+  /** Local Studio origin (e.g. http://127.0.0.1:3001) used to build clickable film links for owner approvals. */
+  studioOrigin?: string;
 }
 
 const VOICE_IDS = Object.keys(VOICE_ANSWERS) as [VoiceAnswer, ...VoiceAnswer[]];
@@ -56,9 +54,32 @@ const CONTROL_INSTRUCTIONS =
   "Use aideos_list_films to see existing films, channels and voice choices. " +
   "Use aideos_start_film to create a new film from a script using the first-page choices (channel and voice are required; ask the owner if they have not chosen them). " +
   "Use aideos_film_status to see where a film is right now (team jobs, questions waiting for the owner, script stop, storyboard state, chat, pending approval, or export progress). " +
-  "Use aideos_get_storyboard to view the storyboard pictures, aideos_comment_storyboard and aideos_revise_storyboard to request changes on specific pictures. " +
-  "Use aideos_approve ONLY after the owner explicitly tells you to approve that storyboard, script, film, or proposal; never approve on your own. " +
-  "Use aideos_ask_change to ask the Studio team or chat for a change or to answer a waiting question, and aideos_export_film to run a final export through the export gate.";
+  "Use aideos_get_storyboard to view the storyboard pictures, and aideos_comment_storyboard and aideos_revise_storyboard to request changes on specific pictures. " +
+  "No MCP tool can approve a storyboard, script, finished film, or channel/music proposal, and no tool can attach a voice recording: when aideos_film_status reports something waiting for approval, give the owner the Studio film address so they can click the button in the Studio themselves. " +
+  "Use aideos_ask_change to ask the Studio team or chat for a specific change or answer a non-approval question, and aideos_export_film to run a final export through the export gate once nothing waits for owner approval.";
+
+/**
+ * Matches replies that try to say "yes / approve / continue / go on / looks good / export" rather than asking for a change.
+ * Used to ensure aideos_ask_change can never act as a backdoor approval on a waiting script, storyboard, or finished-film gate.
+ */
+const APPROVAL_OR_CONTINUE_PHRASE =
+  /^(?:(?:yes|yeah|yep|yup|sure|ok|okay|fine|approved?|confirm(?:ed)?|agreed?|lgtm|looks\s+good|all\s+good|good\s+to\s+go|go\s+ahead|go\s+on|continue|proceed|carry\s+on|ship\s+it|make\s+(?:the\s+)?film|start\s+filming|export(?:\s+it|\s+now)?|done|no\s+changes?)(?:[\s,.!?;:-]+|$))+$/i;
+
+const EXPLICIT_APPROVAL_INTENT =
+  /\b(?:i\s+approve|owner\s+approv|approved?\s+(?:the\s+)?(?:script|storyboard|film|proposal)|yes[,\s]+(?:go\s+on|go\s+ahead|proceed|continue|approve|make\s+the\s+film|export))\b/i;
+
+function isApprovalOrContinueReply(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  if (saysRecorded(trimmed)) return true;
+  if (APPROVAL_OR_CONTINUE_PHRASE.test(trimmed)) return true;
+  if (EXPLICIT_APPROVAL_INTENT.test(trimmed)) return true;
+  return false;
+}
+
+function changeOnlyNote(message: string): string {
+  return `Change requested via Studio MCP (NOT owner approval - only the owner clicking the button in the Studio can approve or attach a recording): ${message}`;
+}
 
 function json(data: unknown) {
   return reply(JSON.stringify(data, null, 2));
@@ -110,6 +131,7 @@ function filmStageSummary(
 }
 
 function describeNextAction(input: {
+  filmUrl: string;
   exportJob?: { status: string; progress: number; format: string; error?: string } | null;
   storyboard: ReturnType<typeof storyboardStop>;
   workList: readonly Work[];
@@ -117,23 +139,28 @@ function describeNextAction(input: {
   scriptStopInfo: ReturnType<typeof scriptStop>;
   chatWorking: boolean;
 }): string {
-  const { exportJob, storyboard, workList, pendingApproval, scriptStopInfo, chatWorking } = input;
+  const { filmUrl, exportJob, storyboard, workList, pendingApproval, scriptStopInfo, chatWorking } = input;
   if (exportJob && !["done", "failed", "cancelled"].includes(exportJob.status)) {
     const pct = Math.round(exportJob.progress * 100);
     return `Exporting ${exportJob.format} video (${exportJob.status}, ${pct}%).`;
   }
   const waiting = workList.find((w) => w.state === "needs_you");
   if (waiting) {
-    if (waiting.readyToExport) return "Film is ready. Ask the owner if they want to approve and export it.";
+    if (waiting.readyToExport) {
+      return `Film is ready for owner review. The owner approves it with the button in the Studio at ${filmUrl} (no MCP tool can approve it).`;
+    }
     if (waiting.script) {
       return scriptStopInfo.needs === "nothing"
-        ? "Waiting for the owner to approve the script."
-        : "Waiting for the owner to record or attach the voice on the Script page.";
+        ? `Waiting for the owner to approve the script with the button in the Studio at ${filmUrl} (no MCP tool can approve it).`
+        : `Waiting for the owner to record or attach their voice on the Script page in the Studio at ${filmUrl}.`;
+    }
+    if (waiting.storyboard) {
+      return `Storyboard is ready for review (${storyboard.drawnCount} pictures). You can view or comment on pictures here, and the owner approves it with the button in the Studio at ${filmUrl}.`;
     }
     return waiting.question ? `Team is waiting for your answer: ${waiting.question}` : "Team is waiting for your reply.";
   }
   if (storyboard.required && storyboard.needs === "review") {
-    return `Storyboard is ready for review (${storyboard.drawnCount} pictures). Call aideos_get_storyboard to view it, comment on pictures, or approve once the owner says so.`;
+    return `Storyboard is ready for review (${storyboard.drawnCount} pictures). Call aideos_get_storyboard to view or comment on pictures; the owner approves it with the button in the Studio at ${filmUrl}.`;
   }
   if (storyboard.required && (storyboard.state === "drawing" || storyboard.state === "revising")) {
     const total = storyboard.plannedCount ? ` of ${storyboard.plannedCount}` : "";
@@ -153,7 +180,7 @@ function describeNextAction(input: {
     return "Storyboard has not been drawn yet. Ask the Studio team to start working on this film (aideos_ask_change with useTeam: true) before exporting.";
   }
   if (pendingApproval) {
-    return "A film channel, approach and music proposal is waiting for owner approval.";
+    return `A film channel, approach and music proposal is waiting. The owner approves it with the button in the Studio at ${filmUrl} (no MCP tool can approve it).`;
   }
   return "Idle. Ask the owner what they want to change or whether to export.";
 }
@@ -170,19 +197,21 @@ function summarizeWork(work: Work) {
     ...(work.result ? { result: work.result } : {}),
     ...(work.readyToExport ? { readyToExport: true } : {}),
     ...(work.script ? { script: work.script } : {}),
+    ...(work.storyboard ? { storyboard: work.storyboard } : {}),
     ...(work.makes ? { format: work.makes } : {}),
     seat: work.seat,
   };
 }
 
-/** Builds the safe external Studio Control MCP server (no publish, delete, or key-reading tools). */
+/** Builds the safe external Studio Control MCP server (no approve, publish, delete, or key-reading tools). */
 export function createStudioControlMcpServer(deps: StudioControlServerDeps = {}): McpServer {
   const getTeam = deps.team ?? teamRunner;
   const getExportJobs = deps.exportJobs ?? studioExportJobs;
   const sendChat = deps.sendChat ?? sendMessage;
   const stopChat = deps.stopChat ?? stopMessage;
   const readChat = deps.readChat ?? viewChat;
-  const getOwnerName = deps.ownerName ?? (() => userInfo().username);
+  const studioOrigin = (deps.studioOrigin ?? "http://127.0.0.1:3001").replace(/\/+$/, "");
+  const filmAddress = (filmId: string) => `${studioOrigin}/?film=${encodeURIComponent(filmId)}`;
 
   const server = new McpServer(
     { name: "aideos-studio", version: AIDEOS_VERSION },
@@ -229,6 +258,7 @@ export function createStudioControlMcpServer(deps: StudioControlServerDeps = {})
               stage: filmStageSummary(slug, workList, sb.state, sb.required, exportingThis, isDesigned(film)),
               storyboardState: sb.required ? sb.state : "not_required",
               activeWorkCount: openWork.length,
+              filmUrl: filmAddress(slug),
             },
           ];
         });
@@ -296,9 +326,8 @@ export function createStudioControlMcpServer(deps: StudioControlServerDeps = {})
         let teamNotice: string | undefined;
         if (input.startTeam !== false) {
           try {
-            const started = await getTeam().start(created.id, "orchestrator", `Make a film from this:\n\n${input.script}`, undefined, {
-              useRecording: tryUseRecordedTake,
-            });
+            // Never pass useRecording here: attaching a recording is an owner click in the Studio.
+            const started = await getTeam().start(created.id, "orchestrator", `Make a film from this:\n\n${input.script}`);
             teamStarted = true;
             work = summarizeWork(started);
           } catch (error) {
@@ -309,6 +338,7 @@ export function createStudioControlMcpServer(deps: StudioControlServerDeps = {})
         return json({
           ok: true,
           filmId: created.id,
+          filmUrl: filmAddress(created.id),
           title: created.film.title,
           shots: created.film.shots.length,
           formats: created.film.production?.formats ?? ["long", "reel"],
@@ -325,7 +355,7 @@ export function createStudioControlMcpServer(deps: StudioControlServerDeps = {})
     {
       title: "Check film progress and status",
       description:
-        "See how far a film is: team jobs, questions waiting for the owner, script/voice stop, storyboard state and comments, recent chat messages, pending proposal approval, active export job, and the plain-word next action.",
+        "See how far a film is: team jobs, questions waiting for the owner, script/voice stop, storyboard state and comments, recent chat messages, pending proposal approval, active export job, and the plain-word next action (including the Studio address when the owner needs to click an approval button).",
       inputSchema: {
         filmId: z.string().regex(FILM_ID).describe("Film id"),
         format: z.enum(["long", "reel"]).optional().describe("Optional shape (long = wide 16:9, reel = tall 9:16)."),
@@ -335,6 +365,7 @@ export function createStudioControlMcpServer(deps: StudioControlServerDeps = {})
       guarded(() => {
         const film = readFilm(filmId);
         if (!film) return reply(`Film "${filmId}" was not found.`, true);
+        const url = filmAddress(filmId);
         const resolvedFormat = resolveStoryboardFormat(filmId, format);
         const sb = storyboardStop(filmId, resolvedFormat);
         const sStop = scriptStop(filmId, resolvedFormat);
@@ -355,6 +386,40 @@ export function createStudioControlMcpServer(deps: StudioControlServerDeps = {})
         const exportJob = currentExport && currentExport.filmId === filmId ? currentExport : null;
         const hasVoiceover = hasVoiceoverFile(filmId);
 
+        const waitingApprovals: Array<{ kind: "storyboard" | "script" | "film" | "proposal"; message: string; studioUrl: string }> = [];
+        const waitingWork = workList.find((w) => w.state === "needs_you");
+        if (sb.required && sb.needs === "review") {
+          waitingApprovals.push({
+            kind: "storyboard",
+            message: `Storyboard (${resolvedFormat}, ${sb.drawnCount} pictures) waits for owner approval with the button in the Studio.`,
+            studioUrl: url,
+          });
+        }
+        if (waitingWork?.script) {
+          waitingApprovals.push({
+            kind: "script",
+            message:
+              sStop.needs === "nothing"
+                ? "Script waits for owner approval with the button in the Studio."
+                : "Voice recording waits for the owner on the Script page in the Studio.",
+            studioUrl: url,
+          });
+        }
+        if (waitingWork?.readyToExport) {
+          waitingApprovals.push({
+            kind: "film",
+            message: "Finished film waits for owner approval with the button in the Studio.",
+            studioUrl: url,
+          });
+        }
+        if (pendingApproval) {
+          waitingApprovals.push({
+            kind: "proposal",
+            message: "Channel, approach and music proposal waits for owner approval with the button in the Studio.",
+            studioUrl: url,
+          });
+        }
+
         return json({
           film: {
             id: film.id,
@@ -366,6 +431,7 @@ export function createStudioControlMcpServer(deps: StudioControlServerDeps = {})
             isDesigned: isDesigned(film),
             isActive: readActiveFilmId() === filmId,
           },
+          filmUrl: url,
           format: resolvedFormat,
           vision: readVision(filmId)?.answers ?? null,
           scriptStop: sStop,
@@ -392,8 +458,10 @@ export function createStudioControlMcpServer(deps: StudioControlServerDeps = {})
           teamWork: workList.map(summarizeWork),
           recentChat,
           pendingApproval,
+          waitingApprovals,
           exportJob,
           nextAction: describeNextAction({
+            filmUrl: url,
             exportJob,
             storyboard: sb,
             workList,
@@ -433,7 +501,7 @@ export function createStudioControlMcpServer(deps: StudioControlServerDeps = {})
     {
       title: "Comment on a storyboard picture",
       description:
-        "Save, update, or clear a comment on one storyboard picture. Pass an empty comment to clear it. Set requestRevision to true to ask the Studio team to redraw the commented pictures right away, or call aideos_revise_storyboard after commenting on several pictures.",
+        "Save, update, or clear a comment on one storyboard picture. Pass an empty comment to clear it. Set requestRevision to true to ask the Studio team to redraw the commented pictures right away, or call aideos_revise_storyboard after commenting on several pictures. Approving the storyboard is done by the owner with the button in the Studio.",
       inputSchema: {
         filmId: z.string().regex(FILM_ID).describe("Film id"),
         format: z.enum(["long", "reel"]).optional().describe("Optional shape (long = wide 16:9, reel = tall 9:16)."),
@@ -511,120 +579,16 @@ export function createStudioControlMcpServer(deps: StudioControlServerDeps = {})
       }),
   );
 
-  // 8. Approve a waiting gate ONLY when the owner explicitly asked.
-  server.registerTool(
-    "aideos_approve",
-    {
-      title: "Approve a waiting step when the owner says so",
-      description:
-        "Approve a waiting storyboard, script, finished film, or channel/music proposal. Call this ONLY after the owner explicitly told you to approve it; never approve on your own. Pass the exact revision or round shown to the owner (from aideos_film_status) so stale approvals are refused.",
-      inputSchema: {
-        filmId: z.string().regex(FILM_ID).describe("Film id"),
-        what: z.enum(["storyboard", "script", "film", "proposal"]).describe("Which waiting step to approve."),
-        ownerConfirmed: z
-          .literal(true)
-          .describe("Must be true. Set only after the owner explicitly asked you to approve this step."),
-        format: z.enum(["long", "reel"]).optional().describe("Shape for storyboard approval (long = wide 16:9, reel = tall 9:16)."),
-        workId: z.string().optional().describe("Work id for script or film approval (defaults to the single waiting work item)."),
-        revision: z.string().optional().describe("Required for proposal approval: exact proposal revision from aideos_film_status."),
-        scriptRev: z.string().optional().describe("Required for script approval: exact scriptStop.rev from aideos_film_status."),
-        round: z.number().int().min(1).optional().describe("Required for storyboard approval: exact storyboard round from aideos_film_status."),
-      },
-    },
-    ({ filmId, what, format, workId, revision, scriptRev, round }) =>
-      guarded(async () => {
-        const resolvedFormat: StoryboardFormat = resolveStoryboardFormat(filmId, format);
-        const team = getTeam();
-
-        if (what === "storyboard") {
-          const doc = readStoryboard(filmId, resolvedFormat);
-          if (!doc || doc.frames.length === 0) {
-            return reply(`There is no finished ${resolvedFormat} storyboard to approve for "${filmId}".`, true);
-          }
-          if (round === undefined) {
-            return reply(
-              `Pass round (${doc.round} from aideos_film_status) to confirm the owner reviewed this storyboard round.`,
-              true,
-            );
-          }
-          if (doc.round !== round) {
-            return reply(
-              `The storyboard changed to round ${doc.round} in the meantime. Show the new round to the owner before approving.`,
-              true,
-            );
-          }
-          approveStoryboard(filmId, resolvedFormat);
-          const teamResult = await team.storyboardChanged(filmId, resolvedFormat, "approved");
-          return json({
-            ok: true,
-            approved: "storyboard",
-            format: resolvedFormat,
-            round: doc.round,
-            stop: storyboardStop(filmId, resolvedFormat),
-            ...teamResult,
-          });
-        }
-
-        if (what === "proposal") {
-          const current = readFilmApproval(filmId);
-          if (!current) return reply(`There is no pending proposal to approve for "${filmId}".`, true);
-          if (current.approval) {
-            return json({ ok: true, approved: "proposal", alreadyApproved: true, approval: current.approval });
-          }
-          if (!revision) {
-            return reply(
-              "Pass revision (pendingApproval.revision from aideos_film_status) so only the exact choices shown to the owner are approved.",
-              true,
-            );
-          }
-          if (current.revision !== revision) {
-            return reply("The proposal changed in the meantime. Check aideos_film_status and confirm the new choices with the owner first.", true);
-          }
-          const stamped = stampOwnerApproval(filmId, current.revision, getOwnerName());
-          return json({ ok: true, approved: "proposal", record: stamped });
-        }
-
-        const workList = teamWorkOf(team, filmId);
-        if (what === "script") {
-          const target = workId
-            ? workList.find((w) => w.id === workId)
-            : workList.find((w) => w.state === "needs_you" && Boolean(w.script));
-          if (!target) return reply(`No script is waiting for approval on "${filmId}".`, true);
-          if (target.state !== "needs_you" || !target.script) {
-            return reply(`Work "${target.id}" is not waiting for script approval.`, true);
-          }
-          if (!scriptRev) {
-            return reply(
-              "Pass scriptRev (scriptStop.rev from aideos_film_status) so only the exact script words reviewed by the owner are approved.",
-              true,
-            );
-          }
-          const updated = team.agree(filmId, target.id, scriptRev);
-          return json({ ok: true, approved: "script", work: summarizeWork(updated) });
-        }
-
-        const target = workId
-          ? workList.find((w) => w.id === workId)
-          : workList.find((w) => w.state === "needs_you" && Boolean(w.readyToExport));
-        if (!target) return reply(`No finished film check is waiting for approval on "${filmId}".`, true);
-        if (target.state !== "needs_you" || !target.readyToExport) {
-          return reply(`Work "${target.id}" is not waiting for finished film approval.`, true);
-        }
-        const updated = team.agree(filmId, target.id);
-        return json({ ok: true, approved: "film", work: summarizeWork(updated) });
-      }),
-  );
-
-  // 9. Ask for a change (or answer a waiting question).
+  // 8. Ask for a change (or answer a non-approval question). Can never count as owner approval or attach a recording.
   server.registerTool(
     "aideos_ask_change",
     {
       title: "Ask for a change on a film",
       description:
-        "Ask the Studio to make a change on a film, or answer a question the team is waiting on. Routes to a waiting team question, the running team Lead, a new team job (when useTeam or job is set), or the film's chat.",
+        "Ask the Studio to make a specific change on a film, or answer a non-approval team question. This tool can never approve a waiting script, storyboard, or finished film and never attaches voice recordings; only the owner can approve those with the button in the Studio.",
       inputSchema: {
         filmId: z.string().regex(FILM_ID).describe("Film id"),
-        message: z.string().trim().min(1).max(MAX_CHAT_TEXT).describe("What to change, or your answer to the team's question."),
+        message: z.string().trim().min(1).max(MAX_CHAT_TEXT).describe("What to change, or your answer to a non-approval question."),
         workId: z.string().optional().describe("Specific waiting work id to answer."),
         useTeam: z.boolean().optional().describe("Set true to send a new wish to the film's team Lead instead of the single-agent chat."),
         job: z.enum(JOBS).optional().describe("Optional specific team job to start (orchestrator, script, pictures, flow, review)."),
@@ -635,56 +599,105 @@ export function createStudioControlMcpServer(deps: StudioControlServerDeps = {})
     ({ filmId, message, workId, useTeam, job, atSec, format }) =>
       guarded(async () => {
         if (!readFilm(filmId)) return reply(`Film "${filmId}" was not found.`, true);
+        const url = filmAddress(filmId);
         const team = getTeam();
         const workList = teamWorkOf(team, filmId);
+        const moment =
+          atSec !== undefined
+            ? { atSec, format: resolveStoryboardFormat(filmId, format) }
+            : undefined;
 
-        // 1. Answering a waiting team question. An explicit workId must match a waiting item; never silently start different work.
+        // 1. Explicit workId: must match a waiting item, and can never bypass a storyboard or finished-film approval gate.
         if (workId) {
           const matched = workList.find((w) => w.id === workId);
           if (!matched) return reply(`Work "${workId}" was not found on "${filmId}".`, true);
           if (matched.state !== "needs_you") {
             return reply(`Work "${workId}" is not waiting for an answer (current state: ${matched.state}).`, true);
           }
-          const answered = await team.answerWithRecording(filmId, matched.id, message, tryUseRecordedTake, shapeTakeOf);
+          if (matched.storyboard) {
+            return reply(
+              `This work waits for storyboard review. Use aideos_comment_storyboard and aideos_revise_storyboard for picture changes, or have the owner approve the storyboard with the button in the Studio at ${url}.`,
+              true,
+            );
+          }
+          if (matched.readyToExport) {
+            return reply(
+              `This work waits for the owner to approve the finished film with the button in the Studio at ${url}. To ask for a specific change without approving, call aideos_ask_change without workId.`,
+              true,
+            );
+          }
+          if (matched.script) {
+            if (isApprovalOrContinueReply(message)) {
+              return reply(
+                `Only the owner can approve the script or attach a recording with the button in the Studio at ${url}. Describe a specific change if you want the script edited.`,
+                true,
+              );
+            }
+            // Use team.answer (never answerWithRecording) so no recording is attached and script approval stays required.
+            const answered = team.answer(filmId, matched.id, changeOnlyNote(message));
+            return json({ ok: true, mode: "team_change", work: summarizeWork(answered) });
+          }
+          const answered = team.answer(filmId, matched.id, message);
           return json({ ok: true, mode: "team_answer", work: summarizeWork(answered) });
         }
 
-        const waitingTarget =
-          !useTeam && !job
-            ? workList.find((w) => w.state === "needs_you" && !w.readyToExport)
-            : undefined;
+        // 2. Implicit waiting team item when not explicitly starting a new team wish/job.
+        const waitingTarget = !useTeam && !job ? workList.find((w) => w.state === "needs_you") : undefined;
         if (waitingTarget) {
-          const answered = await team.answerWithRecording(filmId, waitingTarget.id, message, tryUseRecordedTake, shapeTakeOf);
+          if (waitingTarget.storyboard) {
+            return reply(
+              `The storyboard is waiting for review. Use aideos_comment_storyboard and aideos_revise_storyboard to request picture changes, or have the owner approve it with the button in the Studio at ${url}.`,
+              true,
+            );
+          }
+          if (waitingTarget.readyToExport) {
+            if (isApprovalOrContinueReply(message)) {
+              return reply(
+                `Only the owner can approve the finished film with the button in the Studio at ${url}. Describe a specific change if you want something edited first.`,
+                true,
+              );
+            }
+            // Keep the readyToExport gate waiting for the owner's Studio click; route the change to film chat.
+            const id = `m-mcp-${crypto.randomUUID().slice(0, 12)}`;
+            sendChat(filmId, { id, text: message, pictures: [], ...(moment ? { moment } : {}) });
+            return json({ ok: true, mode: "chat", messageId: id });
+          }
+          if (waitingTarget.script) {
+            if (isApprovalOrContinueReply(message)) {
+              return reply(
+                `Only the owner can approve the script or attach a recording with the button in the Studio at ${url}. Describe a specific change if you want the script edited.`,
+                true,
+              );
+            }
+            // Use team.answer (never answerWithRecording) so no recording is attached and script approval stays required.
+            const answered = team.answer(filmId, waitingTarget.id, changeOnlyNote(message));
+            return json({ ok: true, mode: "team_change", work: summarizeWork(answered) });
+          }
+          const answered = team.answer(filmId, waitingTarget.id, message);
           return json({ ok: true, mode: "team_answer", work: summarizeWork(answered) });
         }
 
-        // 2. If a team is currently working on the film, deliver the note to the Lead through chat.
-        const moment =
-          atSec !== undefined
-            ? { atSec, format: resolveStoryboardFormat(filmId, format) }
-            : undefined;
+        // 3. If a team is currently working on the film, deliver the note to the Lead through chat.
         if (team.workingOn(filmId)) {
           const id = `m-mcp-${crypto.randomUUID().slice(0, 12)}`;
           sendChat(filmId, { id, text: message, pictures: [], ...(moment ? { moment } : {}), toTeam: true });
           return json({ ok: true, mode: "team_note", messageId: id });
         }
 
-        // 3. Explicit team wish / job.
+        // 4. Explicit team wish / job (never passes useRecording so recordings are never attached without owner click).
         if (useTeam || job) {
-          const started = await team.start(filmId, job ?? "orchestrator", message, undefined, {
-            useRecording: tryUseRecordedTake,
-          });
+          const started = await team.start(filmId, job ?? "orchestrator", message);
           return json({ ok: true, mode: "team_start", work: summarizeWork(started) });
         }
 
-        // 4. Send to the film's chat (the same path as typing in the Studio chat box).
+        // 5. Send to the film's chat (the same path as typing in the Studio chat box).
         const id = `m-mcp-${crypto.randomUUID().slice(0, 12)}`;
         sendChat(filmId, { id, text: message, pictures: [], ...(moment ? { moment } : {}) });
         return json({ ok: true, mode: "chat", messageId: id });
       }),
   );
 
-  // 10. Stop active work on a film.
+  // 9. Stop active work on a film.
   server.registerTool(
     "aideos_stop_work",
     {
@@ -710,19 +723,16 @@ export function createStudioControlMcpServer(deps: StudioControlServerDeps = {})
       }),
   );
 
-  // 11. Export a film through the Studio export gate (only when the owner explicitly asks).
+  // 10. Export a film through the Studio export gate (refuses while anything waits for approval).
   server.registerTool(
     "aideos_export_film",
     {
       title: "Export a finished film",
       description:
-        "Start a final video export (wide 16:9 long or tall 9:16 reel) through the Studio's export gate, end-card voice check and audio master. Call this ONLY when the owner explicitly asked to export. Poll aideos_export_status for progress and the delivered file path.",
+        "Start a final video export (wide 16:9 long or tall 9:16 reel) through the Studio's export gate, end-card voice check and audio master. Refuses while anything is still waiting for owner approval (storyboard, script/voice, finished film, or channel/music proposal). Poll aideos_export_status for progress and the delivered file path.",
       inputSchema: {
         filmId: z.string().regex(FILM_ID).describe("Film id"),
         format: z.enum(["long", "reel"]).optional().describe("Shape to export (defaults to the film's shape, or long)."),
-        ownerConfirmed: z
-          .literal(true)
-          .describe("Must be true. Set only after the owner explicitly asked to export this film."),
       },
     },
     ({ filmId, format }) =>
@@ -733,17 +743,38 @@ export function createStudioControlMcpServer(deps: StudioControlServerDeps = {})
         if (typeof film.title !== "string" || !film.title.trim()) {
           return reply("A film title is required for export.", true);
         }
+        const url = filmAddress(filmId);
         const openWork = teamWorkOf(getTeam(), filmId).filter(isOpenWork);
         if (openWork.length > 0) {
+          const waitingApproval = openWork.find((w) => w.state === "needs_you" && (w.script || w.storyboard || w.readyToExport));
+          if (waitingApproval) {
+            return reply(
+              `This film is waiting for owner approval with the button in the Studio at ${url}. Approve it there before exporting.`,
+              true,
+            );
+          }
           return reply("The Studio team is still working on or waiting on this film. Finish or stop that work before exporting.", true);
         }
         const pendingApproval = readFilmApproval(filmId);
         if (pendingApproval && !pendingApproval.approval) {
-          return reply("Approve the film's channel, approach and music proposal before exporting.", true);
+          return reply(
+            `A channel, approach and music proposal is waiting for owner approval in the Studio at ${url}. Approve it there before exporting.`,
+            true,
+          );
+        }
+        const sStop = scriptStop(filmId, resolvedFormat);
+        if (sStop.needs !== "nothing") {
+          return reply(
+            `The film still needs the owner's voice recording on the Script page in the Studio at ${url} before exporting.`,
+            true,
+          );
         }
         const sb = storyboardStop(filmId, resolvedFormat);
         if (sb.required && sb.needs !== "ready") {
-          return reply("Approve the storyboard before exporting.", true);
+          return reply(
+            `The storyboard is waiting for owner approval with the button in the Studio at ${url}. Approve it there before exporting.`,
+            true,
+          );
         }
         const { job, busy } = startStudioExport(film, resolvedFormat, getExportJobs());
         if (busy) {
@@ -757,7 +788,7 @@ export function createStudioControlMcpServer(deps: StudioControlServerDeps = {})
       }),
   );
 
-  // 12. Check or cancel an export job.
+  // 11. Check or cancel an export job.
   server.registerTool(
     "aideos_export_status",
     {
