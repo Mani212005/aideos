@@ -17,6 +17,7 @@ export interface StoryboardModalProps {
   frames: readonly StoryboardFrame[];
   index: number;
   format: StoryboardFormat;
+  styleFrameId?: string | null;
   readOnly: boolean;
   canComment: boolean;
   busy: boolean;
@@ -31,6 +32,7 @@ export function StoryboardModal({
   frames,
   index,
   format,
+  styleFrameId = null,
   readOnly,
   canComment,
   busy,
@@ -131,11 +133,19 @@ export function StoryboardModal({
           </button>
           <div className="min-w-0 flex-1 text-center">
             <strong className="font-semibold tabular-nums">
-              {index + 1} of {frames.length}
+              {frame.order} of {frames.length}
             </strong>
             <span className="ml-2 text-xs tabular-nums opacity-80">
               {formatTimecode(frame.fromSec)} - {formatTimecode(frame.toSec)}
             </span>
+            {styleFrameId === frame.id ? (
+              <span
+                title="Fixes characters and look for the film"
+                className="ml-2 rounded-full bg-paper-2/20 px-2 py-0.5 text-[11px] font-semibold text-matte-text"
+              >
+                Style
+              </span>
+            ) : null}
           </div>
           <button
             type="button"
@@ -159,7 +169,8 @@ export function StoryboardModal({
           data-testid="storyboard-modal-picture"
           onClick={handleImageClick}
           className={cn(
-            "relative overflow-hidden rounded-[10px] bg-matte leading-none",
+            "relative overflow-hidden rounded-[10px] leading-none",
+            frame.source === "owner" ? "bg-paper-2" : "bg-matte",
             editable ? "cursor-crosshair" : "cursor-default",
             isTall ? "mx-auto max-h-[60vh] aspect-[9/16]" : "w-full aspect-video",
           )}
@@ -181,7 +192,7 @@ export function StoryboardModal({
         </div>
 
         {frame.scriptLine ? (
-          <p className="mt-2 truncate px-1 font-sans text-xs text-matte-text/85" title={frame.scriptLine}>
+          <p className="mt-2 px-1 font-sans text-xs leading-relaxed text-matte-text/90">
             {frame.scriptLine}
           </p>
         ) : null}

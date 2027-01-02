@@ -19,6 +19,7 @@ import { readReelFilm } from "../reelCut/store";
 import { takeBackAfterKill } from "../filmWatch/agentWrites";
 import { readConversation, unbuiltOfChat } from "../studioChat/store";
 import { speaking } from "../studioChat/speaking";
+import { interruptStoryboardDraw } from "../storyboard/storyboardStore";
 import { listVideoPackages, resolvePackageDir } from "../videoPackageLoader";
 import { jobPrompt } from "./jobPrompt";
 import { TeamRunner, type SeatRefusal } from "./teamRunner";
@@ -98,6 +99,9 @@ export function closeLeftWork(): void {
       const folder = resolvePackageDir(film);
       if (fs.existsSync(path.join(folder, "chat"))) takeBackAfterKill(film, unbuiltOfChat(film));
       if (fs.existsSync(path.join(folder, "work.json"))) teamRunner().list(film);
+      for (const fmt of ["long", "reel"] as const) {
+        interruptStoryboardDraw(film, fmt, "The Studio was restarted while the storyboard was drawing.");
+      }
     } catch (error) {
       console.error(`[Studio] could not close what was left open in ${film}`, error);
     }

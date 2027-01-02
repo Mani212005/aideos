@@ -21,7 +21,34 @@ export const MAX_STORYBOARD_COMMENT_CHARS = 1000;
 /** After this many drawing failures the owner is offered "Make the film without a storyboard". */
 export const STORYBOARD_SKIP_AFTER_FAILURES = 2;
 
-type StoryboardState = "idle" | "drawing" | "review" | "revising" | "approved" | "skipped" | "failed";
+export type StoryboardState = "idle" | "drawing" | "review" | "revising" | "approved" | "skipped" | "failed";
+
+/** One planned scene from the film's script/voice timing, used to label empty storyboard slots in place. */
+export interface StoryboardPlannedScene {
+  /** 1-based scene number in the sheet. */
+  order: number;
+  /** Spoken words for this scene. */
+  scriptLine: string;
+  /** Start time in seconds. */
+  fromSec: number;
+  /** End time in seconds. */
+  toSec: number;
+}
+
+/** One ordered tile on the storyboard sheet: either a saved picture or an empty planned scene. */
+export type StoryboardSlot =
+  | {
+      kind: "frame";
+      order: number;
+      frame: StoryboardFrame;
+    }
+  | {
+      kind: "empty";
+      order: number;
+      scriptLine: string;
+      fromSec?: number;
+      toSec?: number;
+    };
 
 /** A normalized point (0..100 percent) pinned on a storyboard picture. */
 export interface StoryboardPin {
@@ -57,6 +84,8 @@ export interface StoryboardFrame {
   sha256: string;
   /** Revision round in which this frame was last drawn (round > 1 marks it "New"). */
   round: number;
+  /** True on the one finished style picture that fixes characters and look for the film. */
+  styleReference?: boolean;
   /** Optional owner comment requesting a change to this picture. */
   comment?: StoryboardComment;
 }
@@ -108,6 +137,12 @@ export interface StoryboardStop {
   state: StoryboardState;
   round: number;
   plannedCount?: number;
+  /** Planned scenes in order from the script so missing slots sit at their real numbers with their words. */
+  plannedScenes?: StoryboardPlannedScene[];
+  /** 1-based picture numbers not yet saved (for example [9, 10, 15, 16]). */
+  missingOrders?: number[];
+  /** True only when a team or chat run is actively drawing right now. */
+  working?: boolean;
   drawnCount: number;
   pendingRevisionIds?: string[];
   failures: number;

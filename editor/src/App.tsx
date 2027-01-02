@@ -321,11 +321,12 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     ],
   );
   const teamStamp = team.wishes.map(({ lead, jobs }) => [lead, ...jobs].map((w) => `${w.id}:${w.state}`).join(",")).join("|");
+  const chatStamp = chat.messages.map((m) => `${m.id}:${m.state}`).join("|");
   const storyboard = useStoryboard(
     film === PLACEHOLDER_FILM ? null : film.id,
     format,
     readOnly,
-    `${project.lastSavedAt ?? 0}:${pictureVersion}:${teamStamp}`,
+    `${project.lastSavedAt ?? 0}:${pictureVersion}:${teamStamp}:${chatStamp}`,
   );
   const storyboardPending = Boolean(
     storyboard.stop?.required &&
@@ -396,7 +397,6 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   useEffect(() => {
     latestFrameRef.current = currentFrame;
   }, [currentFrame]);
-  const chatStamp = chat.messages.map((m) => `${m.id}:${m.state}`).join("|");
   const swimChangeStamp = `${project.lastSavedAt ?? 0}:${pictureVersion}:${teamStamp}:${chatStamp}`;
   const testSwim = useTestSwim(film === PLACEHOLDER_FILM ? "" : film.id, format, readOnly, swimChangeStamp);
   const swimOverlayOpen = stage === "cut" && !showWordsPage && testSwim.open && !testSwim.minimized;
@@ -695,6 +695,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                       <StoryboardView
                         stop={storyboard.stop}
                         wish={wish}
+                        chatWorking={Boolean(chat.working)}
                         busy={storyboard.busy}
                         error={storyboard.error}
                         inspectingApproved={!storyboardPending && inspectingStoryboard}
