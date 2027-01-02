@@ -1,17 +1,8 @@
 #!/usr/bin/env bash
-# File Description: Record the live work view and unified plain errors in a fresh Studio: a real free OpenCode model (no account) running as a solo worker under "All jobs" with live thinking, real aideos commands, inline command inspection, a real Stop, and matching plain error guidance on both chat and storyboard sides.
+# File Description: Record the live work view and unified plain errors in a fresh Studio: a real free OpenCode model (no account) running as a solo worker under "All jobs" with live thinking, real aideos_edit_context command, inline command inspection, a real Stop, and matching plain error guidance on both chat and storyboard sides.
 # Inputs and outputs: Fresh Studio with hello-scene copies and freshly installed OpenCode free model -> continuous real-speed walkthrough for record-proof.yml.
 # Used by: record-proof.yml on PR #1165.
 set -euo pipefail
-
-# Install OpenCode into the runner's clean empty HOME in the background while preparing films.
-install_pid=""
-if ! command -v opencode >/dev/null 2>&1; then
-  xdotool type --delay 10 -- '# Installing OpenCode (free model, no account) and starting Studio...'
-  xdotool key Return
-  (curl -fsSL https://opencode.ai/install | bash -s -- --no-modify-path >"$RUNNER_TEMP/opencode-install.log" 2>&1) &
-  install_pid=$!
-fi
 
 cp -R "$AIDEOS_VIDEOS_DIR/hello-scene" "$AIDEOS_VIDEOS_DIR/live-demo"
 cp -R "$AIDEOS_VIDEOS_DIR/hello-scene" "$AIDEOS_VIDEOS_DIR/error-demo"
@@ -39,7 +30,19 @@ for (const [id, title] of [["live-demo", "Live Model Work"], ["error-demo", "Pla
   const film = JSON.parse(fs.readFileSync(file, "utf8"));
   film.id = id;
   film.title = title;
-  if (id === "error-demo") film.production = { ...(film.production ?? {}), voice: "off" };
+  if (id === "error-demo") {
+    film.shots = [];
+    film.production = { ...(film.production ?? {}), voice: "off" };
+    fs.writeFileSync(
+      path.join(dir, id, "script.md"),
+      [
+        "A wooden desk sits in warm morning sun.",
+        "Two hands fold a square of crisp cream paper.",
+        "Wings open into a clean origami crane.",
+        "The crane rests beside a cup of tea.",
+      ].join("\n"),
+    );
+  }
   fs.writeFileSync(file, JSON.stringify(film, null, 2));
   fs.writeFileSync(path.join(dir, id, "team.json"), JSON.stringify(soloTeam, null, 2));
 }
@@ -75,15 +78,25 @@ beginStoryboardDraw("error-demo", "long", 4);
 recordStoryboardFailure("error-demo", "long", rawFailure);
 '
 
-if [ -n "$install_pid" ]; then
-  wait "$install_pid"
-fi
+# Put OpenCode's install bin dir on PATH before starting Studio so Vite inherits it once installed.
 export PATH="$HOME/.opencode/bin:$PATH"
-command -v opencode >/dev/null 2>&1
+
+# Install OpenCode (free model, no account) and start Studio in parallel.
+install_pid=""
+if ! command -v opencode >/dev/null 2>&1; then
+  (curl -fsSL https://opencode.ai/install | bash -s -- --no-modify-path >"$RUNNER_TEMP/opencode-install.log" 2>&1) &
+  install_pid=$!
+fi
 
 (cd editor && exec ./node_modules/.bin/vite --port 4179 --strictPort --host 127.0.0.1) >"$RUNNER_TEMP/live-view-vite.log" 2>&1 &
 server=$!
 trap 'kill "$server" 2>/dev/null || true' EXIT
+
+if [ -n "$install_pid" ]; then
+  wait "$install_pid"
+fi
+command -v opencode >/dev/null 2>&1
+
 curl --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 -fsS http://127.0.0.1:4179/ >/dev/null
 
 # Enable OpenCode so the solo worker runs on the real free OpenCode model.
@@ -149,15 +162,18 @@ async function until(expression, maxMs = 10000) {
 }
 
 await until('document.querySelector(\'[data-testid="film-chat"]\') !== null', 10000);
+// Let the shared /api/events stream connect before starting work so team_work arrives immediately.
+await wait(1200);
 
 // 1. Start a REAL solo worker turn using the real free OpenCode model (opencode/deepseek-v4.1-flash-free).
 await js(`fetch("/api/films/live-demo/work", {
   method: "POST",
   headers: { "Content-Type": "application/json", "X-Aideos-Studio": "1" },
-  body: JSON.stringify({ text: "Call aideos_get_film to inspect this film, then give me a two-sentence summary of its scenes." })
+  body: JSON.stringify({ text: "Call aideos_edit_context on this film to inspect its scenes, then reply in one short sentence with the scene count." })
 })`);
 
-// Wait for solo worker card ("All jobs") and real thinking + at least one completed command (bounded at 15s).
+// Wait for solo worker card ("All jobs") and real thinking + at least one completed command (bounded at 24s).
+await until('document.querySelector(\'[data-testid="team-card"]\') !== null', 5000);
 await until(`(() => {
   const feed = document.querySelector('[data-testid="live-activity-feed"]');
   if (!feed) return false;
@@ -166,8 +182,8 @@ await until(`(() => {
   const card = document.querySelector('[data-testid="team-card"]');
   const settled = card && card.getAttribute("data-team-state") !== "working" && card.getAttribute("data-team-state") !== "waiting";
   return (hasThought && doneCmd) || settled;
-})()`, 15000);
-await wait(1500);
+})()`, 24000);
+await wait(1200);
 
 // Click a real command row to expand its real Command + Answer inline.
 const expanded = await js(`(() => {
@@ -189,10 +205,10 @@ if (!stoppedNow) {
   await js(`fetch("/api/films/live-demo/work", {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Aideos-Studio": "1" },
-    body: JSON.stringify({ text: "List every shot in detail." })
+    body: JSON.stringify({ text: "Write a detailed shot-by-shot breakdown of every scene." })
   })`);
   await until('[...document.querySelectorAll(\'[data-testid="team-card"] button\')].some((b) => b.innerText.trim() === "Stop")', 4000);
-  await wait(800);
+  await wait(1000);
   await js(`[...document.querySelectorAll('[data-testid="team-card"] button')].find((b) => b.innerText.trim() === "Stop")?.click()`);
 }
 await wait(1500);
@@ -200,11 +216,11 @@ await wait(1500);
 // 3. Open error-demo to show matching plain errors on BOTH chat (with Go on inside the box) and storyboard (with Try again beside it).
 await js('window.location.assign("http://127.0.0.1:4179/?film=error-demo#cut")');
 await until('document.querySelector(\'[data-testid="plain-error-box"]\') !== null && document.querySelector(\'[data-testid="storyboard-view"]\') !== null', 8000);
-await wait(2200);
+await wait(2400);
 
 // Click "Show details" to prove raw text stays one click away.
 await js('document.querySelector(\'[data-testid="plain-error-details-toggle"]\')?.click()');
-await wait(2200);
+await wait(2400);
 
 browser.kill();
 NODE
