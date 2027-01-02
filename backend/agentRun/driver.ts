@@ -14,7 +14,17 @@ import type { RunAgent } from "./agents";
 /** Something the agent did while it ran, in the terms the studio shows. */
 export type RunEvent =
   | { type: "text"; text: string }
-  | { type: "tool"; id: string; title: string; status: "pending" | "in_progress" | "completed" | "failed"; input?: Record<string, unknown> }
+  /** Internal thinking or reasoning summary streamed by the maker's official interface. */
+  | { type: "thought"; text: string; kind?: "summary" | "full" }
+  | {
+      type: "tool";
+      id: string;
+      title: string;
+      status: "pending" | "in_progress" | "completed" | "failed";
+      input?: Record<string, unknown>;
+      /** Bounded excerpt of the tool's real answer or error when the call finishes. */
+      output?: string;
+    }
   | { type: "blocked"; title: string }
   | { type: "note"; text: string }
   /** The id the agent gives this conversation, so a later message can continue it. */
