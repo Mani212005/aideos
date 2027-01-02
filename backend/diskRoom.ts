@@ -13,12 +13,25 @@ import { getVideosDir } from "./videoPackageLoader";
 const EXPECTED_SECONDS = 180;
 const GB = 1024 ** 3;
 
-/** What is free and what a film of this length needs, in GB; null when there is room. */
-function diskShortage(seconds = EXPECTED_SECONDS, statfs?: StatFs): { free: string; need: string } | null {
+/** What is free, what a film of this length needs, and how much is missing, in GB; null when there is room. */
+function diskShortage(seconds = EXPECTED_SECONDS, statfs?: StatFs): { free: string; need: string; missing: string } | null {
   const free = freeDiskBytes(getVideosDir(), statfs);
   // Drawn as the renderer counts it, so this never says there is room where the drawing then refuses.
   const need = estimateOutputBytes(Math.ceil(seconds * 30), 30) + RENDER_RESERVE_BYTES;
-  return free >= need ? null : { free: (Math.floor((free / GB) * 10) / 10).toFixed(1), need: (Math.ceil((need / GB) * 10) / 10).toFixed(1) };
+  if (free >= need) return null;
+  const missing = Math.max(0.1, Math.ceil(((need - free) / GB) * 10) / 10).toFixed(1);
+  return {
+    free: (Math.floor((free / GB) * 10) / 10).toFixed(1),
+    need: (Math.ceil((need / GB) * 10) / 10).toFixed(1),
+    missing,
+  };
+}
+
+/** One plain sentence telling the owner how much space is missing for the final check and that their film is safe. */
+export function missingSpaceSentence(missingGb?: string): string {
+  return missingGb
+    ? `Free about ${missingGb} GB on this Mac to run the final check; your film is safe.`
+    : "Free some space on this Mac to run the final check; your film is safe.";
 }
 
 /** What the owner reads before Start. */
@@ -30,5 +43,5 @@ export function beforeStartSentence(statfs?: StatFs): string | null {
 /** What stands with a film whose last check waits. */
 export function lastCheckWaitsSentence(seconds: number | undefined, statfs?: StatFs): string | null {
   const short = diskShortage(seconds, statfs);
-  return short && `The last check waits for space: this Mac has ${short.free} GB free and it needs ${short.need} GB. You can watch the film now; the check runs by itself once there is room.`;
+  return short && missingSpaceSentence(short.missing);
 }

@@ -12,6 +12,7 @@ import { addTokenUsage, CONNECTION_LABEL, type AgentAlternative, type Job } from
 import { takeProgramSlot } from "../agentRun/programSlots";
 import { trackAgentStop } from "../agentRun/processGroup";
 import type { runSeat } from "../agentRun/seatRun";
+import { missingSpaceSentence } from "../diskRoom";
 import type { checkFilm, CheckOutcome, Sheet } from "../filmCheck/studioCheck";
 import { filmMark } from "../filmCheck/studioCheck";
 import { AgentWrites, takeBackAfterKill, type AgentUndoResult } from "../filmWatch/agentWrites";
@@ -158,6 +159,8 @@ interface Task {
   awaits?: boolean;
   /** Set when the disk had no room to draw the film: this work goes on once there is. */
   needsRoom?: FilmCheck["format"];
+  /** Plain sentence captured when a disk-low check refusal immediately ended the running turn. */
+  roomStopMessage?: string;
   /** Of a Lead: the messages the owner wrote that no turn of it has read yet. */
   unread?: Set<string>;
   /** Of a Lead: how many jobs it gave since the owner last said something. */
@@ -992,6 +995,7 @@ export class TeamRunner {
   /** Has the whole film drawn and judged for running work. It takes minutes, so this returns after a while with how far it is, and the next call goes on waiting. A film that was judged and not changed since is not drawn again. Returns the check with its sheet of stills, what the tools found and the faults seen earlier in this wish, or why there is none. */
   async check(id: string, format: FilmCheck["format"]): Promise<CheckNow | string> {
     const task = this.find(id);
+    if (task?.needsRoom) return task.roomStopMessage ?? task.work.now ?? missingSpaceSentence();
     if (!task?.abort || task.abort.signal.aborted) throw new Error("this work is over");
     const { film, work } = task;
     if (!task.checking) {
@@ -1042,6 +1046,18 @@ export class TeamRunner {
   // Carries out one whole check. Returns why it did not happen, or null when the film was judged; only that counts as one of the wish.
   private async judge(task: Task, wish: Task, check: FilmCheck, signal: AbortSignal): Promise<string | null> {
     const { film, work } = task;
+    // Refuse before starting the renderer when the disk already lacks room, ending the turn immediately.
+    const shortBefore = !signal.aborted ? this.deps.roomShort?.(film, check.format) : null;
+    if (shortBefore) {
+      delete task.checking;
+      wish.checks = Math.max(0, (wish.checks ?? 1) - 1);
+      delete work.check;
+      task.needsRoom = check.format;
+      task.roomStopMessage = shortBefore;
+      this.changed(film);
+      task.abort?.abort();
+      return `The film is not checked yet, because this Mac has no room to draw it. ${shortBefore}`;
+    }
     // Tells the owner how far it is, in steps they can read.
     const onPercent = (percent: number): void => {
       if (work.check !== check || Math.floor(percent / 5) === Math.floor((check.percent ?? 0) / 5)) return;
@@ -1074,9 +1090,13 @@ export class TeamRunner {
       wish.checks = Math.max(0, (wish.checks ?? 1) - 1);
       delete work.check;
       this.changed(film);
-      if (!signal.aborted && "refused" in outcome && outcome.shortOfRoom && this.deps.roomShort?.(film, check.format)) {
+      if (!signal.aborted && "refused" in outcome && outcome.shortOfRoom) {
+        const message = this.deps.roomShort?.(film, check.format) ?? missingSpaceSentence(outcome.missingGb);
         task.needsRoom = check.format;
-        return "The film is not checked yet, because this Mac has no room to draw it. The film itself is ready. Do not check again: say in one line what you did and end your turn. The Studio calls you again when there is room.";
+        task.roomStopMessage = message;
+        // End the running model turn immediately so the model never retries the check in a loop.
+        task.abort?.abort();
+        return `The film is not checked yet, because this Mac has no room to draw it. ${message}`;
       }
       return "refused" in outcome ? outcome.refused : "The check was stopped.";
     }
@@ -1132,10 +1152,44 @@ export class TeamRunner {
   /** Looks again at work that waits for its maker or for a voice: the owner changed the team, a film was spoken, or time went by. */
   reconsider(film?: string): void {
     for (const task of this.all().filter((one) => !film || one.film === film)) {
+      if (task.needsRoom) {
+        const short = this.deps.roomShort?.(task.film, task.needsRoom) ?? null;
+        if (short) {
+          const changed = task.work.now !== short || !task.work.needsRoom;
+          task.held = true;
+          Object.assign(task.work, { state: "waiting", now: short, needsRoom: true as const } satisfies Partial<Work>);
+          delete task.work.alternatives;
+          if (changed) this.changed(task.film);
+          continue;
+        }
+        delete task.needsRoom;
+        delete task.work.needsRoom;
+      }
       task.held = false;
       if (task.work.state === "needs_you" && task.work.script) this.seeVoice(task, task.work.script);
     }
     this.pump();
+  }
+
+  /** Re-checks disk room for work paused by low disk space; spends no model time while space is still short, and resumes once there is room. */
+  checkAgain(film: string, id: string): Work {
+    const task = this.of(film).find((one) => one.work.id === id);
+    if (!task) throw new TeamRefusal(404, "There is no such work in this film.");
+    if (!task.needsRoom) return { ...task.work };
+    const short = this.deps.roomShort?.(film, task.needsRoom) ?? null;
+    if (short) {
+      task.held = true;
+      Object.assign(task.work, { state: "waiting", now: short, needsRoom: true as const } satisfies Partial<Work>);
+      delete task.work.alternatives;
+      this.changed(film);
+      return { ...task.work };
+    }
+    delete task.needsRoom;
+    delete task.work.needsRoom;
+    task.held = false;
+    this.changed(film);
+    this.pump();
+    return { ...task.work };
   }
 
   /** Resolves once no agent works and nothing can start. */
@@ -1331,8 +1385,9 @@ export class TeamRunner {
     if (busy) return () => this.hold(task, { message: busy, alternatives: [] });
     if (task.needsRoom) {
       const short = this.deps.roomShort?.(film, task.needsRoom);
-      if (short) return () => this.hold(task, { message: short, alternatives: [] });
+      if (short) return () => this.holdForRoom(task, short);
       delete task.needsRoom;
+      delete task.work.needsRoom;
     }
     const { agent, model, effort } = work.seat;
     // Another maker does not know this session: it starts from the film's files and the whole order.
@@ -1389,7 +1444,14 @@ export class TeamRunner {
       signal,
     ).finally(untrack);
     if (ran.usage) applyUsage(ran.usage);
-    const takenBack = await this.closeWrites(task, ran.ok && !ran.cancelled) ? TAKEN_BACK : "";
+    const stoppedForRoom = Boolean(task.needsRoom && task.roomStopMessage);
+    const takenBack = await this.closeWrites(task, (ran.ok && !ran.cancelled) || stoppedForRoom) ? TAKEN_BACK : "";
+    if (stoppedForRoom) {
+      const message = task.roomStopMessage!;
+      delete task.roomStopMessage;
+      task.next = [task.next, "There is room on the disk again. Check the film now."].filter(Boolean).join("\n\n");
+      return () => this.holdForRoom(task, message);
+    }
     if (ran.cancelled) return () => this.end(task, "stopped");
     if (ran.ok) {
       // Only what was in the prompt is read; what came during the turn stays for the next one.
@@ -1402,9 +1464,10 @@ export class TeamRunner {
       const short = task.needsRoom && this.deps.roomShort?.(film, task.needsRoom);
       if (short && !asked) {
         task.next = [task.next, "There is room on the disk again. Check the film now."].filter(Boolean).join("\n\n");
-        return () => this.hold(task, { message: short, alternatives: [] });
+        return () => this.holdForRoom(task, short);
       }
       delete task.needsRoom;
+      delete task.work.needsRoom;
       if (asked && !this.waitsForWords(task)) return () => this.needOwner(task, asked, task.choices);
       // A question of the Lead stands beside the words, never in their place.
       if (asked) return () => { work.result = asked; this.askAboutScript(task, task.choices); };
@@ -1427,7 +1490,17 @@ export class TeamRunner {
   // Lets work wait for its maker, with the reason and who could take it.
   private hold(task: Task, refused: SeatRefusal): void {
     task.held = true;
+    delete task.work.needsRoom;
     Object.assign(task.work, { state: "waiting", now: refused.message, alternatives: refused.alternatives } satisfies Partial<Work>);
+    delete task.work.sceneId;
+    this.changed(task.film);
+  }
+
+  // Ends the turn and waits for disk space without asking the model again until room returns.
+  private holdForRoom(task: Task, message: string): void {
+    task.held = true;
+    Object.assign(task.work, { state: "waiting", now: message, needsRoom: true as const } satisfies Partial<Work>);
+    delete task.work.alternatives;
     delete task.work.sceneId;
     this.changed(task.film);
   }
@@ -1556,9 +1629,9 @@ export class TeamRunner {
       }
     }
     if (task.folder) fs.rmSync(task.folder, { recursive: true, force: true });
-    for (const key of ["now", "question", "choices", "script", "storyboard", "alternatives", "sceneId"] as const) delete work[key];
+    for (const key of ["now", "question", "choices", "script", "storyboard", "alternatives", "needsRoom", "sceneId"] as const) delete work[key];
     Object.assign(work, { state, endedAt: new Date().toISOString(), ...(result ? { result } : {}) } satisfies Partial<Work>);
-    for (const key of ["folder", "workDir", "session", "next", "asked", "choices", "held", "awaits", "unread", "needsRoom", "record", "sheet", "measured", "mayStay", "wroteScript"] as const) delete task[key];
+    for (const key of ["folder", "workDir", "session", "next", "asked", "choices", "held", "awaits", "unread", "needsRoom", "roomStopMessage", "record", "sheet", "measured", "mayStay", "wroteScript"] as const) delete task[key];
     if (!work.change && !this.jobsOf(work.id).some((job) => isUnfinished(job.work))) this.dropCopies(task);
     this.changed(task.film);
     const lead = work.by ? this.find(work.by) : undefined;

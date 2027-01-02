@@ -585,7 +585,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                   team={team}
                   shownElsewhereWorkIds={
                     showProcessingScreen && filmScreen.mode === "processing"
-                      ? [filmScreen.view.asking?.work.id, filmScreen.view.stuck?.work.id].filter((id): id is string => Boolean(id))
+                      ? [filmScreen.view.asking?.work.id, filmScreen.view.stuck?.work.id, filmScreen.view.needsRoom?.work.id].filter((id): id is string => Boolean(id))
                       : undefined
                   }
                   onOpenTank={openTank}
@@ -757,6 +757,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                           onStopTeam={(lead) => void team.stop(lead.id)}
                           onAnswer={(work, text) => void team.answer(work.id, text)}
                           onInstead={(job, chosenAgent, model) => void team.instead(job, chosenAgent, model)}
+                          onCheckAgain={(work) => void team.checkAgain(work.id)}
                           onConnectMaker={() => {
                             setTeamRefused(null);
                             openTank({ step: "makers" });
