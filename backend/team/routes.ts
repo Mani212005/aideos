@@ -6,6 +6,7 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
+import { liveActivity } from "../agentBridge/liveActivity";
 import { handleApprovalRoute } from "../filmApproval/routes";
 import type { StudioRouteDeps } from "../server/http";
 import { MAX_CHAT_TEXT } from "../studioChat/types";
@@ -85,6 +86,7 @@ const ADDRESSES: Address[] = [
       },
     },
   },
+  { path: /^\/api\/films\/([^/]+)\/activity$/, methods: { GET: ({ film }) => [200, liveActivity.snapshot(film)] } },
   { path: /^\/api\/films\/([^/]+)\/work\/stop$/, methods: { POST: ({ film, runner }) => [200, { stopped: runner().stopAll(film) }] } },
   {
     path: /^\/api\/films\/([^/]+)\/work\/([^/]+)\/stop$/,

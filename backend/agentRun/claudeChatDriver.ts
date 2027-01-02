@@ -21,8 +21,39 @@ interface StreamLine {
   session_id?: string;
   is_error?: boolean;
   result?: string;
-  event?: { type?: string; delta?: { type?: string; text?: string } };
-  message?: { content?: Array<{ type?: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; is_error?: boolean }> };
+  event?: { type?: string; delta?: { type?: string; text?: string; thinking?: string } };
+  message?: {
+    content?: Array<{
+      type?: string;
+      id?: string;
+      name?: string;
+      thinking?: string;
+      input?: Record<string, unknown>;
+      tool_use_id?: string;
+      content?: unknown;
+      is_error?: boolean;
+    }>;
+  };
+}
+
+const TOOL_OUTPUT_KEEP = 2000;
+
+// Extracts a short plain-text excerpt from a Claude tool_result content field (string or content-block list).
+function extractToolOutput(content: unknown): string | undefined {
+  if (typeof content === "string") return content.trim().slice(0, TOOL_OUTPUT_KEEP) || undefined;
+  if (Array.isArray(content)) {
+    const parts = content
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item && typeof item === "object" && typeof (item as { text?: unknown }).text === "string") {
+          return (item as { text: string }).text;
+        }
+        return "";
+      })
+      .filter(Boolean);
+    return parts.join("\n").trim().slice(0, TOOL_OUTPUT_KEEP) || undefined;
+  }
+  return undefined;
 }
 
 /** Drives Claude Code for the film chat. */
@@ -39,6 +70,7 @@ export const claudeChatDriver: AgentDriver = {
     // What Claude prints beside its stream, such as why it cannot start.
     const plain: string[] = [];
     const titles = new Map<string, string>();
+    let streamedThinking = false;
     // Reports what one line of the stream says; a line that is not JSON is not part of the stream.
     const read = (line: string): void => {
       let said: StreamLine;
@@ -49,10 +81,22 @@ export const claudeChatDriver: AgentDriver = {
         return;
       }
       if (said.type === "system" && said.subtype === "init" && said.session_id) onEvent({ type: "session", id: said.session_id });
-      else if (said.type === "stream_event" && said.event?.type === "message_start") onEvent({ type: "text", text: "\n\n" });
-      else if (said.type === "stream_event" && said.event?.delta?.type === "text_delta") onEvent({ type: "text", text: said.event.delta.text ?? "" });
+      else if (said.type === "stream_event" && said.event?.type === "message_start") {
+        streamedThinking = false;
+        onEvent({ type: "text", text: "\n\n" });
+      } else if (said.type === "stream_event" && said.event?.delta?.type === "thinking_delta" && said.event.delta.thinking) {
+        streamedThinking = true;
+        onEvent({ type: "thought", text: said.event.delta.thinking, kind: "summary" });
+      } else if (said.type === "stream_event" && said.event?.delta?.type === "text_delta") onEvent({ type: "text", text: said.event.delta.text ?? "" });
       else if (said.type === "result") final = said;
-      else for (const event of toolEvents(said, titles)) onEvent(event);
+      else {
+        if (said.type === "assistant" && !streamedThinking) {
+          for (const block of said.message?.content ?? []) {
+            if (block.type === "thinking" && block.thinking) onEvent({ type: "thought", text: block.thinking, kind: "summary" });
+          }
+        }
+        for (const event of toolEvents(said, titles)) onEvent(event);
+      }
     };
     const decoder = new StringDecoder("utf8");
     let rest = "";
@@ -82,6 +126,9 @@ function toolEvents(line: StreamLine, titles: Map<string, string>): RunEvent[] {
       return [{ type: "tool", id: block.id, title, status: "in_progress", input: block.input }];
     }
     const title = line.type === "user" && block.type === "tool_result" && block.tool_use_id ? titles.get(block.tool_use_id) : undefined;
-    return title ? [{ type: "tool", id: block.tool_use_id!, title, status: block.is_error ? "failed" : "completed" }] : [];
+    const output = title ? extractToolOutput(block.content) : undefined;
+    return title
+      ? [{ type: "tool", id: block.tool_use_id!, title, status: block.is_error ? "failed" : "completed", ...(output ? { output } : {}) }]
+      : [];
   });
 }
