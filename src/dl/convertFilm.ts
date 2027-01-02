@@ -16,6 +16,8 @@ import { DEFAULT_FPS } from "./defaults";
 
 import { keepEffectRules, type Film, type Shot, type AudioClip, type VideoClip, type OverlayClip, type Soundtrack } from "./schema";
 import { soundtrackItem, soundtrackItemSrc } from "./audio/sectionMixer";
+import { findRealSoundEffect } from "./audio/foleyLibrary";
+import { soundtrackMixDefault } from "./schema";
 import {
   EFFECTS_LANE_ID,
   type LayeredFilm,
@@ -652,8 +654,12 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
       }
     : undefined;
 
+  const effects = sfxClips.filter(isSoundtrackSfxClip);
   const plainSfxClips = sfxClips.filter(isPlainSfx);
-  const sfx = plainSfxClips.length > 0
+  // Once a film carries library sound effects in soundtrack.sfx, carry any legacy film.sfx clips into soundtrack.sfx
+  // too so normalizeFilmSoundtrack never silences them.
+  const carryLegacyIntoSoundtrack = effects.length > 0 && plainSfxClips.length > 0;
+  const sfx = plainSfxClips.length > 0 && !carryLegacyIntoSoundtrack
     ? plainSfxClips.map((c) => ({
         timeSec: c.position,
         src: (c.payload as AudioPayload).src,
@@ -662,60 +668,83 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
     : undefined;
 
   // Effects that nobody touched keep what only the scorer writes (`generated`), so AIDeos still knows them as its own.
-  const effects = sfxClips.filter(isSoundtrackSfxClip);
   const before = base?.soundtrack?.sfx ?? [];
-  const effectsUntouched = effects.length === before.length && effects.every((c) => {
+  const effectsUntouched = !carryLegacyIntoSoundtrack && effects.length === before.length && effects.every((c) => {
     const was = before[Number(/^clip-soundtrack-sfx-(\d+)/.exec(c.id)?.[1])], p = c.payload as AudioPayload | undefined;
     return was && c.position === was.timeSec && (c.volume ?? 1) === (was.volume ?? 1) && p?.itemId === was.item && p.src === effectSrc(was) && (p.gainDb ?? 0) === (was.gainDb ?? 0);
   });
 
-  const soundtrack: Soundtrack | undefined = base?.soundtrack
+  const soundtrack: Soundtrack | undefined = base?.soundtrack || effects.length > 0
     ? {
-        ...base.soundtrack,
-        sections: musicClips.filter(isSoundtrackSectionClip).map((c) => {
-          const p = c.payload as AudioPayload | undefined;
-          const dur = c.end - c.start;
-          const itemIdentity = p?.itemId || p?.src || c.id;
-          const index = Number(/^clip-music-section-(\d+)/.exec(c.id)?.[1]);
-          const origSec = base.soundtrack?.sections[index];
-          const derivedSrc = origSec ? librarySrc(origSec) : undefined;
-          const keepSrc = origSec?.src !== undefined || (p?.src !== undefined && p.src !== derivedSrc);
-          const sha256 = origSec?.sha256;
-          return {
-            role: p?.role || origSec?.role || "explain",
-            item: itemIdentity,
-            ...(sha256 === undefined ? {} : { sha256 }),
-            from: c.position,
-            to: c.position + dur,
-            offsetSec: c.start,
-            // A clip starts where the film says; another start is the owner's own.
-            ...(origSec && (origSec.startChosen || Math.abs(c.start - (origSec.offsetSec ?? 0)) > 0.001) ? { startChosen: true } : {}),
-            ...(origSec?.beatShiftFrames === undefined ? {} : { beatShiftFrames: origSec.beatShiftFrames }),
-            crossfadeSec: p?.crossfadeSec ?? origSec?.crossfadeSec ?? 0,
-            ...(keepSrc ? { src: p?.src } : {}),
-            volume: c.volume ?? 1,
-            duckUnderVoiceover: p?.duckUnderVoiceover ?? origSec?.duckUnderVoiceover ?? true,
-          };
+        ...(base?.soundtrack ?? {
+          sections: [],
+          speech: [],
+          mix: soundtrackMixDefault,
+          sfx: [],
+          credits: [],
         }),
-        sfx: effectsUntouched ? before : effects.map((c) => {
-          const p = c.payload as AudioPayload | undefined;
-          const itemIdentity = p?.itemId || p?.src || c.id;
-          const index = Number(/^clip-soundtrack-sfx-(\d+)/.exec(c.id)?.[1]);
-          const origSfx = base.soundtrack?.sfx[index];
-          const derivedSrc = origSfx ? librarySrc(origSfx) : undefined;
-          const keepSrc = origSfx?.src !== undefined || (p?.src !== undefined && p.src !== derivedSrc);
-          const sha256 = origSfx?.sha256;
-          const event = p?.event || origSfx?.event;
-          return {
-            item: itemIdentity,
-            ...(sha256 === undefined ? {} : { sha256 }),
-            timeSec: c.position,
-            gainDb: p?.gainDb ?? origSfx?.gainDb ?? 0,
-            ...(event === undefined ? {} : { event }),
-            ...(keepSrc ? { src: p?.src } : {}),
-            volume: c.volume ?? 1,
-          };
-        }),
+        sections: base?.soundtrack
+          ? musicClips.filter(isSoundtrackSectionClip).map((c) => {
+              const p = c.payload as AudioPayload | undefined;
+              const dur = c.end - c.start;
+              const itemIdentity = p?.itemId || p?.src || c.id;
+              const index = Number(/^clip-music-section-(\d+)/.exec(c.id)?.[1]);
+              const origSec = base.soundtrack?.sections[index];
+              const derivedSrc = origSec ? librarySrc(origSec) : undefined;
+              const keepSrc = origSec?.src !== undefined || (p?.src !== undefined && p.src !== derivedSrc);
+              const sha256 = origSec?.sha256;
+              return {
+                role: p?.role || origSec?.role || "explain",
+                item: itemIdentity,
+                ...(sha256 === undefined ? {} : { sha256 }),
+                from: c.position,
+                to: c.position + dur,
+                offsetSec: c.start,
+                // A clip starts where the film says; another start is the owner's own.
+                ...(origSec && (origSec.startChosen || Math.abs(c.start - (origSec.offsetSec ?? 0)) > 0.001) ? { startChosen: true } : {}),
+                ...(origSec?.beatShiftFrames === undefined ? {} : { beatShiftFrames: origSec.beatShiftFrames }),
+                crossfadeSec: p?.crossfadeSec ?? origSec?.crossfadeSec ?? 0,
+                ...(keepSrc ? { src: p?.src } : {}),
+                volume: c.volume ?? 1,
+                duckUnderVoiceover: p?.duckUnderVoiceover ?? origSec?.duckUnderVoiceover ?? true,
+              };
+            })
+          : [],
+        sfx: effectsUntouched && base?.soundtrack ? before : [
+          ...(carryLegacyIntoSoundtrack
+            ? plainSfxClips.map((c) => {
+                const src = (c.payload as AudioPayload).src;
+                return {
+                  item: src,
+                  src,
+                  timeSec: c.position,
+                  gainDb: 0,
+                  volume: c.volume ?? 1,
+                };
+              })
+            : []),
+          ...effects.map((c) => {
+            const p = c.payload as AudioPayload | undefined;
+            const itemIdentity = p?.itemId || p?.src || c.id;
+            const index = Number(/^clip-soundtrack-sfx-(\d+)/.exec(c.id)?.[1]);
+            const candidateOrig = base?.soundtrack?.sfx[index];
+            const origSfx = candidateOrig && candidateOrig.item === itemIdentity ? candidateOrig : undefined;
+            const foleyItem = findRealSoundEffect(itemIdentity);
+            const derivedSrc = origSfx ? librarySrc(origSfx) : foleyItem ? soundtrackItemSrc(foleyItem) : undefined;
+            const keepSrc = origSfx?.src !== undefined || (p?.src !== undefined && p.src !== derivedSrc);
+            const sha256 = origSfx?.sha256 ?? foleyItem?.sha256;
+            const event = p?.event || origSfx?.event;
+            return {
+              item: itemIdentity,
+              ...(sha256 === undefined ? {} : { sha256 }),
+              timeSec: c.position,
+              gainDb: p?.gainDb ?? origSfx?.gainDb ?? 0,
+              ...(event === undefined ? {} : { event }),
+              ...(keepSrc ? { src: p?.src } : {}),
+              volume: c.volume ?? 1,
+            };
+          }),
+        ].sort((a, b) => a.timeSec - b.timeSec),
       }
     : undefined;
 

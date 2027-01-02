@@ -8,12 +8,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { buildTimeline } from "../../src/dl/camera";
+import { DEFAULT_FPS } from "../../src/dl/defaults";
+import { deliveryTimeline } from "../../src/dl/delivery";
+import { DEFAULT_SFX_VOLUME, isRealSoundEffect } from "../../src/dl/audio/foleyLibrary";
 import { filmDirection } from "../../src/dl/productionControls";
-import { filmSchema, type Film } from "../../src/dl/schema";
+import { filmSchema, keepEffectRules, soundtrackMixDefault, type Film, type Soundtrack, type SoundtrackSfx } from "../../src/dl/schema";
 import { readStoredFilm } from "../pipeline/filmStore";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { fetchAudioItem, loadAudioLibrary, verifyAudioItem } from "../audioLibrary/library";
+import { fetchAudioItem, getDefaultLibraryPath, loadAudioLibrary, verifyAudioItem } from "../audioLibrary/library";
 import type { AudioItem } from "../audioLibrary/schema";
+import { sha256File } from "../sha256";
 import { checkSoundtrack } from "../designCheck/soundtrack";
 import type { DesignFinding } from "../designCheck/designCheck";
 import { prepareSoundtrack } from "../soundtrack";
@@ -23,12 +28,22 @@ import { cuesOfFilm } from "../sceneKit";
 import { readTimedWords } from "../timedWords";
 import { resolveCue } from "./cues";
 import { designSpecSchema, specSoundtrackSchema, type SpecSoundtrack } from "./spec";
-import { resolveSoundtrack } from "./soundtrack";
+import { detectVisualEvent, resolveSoundtrack } from "./soundtrack";
 
 const soundtrackEditSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("swap"), section: z.number().int().min(0), item: z.string().min(1) }).strict(),
   z.object({ kind: z.literal("beat"), on: z.boolean() }).strict(),
   z.object({ kind: z.literal("level"), channel: z.enum(["music", "sfx"]), volume: z.number().min(0).max(1) }).strict(),
+  z.object({
+    kind: z.literal("add_sfx"),
+    item: z.string().min(1),
+    timeSec: z.number().min(0),
+    volume: z.number().min(0).max(1).optional(),
+    event: z.string().min(1).optional(),
+  }).strict(),
+  z.object({ kind: z.literal("move_sfx"), index: z.number().int().min(0), timeSec: z.number().min(0) }).strict(),
+  z.object({ kind: z.literal("set_sfx_volume"), index: z.number().int().min(0), volume: z.number().min(0).max(1) }).strict(),
+  z.object({ kind: z.literal("remove_sfx"), index: z.number().int().min(0) }).strict(),
 ]);
 export type SoundtrackEdit = z.infer<typeof soundtrackEditSchema>;
 export const studioSoundtrackRequestSchema = z.object({
@@ -76,6 +91,26 @@ function studioSoundtrackSpec(film: Film, previous?: SpecSoundtrack): SpecSoundt
     }
     return frame;
   };
+  const usedPreviousSfx = new Set<number>();
+  // Matches an authored effect cue by item and resolved frame so adding, removing or reordering effects keeps word-bound cues on untouched entries.
+  const matchSfxCue = (item: string, seconds: number): string | number => {
+    const frame = Math.round(seconds * film.fps);
+    const previousList = previous?.sfx ?? [];
+    for (let i = 0; i < previousList.length; i++) {
+      if (usedPreviousSfx.has(i)) continue;
+      const candidate = previousList[i];
+      if (candidate.item !== item) continue;
+      try {
+        if (resolveCue(candidate.at, cues) === frame) {
+          usedPreviousSfx.add(i);
+          return candidate.at;
+        }
+      } catch {
+        /* A removed shot becomes an absolute cue. */
+      }
+    }
+    return frame;
+  };
   return specSoundtrackSchema.parse({
     sections: film.soundtrack.sections.map((section, index) => ({
       role: section.role, item: section.item,
@@ -84,8 +119,8 @@ function studioSoundtrackSpec(film: Film, previous?: SpecSoundtrack): SpecSoundt
       // The engine's own ending of the last section is not a choice and stays out of the design.
       ...(section.startChosen || index < film.soundtrack!.sections.length - 1 ? { offsetSec: section.offsetSec } : {}), volume: section.volume ?? 1,
     })),
-    sfx: film.soundtrack.sfx.map((effect, index) => ({
-      item: effect.item, at: cueAt(previous?.sfx[index]?.at, effect.timeSec),
+    sfx: film.soundtrack.sfx.map((effect) => ({
+      item: effect.item, at: matchSfxCue(effect.item, effect.timeSec),
       gainDb: effect.gainDb, event: effect.event, volume: effect.volume ?? 1,
     })),
     ...(film.soundtrack.quiet ? { quiet: film.soundtrack.quiet.map((moment, index) => ({ at: cueAt(previous?.quiet?.[index]?.at, moment.timeSec), why: moment.why })) } : {}),
@@ -132,6 +167,157 @@ export function persistStudioSoundtrack(film: Film): void {
   fs.writeFileSync(file, JSON.stringify({ ...spec, soundtrack }, null, 2) + "\n");
 }
 
+type SfxEdit =
+  | Extract<SoundtrackEdit, { kind: "add_sfx" | "move_sfx" | "set_sfx_volume" | "remove_sfx" }>
+  | { kind: "level"; channel: "sfx"; volume: number };
+
+function isSfxEdit(edit: SoundtrackEdit): edit is SfxEdit {
+  return (
+    edit.kind === "add_sfx" ||
+    edit.kind === "move_sfx" ||
+    edit.kind === "set_sfx_volume" ||
+    edit.kind === "remove_sfx" ||
+    (edit.kind === "level" && edit.channel === "sfx")
+  );
+}
+
+// Removes the auto-generated marker when the owner edits an effect so rebuilds preserve the owner's choice.
+function withoutGeneratedFlag(effect: SoundtrackSfx): SoundtrackSfx {
+  const { generated: _generated, ...rest } = effect;
+  return rest;
+}
+
+// Maps a moment chosen on a beat-shifted timeline back onto the film's unshifted clock so re-applying beat timing lands on the same visible cut or moment.
+function unshiftBeatTime(shiftedFilm: Film, plainFilm: Film, timeSec: number): number {
+  const fps = shiftedFilm.fps ?? DEFAULT_FPS;
+  if (!shiftedFilm.shots.length || shiftedFilm.shots.length !== plainFilm.shots.length) return timeSec;
+  const shiftedTimeline = buildTimeline(shiftedFilm, shiftedFilm.voiceover?.durationSec);
+  const plainTimeline = buildTimeline(plainFilm, plainFilm.voiceover?.durationSec);
+  const snapTolerance = 1.5 / fps;
+  for (let i = 0; i < shiftedTimeline.length; i++) {
+    const shiftedStart = shiftedTimeline[i].from / fps;
+    const plainStart = plainTimeline[i].from / fps;
+    if (Math.abs(timeSec - shiftedStart) <= snapTolerance) return Number(plainStart.toFixed(3));
+  }
+  for (let i = 0; i < shiftedTimeline.length; i++) {
+    const sFrom = shiftedTimeline[i].from / fps;
+    const sTo = shiftedTimeline[i].to / fps;
+    if (timeSec >= sFrom && timeSec <= sTo) {
+      const pFrom = plainTimeline[i].from / fps;
+      const pTo = plainTimeline[i].to / fps;
+      const span = sTo - sFrom;
+      if (span <= 0) return Number(pFrom.toFixed(3));
+      const ratio = (timeSec - sFrom) / span;
+      return Number((pFrom + ratio * (pTo - pFrom)).toFixed(3));
+    }
+  }
+  return timeSec;
+}
+
+// Applies a sound-effect edit to any film (with or without a visual design spec yet), enforcing real foley only.
+async function applyStudioSfxEdit(film: Film, edit: SfxEdit, format: "long" | "reel"): Promise<Film> {
+  const library = loadAudioLibrary();
+  const fps = film.fps ?? DEFAULT_FPS;
+  const carriedLegacy = !film.soundtrack?.sfx?.length && Boolean(film.sfx?.length);
+  const currentSfx: SoundtrackSfx[] = carriedLegacy
+    ? (film.sfx ?? []).map((entry) => ({
+        item: entry.src,
+        src: entry.src,
+        timeSec: entry.timeSec,
+        gainDb: 0,
+        volume: entry.volume ?? 1,
+      }))
+    : [...(film.soundtrack?.sfx ?? [])];
+  let addedItem: AudioItem | undefined;
+  const maxSec = film.shots.length > 0 ? deliveryTimeline(film, format).totalFrames / fps : undefined;
+
+  const assertWithinFilm = (timeSec: number) => {
+    if (maxSec !== undefined && timeSec > maxSec + 0.05) {
+      throw new Error(`Sound effect time ${timeSec.toFixed(2)}s is past the end of the film (${maxSec.toFixed(2)}s).`);
+    }
+  };
+
+  if (edit.kind === "add_sfx") {
+    const item = library.items.find((candidate) => candidate.id === edit.item);
+    if (!item || !isRealSoundEffect(item)) {
+      throw new Error("Choose a real recorded sound effect with a clear no-credit licence from the library.");
+    }
+    assertWithinFilm(edit.timeSec);
+    const timeSec = Number(Math.max(0, edit.timeSec).toFixed(3));
+    const event = edit.event ?? detectVisualEvent(film, timeSec, fps);
+    const volume = edit.volume ?? DEFAULT_SFX_VOLUME;
+    currentSfx.push({
+      item: item.id,
+      sha256: item.sha256,
+      timeSec,
+      gainDb: 0,
+      event,
+      volume,
+    });
+    currentSfx.sort((a, b) => a.timeSec - b.timeSec);
+    addedItem = item;
+  } else if (edit.kind === "move_sfx") {
+    const target = currentSfx[edit.index];
+    if (!target) throw new Error("This sound effect no longer exists.");
+    assertWithinFilm(edit.timeSec);
+    const timeSec = Number(Math.max(0, edit.timeSec).toFixed(3));
+    currentSfx[edit.index] = {
+      ...withoutGeneratedFlag(target),
+      timeSec,
+      event: detectVisualEvent(film, timeSec, fps),
+    };
+    currentSfx.sort((a, b) => a.timeSec - b.timeSec);
+  } else if (edit.kind === "set_sfx_volume") {
+    const target = currentSfx[edit.index];
+    if (!target) throw new Error("This sound effect no longer exists.");
+    currentSfx[edit.index] = { ...withoutGeneratedFlag(target), volume: edit.volume };
+  } else if (edit.kind === "remove_sfx") {
+    if (edit.index < 0 || edit.index >= currentSfx.length) {
+      throw new Error("This sound effect no longer exists.");
+    }
+    currentSfx.splice(edit.index, 1);
+  } else {
+    // Scales individual effect levels proportionally so the owner's relative balance is preserved.
+    const currentPeak = currentSfx.reduce((max, entry) => Math.max(max, entry.volume ?? 1), 0);
+    for (let i = 0; i < currentSfx.length; i++) {
+      const currentVol = currentSfx[i].volume ?? 1;
+      const nextVol = currentPeak > 0
+        ? Number(Math.min(1, Math.max(0, (currentVol / currentPeak) * edit.volume)).toFixed(3))
+        : edit.volume;
+      currentSfx[i] = { ...withoutGeneratedFlag(currentSfx[i]), volume: nextVol };
+    }
+  }
+
+  const baseSoundtrack: Soundtrack = film.soundtrack ?? {
+    library: sha256File(getDefaultLibraryPath()),
+    sections: [],
+    speech: [],
+    mix: soundtrackMixDefault,
+    sfx: [],
+    credits: [],
+  };
+  const nextSoundtrack: Soundtrack = {
+    ...baseSoundtrack,
+    library: baseSoundtrack.library ?? sha256File(getDefaultLibraryPath()),
+    sfx: currentSfx,
+  };
+  const { sfx: _legacySfx, ...filmWithoutLegacySfx } = film;
+  const candidateFilm: Film = carriedLegacy
+    ? { ...filmWithoutLegacySfx, soundtrack: nextSoundtrack }
+    : { ...film, soundtrack: nextSoundtrack };
+  const rebuilt = keepEffectRules(candidateFilm, film);
+  assertSoundtrackValid(rebuilt, format, library);
+
+  if (addedItem) {
+    await fetchAudioItem(addedItem);
+    const result = verifyAudioItem(addedItem);
+    if (result.status !== "valid") {
+      throw new Error(result.message ?? "This sound effect is not available in the audio cache.");
+    }
+  }
+  return prepareSoundtrack(rebuilt);
+}
+
 // Rebuilds only the sound design so a track swap never resets the owner's visual or timeline edits.
 export async function rebuildStudioSoundtrack(film: Film, edit: SoundtrackEdit, format: "long" | "reel"): Promise<Film> {
   const isCinema = filmDirection(film) === "cinema";
@@ -148,8 +334,16 @@ export async function rebuildStudioSoundtrack(film: Film, edit: SoundtrackEdit, 
     return prepareSoundtrack(timed);
   }
   if (wantsBeatCuts(film)) {
-    const edited = await rebuildStudioSoundtrack(setBeatCuts(withoutBeatTiming(film), false), edit, format);
+    const plain = withoutBeatTiming(film);
+    const mappedEdit: SoundtrackEdit =
+      edit.kind === "add_sfx" || edit.kind === "move_sfx"
+        ? { ...edit, timeSec: unshiftBeatTime(film, plain, edit.timeSec) }
+        : edit;
+    const edited = await rebuildStudioSoundtrack(setBeatCuts(plain, false), mappedEdit, format);
     return prepareSoundtrack(await applyBeatTiming(setBeatCuts(edited, true), format));
+  }
+  if (isSfxEdit(edit)) {
+    return applyStudioSfxEdit(film, edit, format);
   }
   const spec = readStudioDesign(film);
   const authored = studioSoundtrackSpec(film, spec.soundtrack);
@@ -166,10 +360,8 @@ export async function rebuildStudioSoundtrack(film: Film, edit: SoundtrackEdit, 
     swappedIn = item;
     // A swap uses the new track's source, including its own ending on the last act.
     if (edit.section === authored.sections.length - 1) delete section.offsetSec;
-  } else if (edit.channel === "music") {
-    authored.sections = authored.sections.map((section) => ({ ...section, volume: edit.volume }));
   } else {
-    authored.sfx = authored.sfx.map((effect) => ({ ...effect, volume: edit.volume }));
+    authored.sections = authored.sections.map((section) => ({ ...section, volume: edit.volume }));
   }
   const cues = studioCues(film);
   const rebuilt: Film = { ...film, soundtrack: resolveSoundtrack(authored, cues, film, format) };

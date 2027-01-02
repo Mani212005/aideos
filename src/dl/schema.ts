@@ -610,6 +610,8 @@ export const soundtrackMixSchema = z.object({
   effectCutsFrom: z.enum(["request", "played"]).optional(),
   /** Where a library effect starts to play: "onset", where its recording becomes audible, or "file", at the start of the recording. */
   effectStart: z.enum(["file", "onset"]).optional(),
+  /** How a library effect is leveled: "rms50" brings recorded foley to one common 50 ms loudness under the voice, "peak" keeps the older true-peak cap for saved films. */
+  effectLevel: z.enum(["peak", "rms50"]).optional(),
 });
 
 /**
@@ -734,9 +736,9 @@ function legacySfxOf(sfx: Array<{ src: string; timeSec: number; volume?: number;
 const libraryEffects = (soundtrack: Soundtrack | undefined): SoundtrackSfx[] =>
   (soundtrack?.sfx ?? []).filter(({ item, src, sha256 }) => Boolean(sha256) || item !== src);
 
-type EffectRules = Required<Pick<SoundtrackMix, "effectCutsFrom" | "effectStart">>;
+type EffectRules = Required<Pick<SoundtrackMix, "effectCutsFrom" | "effectStart" | "effectLevel">>;
 
-const EFFECT_RULES: EffectRules = { effectCutsFrom: "played", effectStart: "onset" };
+const EFFECT_RULES: EffectRules = { effectCutsFrom: "played", effectStart: "onset", effectLevel: "rms50" };
 
 // Every src/dl/audio/library.json from before the rules changed, by the hash a scored film records. The change itself edited that file, so a later score names another one.
 const LIBRARIES_OF_OLD_RULES = new Set([
@@ -748,15 +750,22 @@ const LIBRARIES_OF_OLD_RULES = new Set([
   "6a07e2647280e5a0d40c0aad0b4ea515489716544be1d4c1c76ff9d2ad0e85cc",
 ]);
 
+// Versions of src/dl/audio/library.json scored with onset/played rules before recorded foley normalized by 50 ms RMS, so saved films keep their exact level.
+const LIBRARIES_OF_PEAK_LEVEL = new Set([
+  "3f7d784a9ec37395b1af7f46522ef945c790587a8c0453fcc5df57c10ce5748b",
+  "776ec91a957268ad1c48921afc717106a21233d192aec91e34e06de0f3a84812",
+]);
+
 /** How a film's library effects play, as the film records it or as the library it was scored from shows; undefined when it has neither. */
 function knownEffectRules(soundtrack: Soundtrack | undefined): EffectRules | undefined {
-  const { effectCutsFrom, effectStart } = soundtrack?.mix ?? {};
-  if (effectCutsFrom && effectStart) return { effectCutsFrom, effectStart };
+  const { effectCutsFrom, effectStart, effectLevel } = soundtrack?.mix ?? {};
+  if (effectCutsFrom && effectStart) return { effectCutsFrom, effectStart, effectLevel: effectLevel ?? "peak" };
   if (!soundtrack?.library) return undefined;
+  if (LIBRARIES_OF_PEAK_LEVEL.has(soundtrack.library)) return { effectCutsFrom: "played", effectStart: "onset", effectLevel: "peak" };
   if (!LIBRARIES_OF_OLD_RULES.has(soundtrack.library)) return EFFECT_RULES;
   // Where no effect is made quieter both ways of counting sound the same, so a cut made later counts the new way.
   const quieter = libraryEffects(soundtrack).some(({ gainDb, volume = 1 }) => volume > 0 && gainDb + 20 * Math.log10(volume) < 0);
-  return { effectCutsFrom: quieter ? "request" : "played", effectStart: "file" };
+  return { effectCutsFrom: quieter ? "request" : "played", effectStart: "file", effectLevel: "peak" };
 }
 
 /** Records how a film's library effects play: as in the film it was made from, by today's rules when that one had none. Nothing is recorded where nothing shows it. */

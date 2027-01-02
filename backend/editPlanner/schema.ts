@@ -103,6 +103,21 @@ const moveClipOpSchema = z.object({
   label: z.string().optional().describe("Human-readable label for this edit operation"),
 });
 
+const addSfxOpSchema = z.object({
+  op: z.literal("add_sfx"),
+  item: z.string().min(1).describe("ID of a real recorded foley sound effect from aideos_edit_context.soundEffects (never synthetic or credit-required sounds)"),
+  atSec: z.number().min(0).describe("Timeline second where the sound effect lands (for example a cut or visual hit)"),
+  volume: z.number().min(0).max(1).optional().describe("Volume between 0 and 1 (defaults to 0.75 so effects sit quietly under narration)"),
+  event: z.string().min(1).optional().describe("Optional visual event label such as chapter-cut, cut, or hit"),
+  label: z.string().optional().describe("Human-readable label for this edit operation"),
+});
+
+const removeSfxOpSchema = z.object({
+  op: z.literal("remove_sfx"),
+  clipId: z.string().min(1).describe("ID of the sound effect clip to remove (for example clip-soundtrack-sfx-0)"),
+  label: z.string().optional().describe("Human-readable label for this edit operation"),
+});
+
 const removeClipOpSchema = z.object({
   op: z.literal("remove_clip"),
   clipId: z.string().min(1).describe("ID of the clip to delete (for example a text overlay, lower third, image overlay, or standalone subtitle clip)"),
@@ -185,6 +200,8 @@ export const editOpSchema = z.discriminatedUnion("op", [
   splitAtOpSchema,
   holdPictureOpSchema,
   moveClipOpSchema,
+  addSfxOpSchema,
+  removeSfxOpSchema,
   removeClipOpSchema,
   setClipSpeedOpSchema,
   setVolumeOpSchema,

@@ -154,11 +154,11 @@ export function registerAudioCommands(program: Command): void {
     .option("--write", "store the measurements on the manifest (src/dl/audio/library.json)")
     .action(async (options: { item?: string; write?: boolean }) => {
       const { loadAudioLibrary, verifyAudioItem, getAudioItemCachePath, getDefaultLibraryPath } = await loadLibrary();
-      const { measureMusicProfile, measureEffectOnset } = await import("./musicProfile");
+      const { measureMusicProfile, measureEffectOnset, measureEffectMaxRms50Db } = await import("./musicProfile");
       const library = loadAudioLibrary();
       const items = library.items.filter((item) => (item.kind === "music" || item.foley) && (!options.item || item.id === options.item));
       if (options.item && items.length === 0) throw new Error(`"${options.item}" is not a music item or a recorded effect of the library manifest`);
-      const measured = new Map<string, Pick<AudioItem, "profile" | "onsetSec">>();
+      const measured = new Map<string, Pick<AudioItem, "profile" | "onsetSec"> & { maxRms50Db?: number }>();
       for (const item of items) {
         if (verifyAudioItem(item).status !== "valid") {
           console.log(`  [skipped] ${item.id.padEnd(16)} not in the cache or not verified; run "aideos audio fetch"`);
@@ -166,9 +166,11 @@ export function registerAudioCommands(program: Command): void {
           continue;
         }
         if (item.kind === "sfx") {
-          const onsetSec = await measureEffectOnset(getAudioItemCachePath(item));
-          measured.set(item.id, { onsetSec });
-          console.log(`  [profiled] ${item.id.padEnd(16)} starts to sound at ${onsetSec} s`);
+          const cachePath = getAudioItemCachePath(item);
+          const onsetSec = await measureEffectOnset(cachePath);
+          const maxRms50Db = await measureEffectMaxRms50Db(cachePath);
+          measured.set(item.id, { onsetSec, maxRms50Db });
+          console.log(`  [profiled] ${item.id.padEnd(16)} starts to sound at ${onsetSec} s, loudest 50 ms ${maxRms50Db.toFixed(1)} dB`);
           continue;
         }
         const profile = await measureMusicProfile(getAudioItemCachePath(item));
@@ -178,9 +180,15 @@ export function registerAudioCommands(program: Command): void {
       }
       if (!options.write) return;
       const file = getDefaultLibraryPath();
-      const raw = JSON.parse(fs.readFileSync(file, "utf8")) as { items: { id: string }[] };
+      const raw = JSON.parse(fs.readFileSync(file, "utf8")) as { items: Array<{ id: string; loudness?: Record<string, number> }> };
       for (const item of raw.items) {
-        Object.assign(item, measured.get(item.id));
+        const update = measured.get(item.id);
+        if (!update) continue;
+        const { maxRms50Db, ...topLevel } = update;
+        Object.assign(item, topLevel);
+        if (maxRms50Db !== undefined && item.loudness) {
+          item.loudness.maxRms50Db = maxRms50Db;
+        }
       }
       fs.writeFileSync(file, `${JSON.stringify(raw, null, 2)}\n`);
       console.log(`Wrote ${measured.size} measurements to ${file}`);

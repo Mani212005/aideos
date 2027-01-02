@@ -140,3 +140,14 @@ export async function decodeMono(file: string, sampleRate: number): Promise<Floa
 export async function measureEffectOnset(file: string): Promise<number> {
   return onsetSec(await decodeMono(file, 48000), 48000);
 }
+
+// Measures the loudest 50 ms stereo RMS above 150 Hz (dBFS) of one cached effect file, matching the export gate's sound meter.
+export async function measureEffectMaxRms50Db(file: string): Promise<number> {
+  const chain = "highpass=f=150,aresample=48000,aformat=channel_layouts=stereo,asetnsamples=n=2400:p=0,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-";
+  const { stdout } = await execute("ffmpeg", ["-v", "error", "-i", file, "-vn", "-af", chain, "-f", "null", "-"], { maxBuffer: 64 * 1024 * 1024 });
+  const values = [...stdout.matchAll(/lavfi\.astats\.Overall\.RMS_level=(\S+)/g)]
+    .map((match) => Number(match[1]))
+    .filter((value) => Number.isFinite(value));
+  if (values.length === 0) throw new Error(`ffmpeg produced no 50 ms level windows for ${file}`);
+  return Math.round(Math.max(...values) * 10) / 10;
+}
