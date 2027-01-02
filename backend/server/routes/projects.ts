@@ -36,7 +36,7 @@ import { filmBusyReason } from "../filmActivity";
 import { writeFilm } from "../studioFilms";
 import { readBody, sendFilmReadError, sendJson, sendStaleFilm } from "../http";
 import { assertFilmWriteAssetsExist } from "../../timeline/layerAssetCheck";
-import { plainTextToTaggedScript } from "../../scriptIntake";
+import { plainTextToTaggedScript, wholeTitle } from "../../scriptIntake";
 import { syncNarrationLog } from "../../narrationLog";
 import { DEFAULT_KOKORO_SPEED } from "../../tts";
 import { traceBus } from "../../agentBridge/index";
@@ -48,8 +48,21 @@ import { SAFE_ID as FILM_ID } from "../../studioRequest";
 // Media sources in a film are relative to public/ (what staticFile() resolves against).
 const PUBLIC_DIR = path.join(REPO_ROOT, 'public');
 
-/** The body of POST /api/projects/new as the Start box sends it; the checks in the route are its only validation. */
-interface NewProjectBody {
+/** Refusal thrown when a new film cannot be created, carrying its HTTP status and optional code. */
+class CreateProjectRefusal extends Error {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(status: number, message: string, code?: string) {
+    super(message);
+    this.name = "CreateProjectRefusal";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+/** The body of POST /api/projects/new as the Start box sends it; the checks in createProjectFilm are its only validation. */
+export interface NewProjectBody {
   title?: string;
   id?: string;
   script?: string;
@@ -62,11 +75,128 @@ interface NewProjectBody {
   storyboard?: unknown;
 }
 
+/** Result of creating a new film package on disk. */
+export interface CreatedProjectFilm {
+  id: string;
+  film: Film;
+  script: string;
+  storyboard?: ReturnType<typeof saveOwnerStoryboard>;
+}
+
+/** Derives a short title from the first meaningful line of a script, matching the Studio Start box. */
+export function deriveFilmTitleFromScript(script: string): string {
+  const line = script
+    .split("\n")
+    .map((l) => l.trim())
+    .find((l) => l && !/^#+\s*\w*\s*$/.test(l) && !/^\[[A-Z ]+\]$/.test(l) && !/^##\s*\d+:\d+/.test(l));
+  const opening = (line ?? "").replace(/^#+\s*/, "").replace(/^\[[A-Z ]+\]\s*/, "").split(/(?<=[.?!])\s+/)[0];
+  const title = wholeTitle(opening, 28, "");
+  return title.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "") || "Film";
+}
+
+/** Picks a unique lowercase slug that does not collide with an existing film package or script folder. */
+export function pickUniqueFilmId(title: string): string {
+  const base = slugify(title) || "film";
+  const taken = new Set(listVideoPackages());
+  const exists = (candidate: string) =>
+    taken.has(candidate) ||
+    fs.existsSync(writtenFilmFilePath(candidate)) ||
+    fs.existsSync(path.join(resolvePackageDir(candidate), "script.md"));
+  if (!exists(base)) return base;
+  let n = 2;
+  while (exists(`${base}-${n}`)) n += 1;
+  return `${base}-${n}`;
+}
+
+/** Creates a new film package with its vision answers, storyboard gate, script.md and initial compiled film.json. */
+export function createProjectFilm(
+  body: NewProjectBody | null | undefined,
+  writtenBy: "the owner in the Studio" | "the owner in the terminal" | "an agent" = "the owner in the Studio",
+): CreatedProjectFilm {
+  const videosDir = getVideosDir();
+  const {
+    title,
+    id,
+    script = '',
+    theme: chosenTheme,
+    accent: chosenAccent,
+    voice: _voice = 'kokoro-am_adam',
+    voiceSpeed,
+    autoCompile = false,
+    vision,
+    storyboard,
+  } = body || {};
+
+  if (!title || !title.trim()) {
+    throw new CreateProjectRefusal(400, 'Project title is required.');
+  }
+  const cleanId = slugify(id || title);
+
+  if (!FILM_ID.test(cleanId)) {
+    throw new CreateProjectRefusal(400, `"${cleanId}" is not a valid project ID (lowercase alphanumeric and hyphens).`);
+  }
+
+  // No film starts before its owner said what it should be.
+  let answers: ReturnType<typeof checkVision>;
+  try {
+    answers = checkVision(vision ?? {});
+  } catch (error) {
+    throw new CreateProjectRefusal(400, error instanceof Error ? error.message : String(error));
+  }
+
+  let storyboardItems: ReturnType<typeof parseOwnerStoryboardUploads>;
+  try {
+    storyboardItems = parseOwnerStoryboardUploads(storyboard);
+  } catch (error) {
+    if (error instanceof OwnerStoryboardRefusal) {
+      throw new CreateProjectRefusal(error.status, error.message, error.code);
+    }
+    throw new CreateProjectRefusal(400, error instanceof Error ? error.message : String(error));
+  }
+
+  // 1. Create videos/<id>/script.md. A plain-text story (paragraphs, optional #Start / #Conclusion
+  // markers) is converted here by Aideos itself, deterministically and with no agent, so nobody
+  // downstream reformats what the user wrote. A tagged script and an empty project stay as they are.
+  const newPkgDir = path.join(videosDir, cleanId);
+  if (fs.existsSync(writtenFilmFilePath(cleanId)) || fs.existsSync(path.join(newPkgDir, 'script.md'))) {
+    throw new CreateProjectRefusal(409, `A film named "${cleanId}" exists.`);
+  }
+  const storyScript = plainTextToTaggedScript(script, { speed: Number(voiceSpeed) > 0 ? Number(voiceSpeed) : DEFAULT_KOKORO_SPEED });
+
+  // A film asked for in one shape is made in that one, so it has one script and one recording.
+  const oneFormat = askedFormat(answers);
+  // The first film: compiled from the story, or one title shot when the story is under the minimum film length (backend/newProjectFilm.ts).
+  const production = settleFilm(answers, oneFormat && { formats: [oneFormat] }).controls;
+  const filmTheme = newProjectFilmTheme(chosenTheme, chosenAccent || production?.brand?.colours?.accent);
+  const accent = filmTheme.accent;
+  const built: Film = {
+    ...buildNewProjectFilm({ id: cleanId, title: title.trim(), accent, theme: filmTheme, storyScript, autoCompile: Boolean(autoCompile) }),
+    production,
+  };
+  const newFilm = answers.voice === "no-voice" ? withoutVoice(built) : built;
+
+  fs.mkdirSync(newPkgDir, { recursive: true });
+  saveVision(cleanId, answers, writtenBy);
+  enableStoryboardGate(cleanId);
+  fs.writeFileSync(path.join(newPkgDir, 'script.md'), storyScript, 'utf8');
+  syncNarrationLog(newPkgDir, 'user');
+  const savedStoryboard = storyboardItems.length > 0 ? saveOwnerStoryboard(cleanId, storyboardItems) : null;
+
+  const { film: createdFilm } = writeFilm(cleanId, newFilm, { owner: false, baseRev: null });
+
+  setActiveFilm(cleanId);
+  traceBus.notifyFilmListChanged("created", cleanId, listVideoPackages().filter(hasFilm));
+
+  return {
+    id: cleanId,
+    film: createdFilm,
+    script: storyScript,
+    ...(savedStoryboard ? { storyboard: savedStoryboard } : {}),
+  };
+}
+
 /** Answers the channels list, a new project or the active film and returns true, or returns false when the request is for another handler. */
 export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, url: string): boolean {
-  // The folder is read on each request, after the Studio has loaded .env.
-  const videosDir = getVideosDir();
-
   // The channels the Start box offers when it asks what the owner wants.
   if (url === '/api/vision/channels' && req.method === 'GET') {
     sendJson(res, 200, { channels: listChannelProfiles().map(({ slug, displayName }) => ({ slug, displayName })) });
@@ -76,91 +206,22 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
   // Handle /api/projects/new (Create fresh video project and auto-compile film)
   if (url === '/api/projects/new' && req.method === 'POST') {
     void readBody(req).then((body) => {
-      const {
-        title,
-        id,
-        script = '',
-        theme: chosenTheme,
-        accent: chosenAccent,
-        voice: _voice = 'kokoro-am_adam',
-        voiceSpeed,
-        autoCompile = false,
-        vision,
-        storyboard,
-      } = (body as NewProjectBody | null) || {};
-
-      if (!title || !title.trim()) {
-        sendJson(res, 400, { error: 'Project title is required.' });
-        return;
-      }
-      const cleanId = slugify(id || title);
-
-      if (!FILM_ID.test(cleanId)) {
-        sendJson(res, 400, { error: `"${cleanId}" is not a valid project ID (lowercase alphanumeric and hyphens).` });
-        return;
-      }
-
-      // No film starts before its owner said what it should be.
-      let answers: ReturnType<typeof checkVision>;
       try {
-        answers = checkVision(vision ?? {});
+        const created = createProjectFilm(body as NewProjectBody | null, 'the owner in the Studio');
+        sendJson(res, 200, {
+          ok: true,
+          id: created.id,
+          film: created.film,
+          script: created.script,
+          ...(created.storyboard ? { storyboard: created.storyboard } : {}),
+        });
       } catch (error) {
-        sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) });
-        return;
-      }
-
-      let storyboardItems: ReturnType<typeof parseOwnerStoryboardUploads>;
-      try {
-        storyboardItems = parseOwnerStoryboardUploads(storyboard);
-      } catch (error) {
-        if (error instanceof OwnerStoryboardRefusal) {
-          sendJson(res, error.status, { error: error.message, code: error.code });
+        if (error instanceof CreateProjectRefusal) {
+          sendJson(res, error.status, { error: error.message, ...(error.code ? { code: error.code } : {}) });
         } else {
-          sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) });
+          sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) });
         }
-        return;
       }
-
-      // 1. Create videos/<id>/script.md. A plain-text story (paragraphs, optional #Start / #Conclusion
-      // markers) is converted here by Aideos itself, deterministically and with no agent, so nobody
-      // downstream reformats what the user wrote. A tagged script and an empty project stay as they are.
-      const newPkgDir = path.join(videosDir, cleanId);
-      if (fs.existsSync(writtenFilmFilePath(cleanId)) || fs.existsSync(path.join(newPkgDir, 'script.md'))) {
-        sendJson(res, 409, { error: `A film named "${cleanId}" exists.` });
-        return;
-      }
-      const storyScript = plainTextToTaggedScript(script, { speed: Number(voiceSpeed) > 0 ? Number(voiceSpeed) : DEFAULT_KOKORO_SPEED });
-
-      // A film asked for in one shape is made in that one, so it has one script and one recording.
-      const oneFormat = askedFormat(answers);
-      // The first film: compiled from the story, or one title shot when the story is under the minimum film length (backend/newProjectFilm.ts).
-      const production = settleFilm(answers, oneFormat && { formats: [oneFormat] }).controls;
-      const filmTheme = newProjectFilmTheme(chosenTheme, chosenAccent || production?.brand?.colours?.accent);
-      const accent = filmTheme.accent;
-      const built: Film = {
-        ...buildNewProjectFilm({ id: cleanId, title: title.trim(), accent, theme: filmTheme, storyScript, autoCompile: Boolean(autoCompile) }),
-        production,
-      };
-      const newFilm = answers.voice === "no-voice" ? withoutVoice(built) : built;
-
-      fs.mkdirSync(newPkgDir, { recursive: true });
-      saveVision(cleanId, answers, 'the owner in the Studio');
-      enableStoryboardGate(cleanId);
-      fs.writeFileSync(path.join(newPkgDir, 'script.md'), storyScript, 'utf8');
-      syncNarrationLog(newPkgDir, 'user');
-      const savedStoryboard = storyboardItems.length > 0 ? saveOwnerStoryboard(cleanId, storyboardItems) : null;
-
-      const { film: createdFilm } = writeFilm(cleanId, newFilm, { owner: false, baseRev: null });
-
-      setActiveFilm(cleanId);
-
-      sendJson(res, 200, {
-        ok: true,
-        id: cleanId,
-        film: createdFilm,
-        script: storyScript,
-        ...(savedStoryboard ? { storyboard: savedStoryboard } : {}),
-      });
     }).catch(err => sendJson(res, 500, { error: String(err) }));
     return true;
   }

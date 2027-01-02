@@ -15,11 +15,19 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createChatMcpServer, FILM_ARGUMENTS } from "../mcp/chatTools";
+import {
+  type ControlAuthStore,
+  hasValidControlSecret,
+  isControlClientRequest,
+  resolveControlEndpointUrl,
+  studioControlAuth,
+} from "../mcp/controlAuth";
 import { createMcpServer } from "../mcp/server";
+import { createStudioControlMcpServer, type StudioControlServerDeps } from "../mcp/studioControlServer";
 import { createJobMcpServer, createSwimReviewMcpServer, type RunningTeam } from "../team/jobTools";
 import { teamRunner } from "../team/studioTeam";
 import { testSwimRunner } from "../filmCheck/testSwimRunner";
-import { hasProxyForwardingHeaders, isLoopbackIp } from "../studioApiGuard";
+import { hasProxyForwardingHeaders, isLocalStudioPage, isLoopbackIp } from "../studioApiGuard";
 import { readJsonBody } from "../studioRequest";
 import type { AgentRunner } from "./runner";
 
@@ -100,6 +108,72 @@ export async function handleMcpRequest(
   const handoverDir = runner.handoverDir();
   const handoverDirs = handoverDir ? [handoverDir] : [];
   return serve(req, res, body, film ? createChatMcpServer(film, { handoverDirs }) : createMcpServer({ remote: true, handoverDirs }));
+}
+
+// Reads clientInfo.name from an MCP initialize request when present.
+function clientNameOf(body: unknown): string | undefined {
+  const b = body as { method?: string; params?: { clientInfo?: { name?: unknown } } } | null;
+  if (b?.method !== "initialize") return undefined;
+  const name = b.params?.clientInfo?.name;
+  return typeof name === "string" && name.trim() ? name.trim() : undefined;
+}
+
+/** Optional overrides for testing the external Studio Control MCP endpoint. */
+export interface ControlMcpDeps {
+  auth?: ControlAuthStore;
+  serverDeps?: StudioControlServerDeps;
+}
+
+/**
+ * Serves one external Studio Control MCP request (POST /api/mcp/studio) from Claude Code or another local app.
+ * Requires loopback-only non-browser access and a valid Mac-local Bearer secret.
+ */
+export async function handleControlMcpRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: ControlMcpDeps = {},
+): Promise<void> {
+  if (!isControlClientRequest(req)) {
+    return refuse(res, 403, "the Studio MCP endpoint answers only local non-browser apps on this Mac");
+  }
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
+    return refuse(res, 405, "the Studio MCP endpoint is stateless; use POST");
+  }
+  const auth = deps.auth ?? studioControlAuth();
+  if (!hasValidControlSecret(req.headers.authorization, auth.getOrCreateSecret())) {
+    res.setHeader("WWW-Authenticate", 'Bearer realm="aideos"');
+    return refuse(res, 401, "missing or invalid Studio MCP key");
+  }
+  let body: unknown;
+  try {
+    body = await readJsonBody(req, MAX_BODY_BYTES);
+  } catch (err) {
+    return refuse(res, 400, err instanceof Error ? err.message : String(err));
+  }
+  auth.recordRequest(clientNameOf(body));
+  return serve(req, res, body, createStudioControlMcpServer(deps.serverDeps));
+}
+
+/** Serves the local Settings view of the external Studio Control MCP endpoint (GET /api/mcp/studio/status). */
+export function handleControlStatusRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  runner: Pick<AgentRunner, "mcpUrl">,
+  auth: ControlAuthStore = studioControlAuth(),
+): void {
+  if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
+    return refuse(res, 405, "Use GET.");
+  }
+  const fetchSite = typeof req.headers["sec-fetch-site"] === "string" ? req.headers["sec-fetch-site"].trim().toLowerCase() : "";
+  if (!isLocalStudioPage(req) || (fetchSite && fetchSite !== "same-origin")) {
+    return refuse(res, 403, "Studio MCP settings are only available in the Studio on your own Mac.");
+  }
+  res.statusCode = 200;
+  res.setHeader("Content-Type", "application/json");
+  res.setHeader("Cache-Control", "private, no-store");
+  res.end(JSON.stringify(auth.status(resolveControlEndpointUrl(req, runner.mcpUrl()))));
 }
 
 // Answers one request with a server of its own.

@@ -21,6 +21,15 @@ async function handleAgentRoutes(req: IncomingMessage, res: ServerResponse, url:
     const { handleMcpRequest } = await import('../../agentRun/mcpRoute.js');
     return handleMcpRequest(req, res, runner);
   }
+  if (url === '/api/mcp/studio') {
+    const { handleControlMcpRequest } = await import('../../agentRun/mcpRoute.js');
+    return handleControlMcpRequest(req, res);
+  }
+  if (url === '/api/mcp/studio/status') {
+    const { handleControlStatusRequest } = await import('../../agentRun/mcpRoute.js');
+    handleControlStatusRequest(req, res, runner);
+    return;
+  }
   if (url === '/api/agent' && req.method === 'GET') {
     return sendJson(res, 200, { ...runner.status(), local: isLocalStudioPage(req) });
   }
@@ -51,7 +60,7 @@ async function handleAgentRoutes(req: IncomingMessage, res: ServerResponse, url:
 
 /** Answers an agent or MCP request and returns true, or returns false when the request is for another handler. */
 export function handleAgentRoute(req: IncomingMessage, res: ServerResponse, url: string): boolean {
-  if (url === '/api/agent' || url === '/api/agent/cancel' || url === '/api/mcp') {
+  if (url === '/api/agent' || url === '/api/agent/cancel' || url === '/api/mcp' || url === '/api/mcp/studio' || url === '/api/mcp/studio/status') {
     void handleAgentRoutes(req, res, url).catch((err) => {
       if (!res.headersSent) sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
     });
