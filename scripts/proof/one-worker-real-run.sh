@@ -171,6 +171,13 @@ const filmId = "paper-airplane-physics";
     }),
   });
   if (!createRes.ok) throw new Error("POST /api/projects/new failed: " + (await createRes.text()));
+  // Enable the real maker in this isolated Studio's temp HOME so it can work (never touches owner's ~/.aideos).
+  const enableRes = await fetch(`${baseUrl}/api/connections/${agent}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: baseUrl },
+    body: JSON.stringify({ enabled: true }),
+  });
+  if (!enableRes.ok) throw new Error(`POST /api/connections/${agent} failed: ` + (await enableRes.text()));
   const seat = model ? { agent, model } : { agent };
   fs.writeFileSync(
     path.join(process.env.AIDEOS_VIDEOS_DIR, filmId, "team.json"),
