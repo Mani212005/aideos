@@ -1,6 +1,6 @@
 /**
- * File Description: The visual storyboard step shown in the place of the film between accepted voice and filming. Renders one stitched sheet of wide (16:9) or tall (9:16) pictures matching the approved Studio layout, handles drawing progress, maker allowance holds, failure retry and skip after 2 failures, stale script/voice notices, targeted redraws with blurred pending tiles and "New" badges, and owner-only approval.
- * Inputs and outputs: StoryboardStop, live team wish state, owner action callbacks -> stitched storyboard sheet and single-picture modal.
+ * File Description: The visual storyboard step shown in the place of the film between accepted voice and filming. Renders one stitched sheet of wide (16:9) or tall (9:16) pictures of any size (key moments or one-per-scene boards), handles honest drawing and stopped states without stale spinners, places empty planned moments at their true numbers, displays each picture whole with its number, time range, spoken words, and style-picture mark below it, and supports comments, targeted redraws, missing-only retries, skip after 2 failures, and owner-only approval.
+ * Inputs and outputs: StoryboardStop, live team wish and chat working state, owner action callbacks -> stitched storyboard sheet and single-picture modal.
  * Used by: editor/src/App.tsx.
  */
 
@@ -8,6 +8,11 @@ import { useMemo, useState } from "react";
 import { ArrowLeft, Plug, RotateCcw, Square } from "lucide-react";
 import type { AgentAlternative, AgentId, Job } from "../../../../backend/agentRun/connectionTypes";
 import { JOB_LABEL, type Work } from "../../../../backend/team/types";
+import {
+  buildStoryboardSlots,
+  plainStoryboardError,
+  styleReferenceFrameId,
+} from "../../../../src/storyboard/storyboardSlots";
 import type {
   StoryboardFrame,
   StoryboardPin,
@@ -15,12 +20,15 @@ import type {
 } from "../../../../src/storyboard/storyboardTypes";
 import type { Wish } from "../../state/useFilmTeam";
 import { useStudioReadOnly } from "../../state/studioAccess";
+import { formatTimecode } from "../../utils/time";
 import { Button, Note, Spinner, cn } from "../ui";
 import { StoryboardModal } from "./StoryboardModal";
 
 export interface StoryboardViewProps {
   stop: StoryboardStop;
   wish: Wish | null;
+  /** True while a Studio chat message is running on this film. */
+  chatWorking?: boolean;
   busy: boolean;
   error: string | null;
   /** True when the owner opened an already-approved storyboard from a stale banner. */
@@ -57,10 +65,17 @@ function findMakerHold(wish: Wish | null): MakerHold | null {
   };
 }
 
+function formatRange(fromSec?: number, toSec?: number): string | null {
+  if (typeof fromSec !== "number" || typeof toSec !== "number") return null;
+  if (!Number.isFinite(fromSec) || !Number.isFinite(toSec)) return null;
+  return `${formatTimecode(fromSec)} - ${formatTimecode(toSec)}`;
+}
+
 /** Stitched visual storyboard sheet in the Film workspace. */
 export function StoryboardView({
   stop,
   wish,
+  chatWorking = false,
   busy,
   error,
   inspectingApproved = false,
@@ -90,70 +105,135 @@ export function StoryboardView({
     () => new Set(stop.stale?.changed ? stop.stale.frameIds : []),
     [stop.stale],
   );
+  const styleId = useMemo(() => styleReferenceFrameId(stop.frames), [stop.frames]);
   const makerHold = useMemo(() => findMakerHold(wish), [wish]);
 
-  const isDrawing = stop.state === "drawing" || stop.state === "idle";
-  const isRevising = stop.state === "revising";
-  const isFailed = stop.state === "failed";
+  const teamActivelyWorking = useMemo(() => {
+    if (!wish) return false;
+    return [wish.lead, ...wish.jobs].some(
+      (w) => w.state === "working" || (w.state === "waiting" && !w.alternatives),
+    );
+  }, [wish]);
+
+  // Never claim "Drawing..." or spin when nothing is actively working on this film.
+  const isActivelyWorking =
+    stop.working === false
+      ? false
+      : stop.working === true || teamActivelyWorking || chatWorking;
+
+  const isMakerHeld = Boolean(makerHold);
+  const isDrawing = (stop.state === "drawing" || stop.state === "idle") && isActivelyWorking && !isMakerHeld;
+  const isRevising = stop.state === "revising" && isActivelyWorking && !isMakerHeld;
   const isReview = stop.state === "review" || inspectingApproved;
+  const isStopped =
+    !isReview &&
+    !isDrawing &&
+    !isRevising &&
+    !isMakerHeld &&
+    stop.state !== "approved" &&
+    stop.state !== "skipped";
   const canComment = (stop.state === "review" || inspectingApproved) && !readOnly;
   const isTall = stop.format === "reel";
+
+  const slots = useMemo(
+    () =>
+      buildStoryboardSlots({
+        state: stop.state,
+        frames: stop.frames,
+        plannedCount: stop.plannedCount,
+        plannedScenes: stop.plannedScenes,
+        working: isActivelyWorking,
+      }),
+    [stop.state, stop.frames, stop.plannedCount, stop.plannedScenes, isActivelyWorking],
+  );
+
+  const frameIndexById = useMemo(
+    () => new Map(stop.frames.map((frame, idx) => [frame.id, idx])),
+    [stop.frames],
+  );
+
+  const safeCount = useMemo(
+    () => slots.filter((slot) => slot.kind === "frame").length,
+    [slots],
+  );
+  const missingCount = useMemo(
+    () => slots.filter((slot) => slot.kind === "empty").length,
+    [slots],
+  );
+  const totalPlanned = slots.length > 0 ? slots.length : (stop.plannedCount ?? stop.frames.length);
 
   const commentCount = commentedFrames.length;
   const pendingCount = pendingSet.size;
 
-  // Headline and subtitle matching the approved prototype wording and honest states.
-  let heading = "Here is your film. Anything to change?";
-  let subtitle = "Press a picture to say what should change.";
+  const retryLabel =
+    stop.pendingRevisionIds?.length
+      ? `Redraw ${stop.pendingRevisionIds.length} ${stop.pendingRevisionIds.length === 1 ? "picture" : "pictures"}`
+      : safeCount > 0 && missingCount > 0
+        ? `Draw ${missingCount} missing ${missingCount === 1 ? "picture" : "pictures"}`
+        : safeCount > 0 && missingCount === 0
+          ? "Finish storyboard"
+          : "Try again";
 
-  if (isFailed) {
-    heading = "The storyboard could not be drawn";
-    subtitle = stop.error || "Something stopped the drawing before the storyboard finished.";
+  // Plain, direct headings and subtitles for every state.
+  let heading = "Is this storyboard correct?";
+  let subtitle = "Press a picture to ask for a change.";
+
+  if (isMakerHeld && !isReview) {
+    heading = "Drawing is paused";
+    subtitle =
+      safeCount > 0 && totalPlanned > safeCount
+        ? `${safeCount} of ${totalPlanned} pictures are safe. ${makerHold!.reason}`
+        : makerHold!.reason;
+  } else if (isStopped) {
+    const whatHappened = plainStoryboardError(stop.error);
+    const whatIsSafe =
+      safeCount > 0 && totalPlanned > safeCount
+        ? `${safeCount} of ${totalPlanned} pictures are safe.`
+        : safeCount > 0
+          ? `${safeCount} ${safeCount === 1 ? "picture is" : "pictures are"} safe.`
+          : "No pictures were saved yet.";
+    const whatToPress = `Press ${retryLabel} to continue.`;
+    heading = safeCount > 0 ? "Drawing stopped" : "The storyboard could not be drawn";
+    subtitle = `${whatHappened} ${whatIsSafe} ${whatToPress}`;
   } else if (isRevising) {
     heading = `Redrawing ${pendingCount || 1} ${pendingCount === 1 ? "picture" : "pictures"}...`;
     subtitle = "Only the pictures you commented on are being drawn again. The rest stays untouched.";
   } else if (isDrawing) {
     heading = "Drawing your storyboard...";
-    if (stop.plannedCount && stop.plannedCount > 0) {
-      subtitle = `${stop.drawnCount} of ${stop.plannedCount} pictures drawn.`;
-    } else if (stop.drawnCount > 0) {
-      subtitle = `${stop.drawnCount} ${stop.drawnCount === 1 ? "picture" : "pictures"} drawn so far.`;
+    if (totalPlanned > 0) {
+      subtitle = `${safeCount} of ${totalPlanned} pictures drawn.`;
+    } else if (safeCount > 0) {
+      subtitle = `${safeCount} ${safeCount === 1 ? "picture" : "pictures"} drawn so far.`;
     } else {
-      subtitle = "Your maker is drawing one picture for each moment of the script.";
+      subtitle = "Your maker is drawing the key moments of the film.";
     }
   } else if (inspectingApproved) {
     heading = "Your approved storyboard";
     subtitle = commentCount > 0
       ? "Send your changes to redraw only those pictures."
-      : "Press a picture to inspect or request a change.";
+      : "Press a picture to inspect or ask for a change.";
   } else if (commentCount > 0) {
     heading = "Send your changes?";
-    subtitle = "Press a picture to say what should change.";
+    subtitle = "Press a picture to edit or remove a comment.";
   } else if (stop.round > 1) {
-    heading = "Changed. Is it right now?";
-    subtitle = "Press a picture to say what should change.";
+    heading = "Is this storyboard correct now?";
+    subtitle = "Press a picture to ask for a change.";
   }
 
-  // Placeholder slots while drawing when plannedCount is known.
-  const emptySlots =
-    isDrawing && stop.plannedCount && stop.plannedCount > stop.frames.length
-      ? Math.min(24, stop.plannedCount) - stop.frames.length
-      : isDrawing && stop.frames.length === 0
-        ? 4
-        : 0;
+  const visibleState = isStopped ? "failed" : stop.state;
 
   return (
     <div
       data-testid="storyboard-view"
-      data-storyboard-state={stop.state}
+      data-storyboard-state={visibleState}
       data-storyboard-format={stop.format}
       className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-sunken font-sans text-ink"
     >
       <div className="min-h-0 flex-1 overflow-y-auto p-[18px]">
         <div className="flex min-h-full flex-col gap-3.5">
-          {/* Header row: serif title + subtitle on the left, single clear primary action on the right */}
-          <div className="flex flex-wrap items-center gap-3.5">
-            <div className="min-w-0">
+          {/* Header row: serif title + subtitle on the left, clear primary action on the right */}
+          <div className="flex flex-wrap items-center justify-between gap-3.5">
+            <div className="min-w-[240px] flex-1">
               <h2
                 data-testid="storyboard-heading"
                 className="m-0 font-brand text-[26px] font-normal leading-[1.2] tracking-[-0.02em] text-ink"
@@ -164,9 +244,8 @@ export function StoryboardView({
                 {subtitle}
               </p>
             </div>
-            <span className="flex-1" />
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
               {inspectingApproved && onBackToFilm ? (
                 <Button size="lg" tone="default" onClick={onBackToFilm} data-testid="storyboard-back-to-film">
                   <ArrowLeft className="h-4 w-4" aria-hidden />
@@ -196,7 +275,7 @@ export function StoryboardView({
                   data-testid="storyboard-primary-action"
                 >
                   {busy ? <Spinner /> : null}
-                  No changes, make the film
+                  Yes, make the film
                 </Button>
               ) : null}
 
@@ -228,7 +307,7 @@ export function StoryboardView({
                 </>
               ) : null}
 
-              {isFailed ? (
+              {isStopped ? (
                 <>
                   <Button
                     size="lg"
@@ -238,7 +317,7 @@ export function StoryboardView({
                     data-testid="storyboard-retry"
                   >
                     {busy ? <Spinner /> : <RotateCcw className="h-4 w-4" aria-hidden />}
-                    Try again
+                    {retryLabel}
                   </Button>
                   {stop.canSkip ? (
                     <Button
@@ -256,10 +335,10 @@ export function StoryboardView({
             </div>
           </div>
 
-          {/* Honest error message from an owner action or failed draw */}
+          {/* Honest error message from an owner action */}
           {error ? (
             <Note tone="danger" role="alert" data-testid="storyboard-error">
-              <span className="font-sans">{error}</span>
+              <span className="font-sans">{plainStoryboardError(error)}</span>
             </Note>
           ) : null}
 
@@ -302,19 +381,71 @@ export function StoryboardView({
           ) : null}
 
           {/* The stitched storyboard sheet */}
-          {stop.frames.length > 0 || emptySlots > 0 ? (
+          {slots.length > 0 ? (
             <div
               data-testid="storyboard-sheet"
               className={cn(
-                "relative grid gap-[3px] overflow-hidden rounded-[10px] border-[3px] border-matte bg-matte",
+                "relative grid gap-[2px] overflow-hidden rounded-[10px] border-2 border-matte bg-matte",
                 isTall
                   ? "grid-cols-2 @[520px]/film:grid-cols-3 @[760px]/film:grid-cols-4"
                   : "grid-cols-2 @[640px]/film:grid-cols-4",
               )}
             >
-              {stop.frames.map((frame, index) => {
+              {slots.map((slot) => {
+                if (slot.kind === "empty") {
+                  const range = formatRange(slot.fromSec, slot.toSec);
+                  return (
+                    <div
+                      key={`empty-${slot.order}`}
+                      data-testid={`storyboard-empty-${slot.order}`}
+                      data-slot-order={slot.order}
+                      className="flex flex-col overflow-hidden bg-paper-2 text-left"
+                    >
+                      <div
+                        className={cn(
+                          "relative flex w-full items-center justify-center bg-sunken-2 px-3 text-ink-soft",
+                          isTall ? "aspect-[9/16]" : "aspect-video",
+                        )}
+                      >
+                        <div className="flex items-center gap-1.5 text-xs font-medium text-ink-soft">
+                          {isDrawing ? (
+                            <>
+                              <Spinner />
+                              <span>Drawing...</span>
+                            </>
+                          ) : (
+                            <span>Not drawn yet</span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex min-h-[58px] flex-1 flex-col gap-1 border-t border-line/70 bg-paper-2 px-2.5 py-2">
+                        <div className="flex items-center gap-1.5 text-[11px] leading-none">
+                          <span
+                            data-testid={`storyboard-order-${slot.order}`}
+                            className="font-bold tabular-nums text-ink"
+                          >
+                            {slot.order}
+                          </span>
+                          {range ? (
+                            <span className="tabular-nums text-ink-soft">{range}</span>
+                          ) : null}
+                        </div>
+                        <p
+                          className="line-clamp-2 text-[12px] leading-[1.35] text-ink-soft"
+                          title={slot.scriptLine || undefined}
+                        >
+                          {slot.scriptLine || "Waiting for this moment"}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                }
+
+                const frame = slot.frame;
+                const frameIndex = frameIndexById.get(frame.id) ?? 0;
                 const hasComment = Boolean(frame.comment?.text.trim());
-                const waiting = pendingSet.has(frame.id);
+                const waiting = isRevising && pendingSet.has(frame.id);
+                const isStyle = styleId === frame.id;
                 const isNew =
                   stop.round > 1 &&
                   frame.round === stop.round &&
@@ -322,7 +453,7 @@ export function StoryboardView({
                   !waiting &&
                   stop.state === "review";
                 const isStale = staleSet.has(frame.id);
-                const badgeText =
+                const statusBadge =
                   frame.source === "owner"
                     ? "Yours"
                     : isNew
@@ -330,89 +461,104 @@ export function StoryboardView({
                       : isStale
                         ? "Changed"
                         : null;
+                const range = formatRange(frame.fromSec, frame.toSec);
 
                 return (
                   <button
                     key={frame.id}
                     type="button"
                     data-testid={`storyboard-tile-${frame.order}`}
+                    data-slot-order={frame.order}
                     data-frame-id={frame.id}
                     data-frame-source={frame.source}
+                    data-frame-style={isStyle ? "true" : undefined}
                     data-frame-waiting={waiting ? "true" : undefined}
                     aria-label={
                       hasComment
                         ? `Picture ${frame.order}: ${frame.comment!.text}`
                         : `Picture ${frame.order}: ${frame.scriptLine || "open"}`
                     }
-                    onClick={() => setOpenIndex(index)}
+                    onClick={() => setOpenIndex(frameIndex)}
                     className={cn(
-                      "group relative block overflow-hidden border-0 bg-matte p-0 text-left focus-visible:z-10 focus-visible:outline-offset-[-3px]",
-                      isTall ? "aspect-[9/16]" : "aspect-video",
+                      "group relative flex flex-col overflow-hidden border-0 bg-paper-2 p-0 text-left focus-visible:z-10 focus-visible:outline-offset-[-3px]",
+                      hasComment && !waiting && "ring-2 ring-inset ring-primary",
                     )}
                   >
-                    <img
-                      src={imageUrl(frame)}
-                      alt={`Picture ${frame.order}`}
+                    <div
                       className={cn(
-                        "block h-full w-full object-cover transition-opacity duration-150 group-hover:opacity-85",
-                        waiting && "blur-[7px] saturate-[0.3]",
+                        "relative w-full overflow-hidden",
+                        frame.source === "owner" ? "bg-paper-2" : "bg-matte",
+                        isTall ? "aspect-[9/16]" : "aspect-video",
                       )}
-                      draggable={false}
-                    />
-                    <span
-                      aria-hidden
-                      className="absolute left-1.5 top-1.5 grid h-[22px] min-w-[22px] place-items-center rounded-full bg-paper-2 px-1.5 text-xs font-bold tabular-nums text-ink shadow-frame"
                     >
-                      {frame.order}
-                    </span>
-                    {badgeText ? (
-                      <span
-                        data-testid={`storyboard-badge-${frame.order}`}
-                        className="absolute right-1.5 top-1.5 rounded-full bg-paper-2 px-2.5 py-0.5 text-xs font-bold text-ink shadow-frame"
-                      >
-                        {badgeText}
-                      </span>
-                    ) : null}
-                    {hasComment && frame.comment?.pin && !waiting ? (
-                      <span
-                        aria-hidden
-                        className="pointer-events-none absolute -ml-1.5 -mt-1.5 h-3 w-3 rounded-full border-2 border-pin-ink bg-pin shadow-frame"
-                        style={{ left: `${frame.comment.pin.x}%`, top: `${frame.comment.pin.y}%` }}
+                      <img
+                        src={imageUrl(frame)}
+                        alt={`Picture ${frame.order}`}
+                        className={cn(
+                          "block h-full w-full object-contain transition-opacity duration-150 group-hover:opacity-85",
+                          waiting && "blur-[7px] saturate-[0.3]",
+                        )}
+                        draggable={false}
                       />
-                    ) : null}
-                    {hasComment && !waiting ? (
-                      <>
+                      {hasComment && frame.comment?.pin && !waiting ? (
                         <span
                           aria-hidden
-                          className="pointer-events-none absolute inset-0 ring-4 ring-inset ring-primary"
+                          className="pointer-events-none absolute -ml-1.5 -mt-1.5 h-3 w-3 rounded-full border-2 border-pin-ink bg-pin shadow-frame"
+                          style={{ left: `${frame.comment.pin.x}%`, top: `${frame.comment.pin.y}%` }}
                         />
+                      ) : null}
+                      {hasComment && !waiting ? (
                         <span
                           data-testid={`storyboard-caption-${frame.order}`}
-                          className="absolute inset-x-0 bottom-0 truncate bg-primary px-2.5 py-1.5 text-left text-[12.5px] font-semibold text-primary-ink"
+                          className="absolute inset-x-0 bottom-0 truncate bg-primary px-2.5 py-1 text-left text-[12px] font-semibold text-primary-ink"
                         >
                           {frame.comment!.text}
                         </span>
-                      </>
-                    ) : null}
+                      ) : null}
+                    </div>
+
+                    <div className="flex min-h-[58px] flex-1 flex-col gap-1 border-t border-line/70 bg-paper-2 px-2.5 py-2">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] leading-none">
+                        <span
+                          data-testid={`storyboard-order-${frame.order}`}
+                          className="font-bold tabular-nums text-ink"
+                        >
+                          {frame.order}
+                        </span>
+                        {range ? (
+                          <span className="tabular-nums text-ink-soft">{range}</span>
+                        ) : null}
+                        <span className="flex-1" />
+                        {isStyle ? (
+                          <span
+                            data-testid="storyboard-style-badge"
+                            title="Fixes characters and look for the film"
+                            className="rounded-full bg-select-tint px-2 py-0.5 text-[10.5px] font-semibold text-select"
+                          >
+                            Style
+                          </span>
+                        ) : null}
+                        {statusBadge ? (
+                          <span
+                            data-testid={`storyboard-badge-${frame.order}`}
+                            className="rounded-full bg-sunken px-2 py-0.5 text-[10.5px] font-semibold text-ink"
+                          >
+                            {statusBadge}
+                          </span>
+                        ) : null}
+                      </div>
+                      {frame.scriptLine ? (
+                        <p
+                          className="line-clamp-2 text-[12px] leading-[1.35] text-ink-soft"
+                          title={frame.scriptLine}
+                        >
+                          {frame.scriptLine}
+                        </p>
+                      ) : null}
+                    </div>
                   </button>
                 );
               })}
-
-              {Array.from({ length: emptySlots }, (_, idx) => (
-                <div
-                  key={`pending-${idx}`}
-                  aria-hidden
-                  className={cn(
-                    "relative flex items-center justify-center bg-sunken-2 text-ink-soft",
-                    isTall ? "aspect-[9/16]" : "aspect-video",
-                  )}
-                >
-                  <span className="absolute left-1.5 top-1.5 grid h-[22px] min-w-[22px] place-items-center rounded-full bg-paper-2/80 px-1.5 text-xs font-bold tabular-nums text-ink shadow-frame">
-                    {stop.frames.length + idx + 1}
-                  </span>
-                  <Spinner />
-                </div>
-              ))}
             </div>
           ) : null}
         </div>
@@ -423,6 +569,7 @@ export function StoryboardView({
           frames={stop.frames}
           index={openIndex}
           format={stop.format}
+          styleFrameId={styleId}
           readOnly={readOnly}
           canComment={canComment}
           busy={busy}

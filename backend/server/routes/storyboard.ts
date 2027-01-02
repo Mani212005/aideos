@@ -5,10 +5,14 @@
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { plainStoryboardError } from "../../../src/storyboard/storyboardSlots";
 import type { StoryboardFormat, StoryboardPin } from "../../../src/storyboard/storyboardTypes";
+import { agentRunner } from "../../agentRun/runner";
 import { ownerStoryboardFilePath, readOwnerStoryboard } from "../../storyboard/ownerStoryboard";
 import {
   approveStoryboard,
+  interruptStoryboardDraw,
+  readStoryboard,
   requestStoryboardRevision,
   retryStoryboard,
   setStoryboardComment,
@@ -16,16 +20,27 @@ import {
   storyboardFrameImagePath,
   StoryboardRefusal,
 } from "../../storyboard/storyboardStore";
+import { readConversation } from "../../studioChat/store";
 import { isLocalStudioPage, isOwnerClick } from "../../studioApiGuard";
 import { isSafeId, readJsonBody, safeDecodeURIComponent } from "../../studioRequest";
-import { storyboardStop } from "../../team/storyboardStop";
+import { resolveStoryboardFormat, storyboardStop } from "../../team/storyboardStop";
 import { teamRunner } from "../../team/studioTeam";
 import type { TeamRunner } from "../../team/teamRunner";
+
+interface StoryboardActivity {
+  /** True when a team task (including maker-held) or chat turn is open for this film. */
+  live: boolean;
+  /** True only when a team or chat turn is actively working right now (not held on a maker hold). */
+  working: boolean;
+  /** Last error or stop sentence from chat or team when nothing is working any more. */
+  lastReason?: string;
+}
 
 export interface StoryboardRouteDeps {
   sendJson: (res: ServerResponse, status: number, body: unknown) => void;
   serveFile: (req: IncomingMessage, res: ServerResponse, filePath: string) => void;
   team?: () => Pick<TeamRunner, "storyboardChanged">;
+  activeWork?: (filmId: string, format: StoryboardFormat) => StoryboardActivity;
 }
 
 const OWNER_MANIFEST_ROUTE = /^\/api\/films\/([^/]+)\/storyboard\/owner$/;
@@ -46,6 +61,51 @@ function sendStoryboardError(deps: StoryboardRouteDeps, res: ServerResponse, err
     return;
   }
   deps.sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+}
+
+// Inspects the live Studio runners to tell whether anything is truly drawing this film's storyboard right now.
+function liveFilmWorkActivity(filmId: string, format: StoryboardFormat): StoryboardActivity {
+  const status = agentRunner().status();
+  const chatMessages = readConversation(filmId).messages;
+  const chatWorking =
+    status.running?.filmId === filmId ||
+    (status.queued > 0 && chatMessages.some((m) => m.state === "waiting" || m.state === "working"));
+
+  const teamWork = teamRunner().list(filmId);
+  const matchingTeam = teamWork.filter((w) => {
+    const ownerLead = w.by ? teamWork.find((other) => other.id === w.by) : w;
+    const shape = resolveStoryboardFormat(filmId, ownerLead?.makes ?? w.makes, ownerLead?.what ?? w.what);
+    return shape === format;
+  });
+  const openTeam = matchingTeam.filter((w) => w.state === "working" || w.state === "waiting");
+  const teamLive = openTeam.length > 0;
+  const teamWorking = openTeam.some((w) => w.state === "working" || (w.state === "waiting" && !w.alternatives));
+
+  if (chatWorking || teamLive) {
+    return { live: true, working: chatWorking || teamWorking };
+  }
+
+  // Nothing is running: surface the most recent honest failure/stop message from chat or team.
+  const latestFailedChat = [...chatMessages]
+    .reverse()
+    .find((m) => (m.state === "failed" && m.error) || m.state === "stopped");
+  const latestFailedTeam = [...matchingTeam]
+    .reverse()
+    .find((w) => (w.state === "failed" && w.result) || w.state === "stopped");
+  const chatTime = latestFailedChat?.endedAt ?? latestFailedChat?.at ?? "";
+  const teamTime = latestFailedTeam?.endedAt ?? latestFailedTeam?.startedAt ?? "";
+  const lastReason =
+    chatTime >= teamTime
+      ? latestFailedChat?.error || (latestFailedChat?.state === "stopped" ? "Drawing was stopped before all pictures were finished." : undefined)
+      : latestFailedTeam?.result || (latestFailedTeam?.state === "stopped" ? "Drawing was stopped before all pictures were finished." : undefined);
+
+  return { live: false, working: false, ...(lastReason ? { lastReason: plainStoryboardError(lastReason) } : {}) };
+}
+
+function resolveActivity(deps: StoryboardRouteDeps, filmId: string, format: StoryboardFormat): StoryboardActivity | null {
+  if (deps.activeWork) return deps.activeWork(filmId, format);
+  if (deps.team) return null;
+  return liveFilmWorkActivity(filmId, format);
 }
 
 /** Handles /api/films/:filmId/storyboard/* routes; returns false for any other URL. */
@@ -124,7 +184,21 @@ export function handleStoryboardRoute(
         }
         retryStoryboard(filmId, format);
         const teamResult = await team.storyboardChanged(filmId, format, "retry");
-        deps.sendJson(res, 200, { ok: true, stop: storyboardStop(filmId, format), ...teamResult });
+        const activity = resolveActivity(deps, filmId, format);
+        if (teamResult.refused || (!teamResult.teamResumed && !teamResult.teamStarted && activity && !activity.live)) {
+          interruptStoryboardDraw(
+            filmId,
+            format,
+            teamResult.refused || "Could not start drawing right now.",
+            { countFailure: false },
+          );
+        }
+        const afterActivity = resolveActivity(deps, filmId, format);
+        deps.sendJson(res, 200, {
+          ok: true,
+          stop: storyboardStop(filmId, format, afterActivity ? { working: afterActivity.working } : {}),
+          ...teamResult,
+        });
       } catch (err) {
         sendStoryboardError(deps, res, err);
       }
@@ -150,8 +224,23 @@ export function handleStoryboardRoute(
     }
     const qs = new URL(req.url ?? url, "http://localhost").searchParams;
     const format = parseFormat(qs.get("format"));
+    const activity = resolveActivity(deps, filmId, format);
+    if (activity && !activity.live) {
+      const existing = readStoryboard(filmId, format);
+      if (existing && (existing.state === "drawing" || existing.state === "revising")) {
+        interruptStoryboardDraw(
+          filmId,
+          format,
+          activity.lastReason || "Drawing stopped before all pictures were finished.",
+          { countFailure: false },
+        );
+      }
+    }
     res.setHeader("Cache-Control", "private, no-store");
-    deps.sendJson(res, 200, { ok: true, stop: storyboardStop(filmId, format) });
+    deps.sendJson(res, 200, {
+      ok: true,
+      stop: storyboardStop(filmId, format, activity ? { working: activity.working } : {}),
+    });
     return true;
   }
 

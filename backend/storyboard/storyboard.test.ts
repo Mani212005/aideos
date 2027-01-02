@@ -33,10 +33,13 @@ import {
   beginStoryboardDraw,
   enableStoryboardGate,
   finishStoryboardDraw,
+  interruptStoryboardDraw,
+  plannedStoryboardScenes,
   readStoryboard,
   recordStoryboardFailure,
   requestStoryboardRevision,
   retryStoryboard,
+  retryStoryboardInstructions,
   setStoryboardComment,
   skipStoryboard,
   storyboardBriefText,
@@ -44,6 +47,16 @@ import {
   writeStoryboardFrame,
 } from "./storyboardStore";
 import { renderStoryboardSvg, StoryboardSvgRefusal, validateStoryboardSvg } from "./svgRaster";
+import {
+  buildStoryboardSlots,
+  formatOrderRanges,
+  missingStoryboardOrders,
+  plainStoryboardError,
+  styleReferenceFrameId,
+} from "../../src/storyboard/storyboardSlots";
+import type { StoryboardFrame, StoryboardPlannedScene, StoryboardState } from "../../src/storyboard/storyboardTypes";
+import { forAll, pick, randInt } from "../testSupport/propertyTest";
+import { chatPrompt } from "../studioChat/prompt";
 
 function wideSvg(label: string, accent = "#a63d2f"): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720">
@@ -771,6 +784,249 @@ test("Unicode scripts (Hindi and Korean) keep real word counts for timing and st
     const staleStop = storyboardStop(slug, "long");
     assert.equal(staleStop.stale?.changed, true);
     assert.deepEqual(staleStop.stale?.frameNumbers, [2]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("buildStoryboardSlots property: never duplicates numbers, places empty slots at true missing orders with planned words", () => {
+  const states: StoryboardState[] = ["idle", "drawing", "revising", "failed", "review", "approved", "skipped"];
+  forAll(
+    "storyboard slot numbering and uniqueness",
+    (rand) => {
+      const state = pick(rand, states);
+      const sceneCount = randInt(rand, 0, 35);
+      const plannedScenes: StoryboardPlannedScene[] = Array.from({ length: sceneCount }, (_, i) => ({
+        order: i + 1,
+        scriptLine: `Scene ${i + 1} spoken words`,
+        fromSec: i * 4,
+        toSec: (i + 1) * 4,
+      }));
+      const plannedCount = rand() < 0.7 ? randInt(rand, 1, 35) : undefined;
+      const frameCount = randInt(rand, 0, 20);
+      const frames: StoryboardFrame[] = Array.from({ length: frameCount }, (_, i) => ({
+        id: `f-${i}`,
+        order: randInt(rand, 1, 35),
+        source: rand() < 0.35 ? "owner" : "drawn",
+        scriptLine: `Drawn ${i}`,
+        fromSec: i * 3,
+        toSec: (i + 1) * 3,
+        imageFile: `f-${i}.png`,
+        sha256: `sha-${i}`,
+        round: 1,
+      }));
+      return { state, frames, plannedCount, plannedScenes, working: rand() < 0.5 };
+    },
+    (input) => {
+      const slots = buildStoryboardSlots(input);
+      const orders = slots.map((s) => s.order);
+      // Every order number is strictly increasing and unique.
+      for (let i = 1; i < orders.length; i++) {
+        assert.ok(orders[i] > orders[i - 1], `Duplicate or out-of-order slot: ${JSON.stringify(orders)}`);
+      }
+      assert.equal(new Set(orders).size, orders.length);
+
+      const expectedFrameOrders = new Set(input.frames.map((f) => f.order));
+      const actualFrameOrders = new Set(slots.filter((s) => s.kind === "frame").map((s) => s.order));
+      assert.deepEqual(actualFrameOrders, expectedFrameOrders);
+
+      if (input.state !== "review" && input.state !== "approved" && input.state !== "skipped") {
+        // Every number 1..slots.length appears exactly once.
+        assert.deepEqual(orders, Array.from({ length: slots.length }, (_, i) => i + 1));
+        const missing = missingStoryboardOrders(slots);
+        assert.equal(missing.length + actualFrameOrders.size, slots.length);
+        for (const slot of slots) {
+          if (slot.kind !== "empty") continue;
+          assert.equal(actualFrameOrders.has(slot.order), false);
+          const planned = input.plannedScenes.find((p) => p.order === slot.order);
+          assert.equal(slot.scriptLine, planned?.scriptLine ?? "");
+        }
+      }
+    },
+    { cases: 200 },
+  );
+
+  // Exact Captain regression case: 1..8 and 11..14 drawn out of 16 -> missing are 9, 10, 15, 16 in place.
+  const plannedScenes: StoryboardPlannedScene[] = Array.from({ length: 16 }, (_, i) => ({
+    order: i + 1,
+    scriptLine: `Line for scene ${i + 1}`,
+    fromSec: i * 5,
+    toSec: (i + 1) * 5,
+  }));
+  const drawnOrders = [1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14];
+  const frames: StoryboardFrame[] = drawnOrders.map((order) => ({
+    id: `scene-${order}`,
+    order,
+    source: [5, 7, 11, 12, 13, 14].includes(order) ? "owner" : "drawn",
+    scriptLine: `Line for scene ${order}`,
+    fromSec: (order - 1) * 5,
+    toSec: order * 5,
+    imageFile: `scene-${order}.png`,
+    sha256: `sha-${order}`,
+    round: 1,
+  }));
+  const slots = buildStoryboardSlots({ state: "failed", frames, plannedCount: 16, plannedScenes, working: false });
+  assert.deepEqual(slots.map((s) => s.order), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+  assert.deepEqual(missingStoryboardOrders(slots), [9, 10, 15, 16]);
+  assert.equal(slots[8].kind === "empty" && slots[8].scriptLine, "Line for scene 9");
+  assert.equal(slots[9].kind === "empty" && slots[9].scriptLine, "Line for scene 10");
+  assert.equal(slots[14].kind === "empty" && slots[14].scriptLine, "Line for scene 15");
+  assert.equal(slots[15].kind === "empty" && slots[15].scriptLine, "Line for scene 16");
+  assert.equal(formatOrderRanges(drawnOrders), "1-8, 11-14");
+
+  // 30-frame long film board works without truncating at 24.
+  const longSlots = buildStoryboardSlots({ state: "drawing", frames: [frames[0]], plannedCount: 30, working: true });
+  assert.equal(longSlots.length, 30);
+  assert.equal(missingStoryboardOrders(longSlots).length, 29);
+
+  // Style reference selection: explicit flag wins, otherwise first drawn frame, null if only owner pictures.
+  assert.equal(styleReferenceFrameId(frames), "scene-1");
+  assert.equal(
+    styleReferenceFrameId(frames.map((f) => (f.id === "scene-4" ? { ...f, styleReference: true } : f))),
+    "scene-4",
+  );
+  assert.equal(
+    styleReferenceFrameId(frames.filter((f) => f.source === "owner")),
+    null,
+  );
+
+  // Plain error sanitizer strips raw model notes, tool names, and schema/Zod noise.
+  assert.equal(
+    plainStoryboardError("Wave 1 worked: scenes 4 through 8 saved. I'll check for clobbering.\nstopped: the agent ran past its time limit or went silent"),
+    "The maker stopped responding before drawing finished.",
+  );
+  assert.equal(
+    plainStoryboardError("ZodError: invalid_type at path [\"frames\", 0, \"order\"]"),
+    "Drawing stopped before all pictures were finished.",
+  );
+  assert.equal(
+    plainStoryboardError("aideos_write_storyboard_frame failed: viewBox mismatch"),
+    "Drawing stopped before all pictures were finished.",
+  );
+  assert.equal(
+    plainStoryboardError("The Studio was restarted while the storyboard was drawing."),
+    "The Studio closed before drawing finished.",
+  );
+});
+
+test("Dead drawing work settles cleanly, retry draws only missing scenes, and owner pictures never start or replace a storyboard", async (t) => {
+  const slug = "sb-truth-and-missing";
+  const lines = [
+    "Light carries real momentum even without mass.",
+    "A thin reflective sail catches sunlight in open space.",
+    "Solar pressure weakens with the square of distance.",
+    "Near Jupiter the sunlight is twenty-five times dimmer.",
+    "Laser arrays on Earth could boost sails past Pluto.",
+    "Sunlight alone turns space into a wind-filled sea.",
+  ];
+  const dir = makeFilmDir(slug, { gated: true, voiceOff: true, withVoice: false, script: lines.join("\n\n") });
+  try {
+    // 1) Saving owner pictures never creates or starts a storyboard on its own.
+    const ownerPng = (await renderStoryboardSvg(wideSvg("Owner Chart", "#1e5c43"), "long")).png;
+    saveOwnerStoryboard(
+      slug,
+      parseOwnerStoryboardUploads([{ name: "chart.png", dataUrl: `data:image/png;base64,${ownerPng.toString("base64")}` }]),
+    );
+    assert.equal(readStoryboard(slug, "long"), null, "owner pictures alone must not start a storyboard");
+
+    // 2) Draw frames 1, 2, 5, 6 out of 6 (leaving 3 and 4 missing), stuck in "drawing".
+    beginStoryboardDraw(slug, "long", 6);
+    for (const order of [1, 2, 5, 6]) {
+      await writeStoryboardFrame(slug, "long", {
+        id: `scene-${order}`,
+        order,
+        source: "drawn",
+        svg: wideSvg(`Scene ${order}`),
+        scriptLine: lines[order - 1],
+        fromSec: (order - 1) * 4,
+        toSec: order * 4,
+        plannedCount: 6,
+      });
+    }
+    assert.equal(readStoryboard(slug, "long")?.state, "drawing");
+    assert.equal(plannedStoryboardScenes(slug, "long").length, 6);
+
+    // 3) GET /api/films/:filmId/storyboard reconciles orphaned "drawing" state when nothing is working (e.g. chat died or restart).
+    let getStatus = 0;
+    let getBody: Record<string, unknown> = {};
+    const req = {
+      method: "GET",
+      url: `/api/films/${slug}/storyboard?format=long`,
+      headers: { host: "127.0.0.1:4197" },
+      socket: { remoteAddress: "127.0.0.1" },
+    } as unknown as IncomingMessage;
+    const res = { setHeader: () => undefined } as unknown as ServerResponse;
+    handleStoryboardRoute(req, res, req.url!, {
+      sendJson: (_r, s, data) => {
+        getStatus = s;
+        getBody = (data ?? {}) as Record<string, unknown>;
+      },
+      serveFile: () => undefined,
+      activeWork: () => ({ live: false, working: false, lastReason: "Chat turn ended with an error." }),
+    });
+    assert.equal(getStatus, 200);
+    const settledStop = getBody.stop as ReturnType<typeof storyboardStop>;
+    assert.equal(settledStop.state, "failed");
+    assert.equal(settledStop.working, false);
+    assert.equal(settledStop.error, "Chat turn ended with an error.");
+    assert.deepEqual(settledStop.missingOrders, [3, 4]);
+    assert.equal(settledStop.plannedScenes?.length, 6);
+    assert.equal(readStoryboard(slug, "long")?.state, "failed");
+
+    // 4) Retry instructions and brief keep safe frames untouched and name ONLY missing scenes 3 and 4.
+    const retryPrompt = retryStoryboardInstructions(slug, "long");
+    assert.match(retryPrompt, /Keep the 4 saved storyboard pictures \(1, 2, 5, 6\) untouched/);
+    assert.match(retryPrompt, /draw the 2 missing pictures \(3, 4\)/);
+    const brief = storyboardBriefText(slug, "long");
+    assert.match(brief, /## Already safe \(do not redraw\)/);
+    assert.match(brief, /## Missing pictures to draw now/);
+    assert.match(brief, /Picture 3[\s\S]*Solar pressure weakens/);
+    assert.match(brief, /Picture 4[\s\S]*Near Jupiter/);
+
+    // 5) POST /retry refused by team must not leave storyboard stuck in "drawing".
+    const refusedRetry = await callActionRoute(
+      `/api/films/${slug}/storyboard/long/retry`,
+      {},
+      { origin: "http://127.0.0.1:4197", "sec-fetch-site": "same-origin" },
+      {
+        storyboardChanged: async () => ({
+          teamResumed: false,
+          teamStarted: false,
+          refused: "No maker is connected right now.",
+        }),
+      },
+    );
+    assert.equal(refusedRetry.status, 200);
+    assert.equal(readStoryboard(slug, "long")?.state, "failed");
+    assert.equal(readStoryboard(slug, "long")?.error, "The maker could not keep going right now.");
+
+    // 6) TeamRunner stopping a pictures job settles "drawing" to "failed" instead of leaving spinners forever.
+    beginStoryboardDraw(slug, "long", 6);
+    const desk = await teamDesk(t, slug, {
+      runSeat: async () => ({ ok: true, output: "Stopped early.", cancelled: true, stop: "cancelled", exitCode: 0 }),
+    });
+    await desk.runner.start(slug, "pictures", "Draw missing storyboard scenes.");
+    await desk.runner.whenIdle();
+    assert.equal(readStoryboard(slug, "long")?.state, "failed");
+
+    // 7) interruptStoryboardDraw is idempotent when already failed or approved.
+    assert.equal(interruptStoryboardDraw(slug, "long", "Again"), null);
+
+    // 8) Chat prompt with pasted reference pictures explicitly tells the agent not to start or replace a storyboard.
+    const stored = readStoredFilm(slug)!;
+    const promptWithRef = chatPrompt(
+      stored.film,
+      {
+        id: "m-ref",
+        at: new Date().toISOString(),
+        text: "Use this chart in scene 5.",
+        pictures: [{ kind: "reference", file: "ref.png" }],
+        state: "working",
+      },
+      [],
+      false,
+    );
+    assert.match(promptWithRef, /never start or replace a storyboard/i);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

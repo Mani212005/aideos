@@ -18,6 +18,7 @@ import { WAITING_FOR_PLACE } from "../agentRun/programSlots";
 import { RespeakError } from "../filmRespeak";
 import { formatDurationSec } from "../formatDurationSec";
 import { teamRunner } from "../team/studioTeam";
+import { interruptStoryboardDraw } from "../storyboard/storyboardStore";
 import { AgentWrites, type AgentUndoResult } from "../filmWatch/agentWrites";
 import { drawingsIn, filmFolder, putFilmBack } from "../filmWatch/filmCopy";
 import { changedParts, readFilm, readStoredFilm } from "../pipeline/filmStore";
@@ -280,6 +281,7 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
         error: "The agent ended without an answer or a change. Send it again to try once more.",
       } satisfies Partial<ChatMessage>);
       writeConversation(filmId, conversation);
+      settleInterruptedStoryboard(filmId, "The agent ended without finishing the storyboard.", true);
       return;
     }
     emptyRetries.delete(messageId);
@@ -292,8 +294,26 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
       ...(result.alternatives?.length ? { alternatives: result.alternatives.slice(0, 4) } : {}),
     } satisfies Partial<ChatMessage>);
     writeConversation(filmId, conversation);
+    const stopReason = result.cancelled
+      ? "Drawing was stopped before all pictures were finished."
+      : !result.ok
+        ? (result.hint ?? result.summary ?? "Drawing stopped with an error before all pictures were finished.")
+        : "Drawing stopped before all pictures were finished.";
+    settleInterruptedStoryboard(filmId, stopReason, !result.cancelled && !result.ok);
   } catch (error) {
     console.error(`[Studio chat] Could not store the answer to ${messageId}`, error);
+  }
+}
+
+// Closes any storyboard left in "drawing" or "revising" when a chat turn ends and no team is working on the film.
+function settleInterruptedStoryboard(filmId: string, reason: string, countFailure: boolean): void {
+  if (teamRunner().workingOn(filmId)) return;
+  for (const fmt of ["long", "reel"] as const) {
+    try {
+      interruptStoryboardDraw(filmId, fmt, reason, { countFailure });
+    } catch (error) {
+      console.error(`[Studio chat] Could not settle storyboard ${filmId}/${fmt}`, error);
+    }
   }
 }
 
