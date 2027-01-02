@@ -143,7 +143,8 @@ async function connect() {
             if (await evalJs(expr).catch(() => false)) return;
             await wait(150);
           }
-          throw new Error(`Timed out waiting for: ${label}`);
+          const diag = await evalJs(`JSON.stringify({ href: location.href, text: (document.body?.innerText || '').slice(0, 300) })`).catch(() => "");
+          throw new Error(`Timed out waiting for: ${label} (${diag})`);
         };
         return { ws, send, evalJs, waitFor };
       }
@@ -155,7 +156,7 @@ async function connect() {
 
 (async () => {
   const { ws, send, evalJs, waitFor } = await connect();
-  const slug = "northern-lights";
+  let slug = "northern-lights";
   try {
     await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
 
@@ -191,25 +192,34 @@ async function connect() {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: base, "Sec-Fetch-Site": "same-origin" },
       body: JSON.stringify({
+        id: slug,
         slug,
         title: "How Northern Lights Glow",
         script: SCRIPT,
         vision: {
           channel: "none",
-          voice: "off",
-          outcome: "Clear, memorable explanation",
+          voice: "no-voice",
+          feeling: "Clear and curious science explainer",
           audience: "General curious viewers",
           style: "Clean illustrated diagrams on deep night sky",
-          music: "none",
-          length: "45 seconds, wide",
-          notes: "Draw 4 clear scenes matching the 4 paragraphs.",
+          music: "No music",
+          shape: "Wide, 16:9",
+          extra: "Draw 4 clear scenes matching the 4 paragraphs.",
         },
       }),
     });
-    if (!createRes.ok) throw new Error(`POST /api/projects/new failed: ${createRes.status} ${await createRes.text()}`);
+    const createText = await createRes.text();
+    if (!createRes.ok) throw new Error(`POST /api/projects/new failed: ${createRes.status} ${createText}`);
+    const created = JSON.parse(createText);
+    slug = created.film?.id || created.id || created.slug || slug;
 
-    await send("Page.navigate", { url: `${base}/?film=${slug}#script` });
-    await waitFor(`Boolean(document.querySelector('[data-testid="tab-storyboard"]'))`, "Top-bar Script / Storyboard / Film switch", 15000);
+    await send("Page.navigate", { url: `${base}/?film=${encodeURIComponent(slug)}#script` });
+    await wait(500);
+    await waitFor(
+      `location.hash === '#script' && document.querySelectorAll('[aria-label="Pages of this film"] [role="tab"]').length === 3`,
+      "Top-bar Script / Storyboard / Film switch",
+      20000,
+    );
     const tabLabels = await evalJs(`[...document.querySelectorAll('[aria-label="Pages of this film"] [role="tab"]')].map((e) => e.textContent?.trim() || '')`);
     if (JSON.stringify(tabLabels) !== JSON.stringify(["Script", "Storyboard", "Film"])) {
       throw new Error(`Unexpected top-bar tabs: ${JSON.stringify(tabLabels)}`);
