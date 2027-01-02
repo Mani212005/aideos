@@ -45,7 +45,7 @@ const DERIVED_FIELDS = new Set(["id", "design", "endCardVoice"]);
 /** What AIDeos writes beside the music itself: what it measures in the narration on every save, and the version of its audio library. Nobody edits it. */
 export const DERIVED_SOUND_FIELDS = ["speech", "speechSource", "narrationPeakDb", "library"] as const;
 /** How the effects of a film play, which AIDeos records in the mix when it scores or saves a film (keepEffectRules). Nobody edits it. */
-export const DERIVED_MIX_FIELDS = ["effectCutsFrom", "effectStart"] as const;
+export const DERIVED_MIX_FIELDS = ["effectCutsFrom", "effectStart", "effectLevel"] as const;
 /** Fields that say when a scene plays. The Studio restates them on every scene, so scenes are compared by when they play. */
 const TIMING_FIELDS = new Set(["dur", "start", "end", "position", "startSec"]);
 

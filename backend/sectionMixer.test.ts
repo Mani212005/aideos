@@ -49,7 +49,7 @@ test("an effect asked to play quieter is quieter by exactly that much, however s
     const effect = (gainDb: number) => ({ item: id, timeSec: 1, gainDb, volume: 1 });
     const levelDb = (gainDb: number) => 20 * Math.log10(effectGain(effect(gainDb), mix, -4.6));
     assert.ok(Math.abs(levelDb(0) - levelDb(-6) - 6) < 0.01, `${id} at -6 dB is ${(levelDb(0) - levelDb(-6)).toFixed(1)} dB quieter`);
-    const ceilingDb = -4.6 - 8 - soundtrackItem(id).loudness.truePeakDb;
+    const ceilingDb = (mix.maxTruePeakDb ?? -1) - soundtrackItem(id).loudness.truePeakDb;
     assert.ok(levelDb(12) <= ceilingDb + 0.01, `${id} at +12 dB breaks the peak ceiling under the narration`);
   }
 });
@@ -57,10 +57,12 @@ test("an effect asked to play quieter is quieter by exactly that much, however s
 // Lead decision of 2026-12-26: an app change must not change the sound of a finished film. A version 1 scored with cuts of 15 to 63 dB played 15 dB and more too quiet, and its effects up to 0.19 s early.
 test("a film scored before the effect rules changed keeps the level and the start of its effects, also when it is saved or cut into a Short, and a new film gets the new rules", () => {
   const scored = (gainDb: number, rest: object = {}) => parseFilm({ ...loadFixtureFilm("fixture-canvas-a"), soundtrack: { sections: [], sfx: [{ item: "typewriter-click", timeSec: 1, gainDb }], ...rest } });
-  // A film scored from the library names the version of it; the November and the last version before the change, and the first after it.
-  const [november, before, after] = ["a37ddc389417ed7f6e672c02e4f0557f4aba7876c7be8382384b5053650b7c16", "6a07e2647280e5a0d40c0aad0b4ea515489716544be1d4c1c76ff9d2ad0e85cc", "3f7d784a9ec37395b1af7f46522ef945c790587a8c0453fcc5df57c10ce5748b"];
+  // A film scored from the library names the version of it; the November and the last version before the onset rule, the onset/peak version, and a later one.
+  const [november, before, peakEra] = ["a37ddc389417ed7f6e672c02e4f0557f4aba7876c7be8382384b5053650b7c16", "6a07e2647280e5a0d40c0aad0b4ea515489716544be1d4c1c76ff9d2ad0e85cc", "3f7d784a9ec37395b1af7f46522ef945c790587a8c0453fcc5df57c10ce5748b"];
   const { loudness, onsetSec } = soundtrackItem("typewriter-click");
-  const ceilingDb = -4.6 - 8 - loudness.truePeakDb;
+  const peakCeilingDb = -4.6 - 8 - loudness.truePeakDb;
+  const rms50CeilingDb = -1 - loudness.truePeakDb;
+  const rms50BaseDb = Math.min(-16 - 7 - (loudness as { maxRms50Db: number }).maxRms50Db, rms50CeilingDb);
   const plays = (film: Film, db: number, startSec: number, what: string) => {
     const { sfx, mix } = normalizeFilmSoundtrack(film);
     const heardDb = 20 * Math.log10(effectGain(sfx[0], mix, -4.6));
@@ -71,24 +73,26 @@ test("a film scored before the effect rules changed keeps the level and the star
 
   const finished = scored(-20, { library: before });
   const uncut = scored(0, { library: november });
-  plays(finished, ceilingDb, 0, "a finished film");
-  plays(uncut, ceilingDb, 0, "a finished film without a quieter effect");
-  plays(scored(-6, { library: after }), ceilingDb - 6, onsetSec!, "a film scored after the change");
+  const peakFilm = scored(-6, { library: peakEra });
+  plays(finished, peakCeilingDb, 0, "a finished film");
+  plays(uncut, peakCeilingDb, 0, "a finished film without a quieter effect");
+  plays(peakFilm, peakCeilingDb - 6, onsetSec!, "a film scored under the peak-cap onset rule");
 
   // A rebuild or a Short makes the soundtrack anew: it follows the film it comes from, whatever the new one also holds.
-  plays(keepEffectRules(scored(-20, { library: after }), finished), ceilingDb, 0, "a rebuilt finished film");
-  plays(keepEffectRules(scored(0, { library: before }), finished), ceilingDb, 0, "a finished film with its last cut taken away");
-  plays(keepEffectRules(scored(-6, { library: november }), uncut), ceilingDb - 6, 0, "an effect turned down now in a finished film");
+  plays(keepEffectRules(scored(-20, { library: peakEra }), finished), peakCeilingDb, 0, "a rebuilt finished film");
+  plays(keepEffectRules(scored(0, { library: before }), finished), peakCeilingDb, 0, "a finished film with its last cut taken away");
+  plays(keepEffectRules(scored(-6, { library: november }), uncut), peakCeilingDb - 6, 0, "an effect turned down now in a finished film");
+  plays(keepEffectRules(scored(-6), peakFilm), peakCeilingDb - 6, onsetSec!, "a rebuilt peak-era film keeps its peak-cap level");
   const silent = loadFixtureFilm("fixture-canvas-a");
-  plays(keepEffectRules(scored(-6, { library: before }), silent), ceilingDb - 6, onsetSec!, "a film that gets its first effects now");
+  plays(keepEffectRules(scored(-6, { library: before }), silent), rms50BaseDb - 6, onsetSec!, "a film that gets its first effects now");
 
   // Nothing shows when this film was scored: it plays by today's rules, and the guess is not written into it.
   const unknown = scored(-6, { speechSource: "narration" });
-  plays(unknown, ceilingDb - 6, onsetSec!, "a film without a sign of its time");
+  plays(unknown, rms50BaseDb - 6, onsetSec!, "a film without a sign of its time");
   assert.equal(keepEffectRules(unknown, unknown).soundtrack!.mix.effectStart, undefined);
 
   // The default score records its rules itself, so nothing has to be concluded for a new film.
   const { mix, sfx } = scoreDefaultSoundtrack(silentFilm(), "long", loadAudioLibrary()).soundtrack!;
   assert.ok(sfx.length > 0);
-  assert.deepEqual([mix.effectCutsFrom, mix.effectStart], ["played", "onset"]);
+  assert.deepEqual([mix.effectCutsFrom, mix.effectStart, mix.effectLevel], ["played", "onset", "rms50"]);
 });

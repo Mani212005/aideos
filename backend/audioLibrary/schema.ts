@@ -21,6 +21,8 @@ export const audioLoudnessSchema = z.object({
   integratedLufs: z.number(),
   truePeakDb: z.number(),
   lra: z.number(),
+  // Recorded effects only. Loudest 50 ms stereo RMS above 150 Hz (dBFS), measured by `aideos audio profile` so short foley hits normalize to one common loudness.
+  maxRms50Db: z.number().optional(),
 });
 
 // One loudness rise of a music bed: it starts at startSec, peaks at endSec and gains riseDb in between (source time, seconds).

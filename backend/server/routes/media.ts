@@ -15,7 +15,7 @@ import { REPO_ROOT } from "../../paths";
 import { execFileSyncBounded, isProcTimeout } from "../../proc";
 import { resolveInside, safeDecodeURIComponent } from "../../studioRequest";
 import { extractAudioPeaksAsync } from "../../timeline/waveform";
-import { getExamplesDir, getVideosDir } from "../../videoPackageLoader";
+import { AUDIO_LIBRARY_CACHE_DIR_NAME, getExamplesDir, getVideosDir } from "../../videoPackageLoader";
 import { readBody, sendJson, serveFileWithRange } from "../http";
 
 // What a file in public/media is, by its ending: the media list and the upload name it the same way.
@@ -49,9 +49,18 @@ export function handleMediaRoute(req: IncomingMessage, res: ServerResponse, url:
   // follow the public/videos symlink, so it's served explicitly here instead.
   if (url.startsWith('/videos/') && (req.method === 'GET' || req.method === 'HEAD')) {
     const rel = safeDecodeURIComponent(url.slice('/videos/'.length));
-    // Never serve dot-prefixed folders or files (such as .deleted/, .hidden-examples.json, .active-film).
+    const segments = rel === null ? [] : rel.split('/');
+    const isAudioCacheFile =
+      segments.length === 2 &&
+      segments[0] === AUDIO_LIBRARY_CACHE_DIR_NAME &&
+      /^[A-Za-z0-9][A-Za-z0-9._-]*\.(mp3|wav|ogg|m4a|aac)$/i.test(segments[1]);
+    // Never serve dot-prefixed folders or files (such as .deleted/, .hidden-examples.json, .active-film),
+    // except verified audio files in the shared .audio-library cache used by soundtrack previews.
     // Only the local posting routes may serve drafts or prepared files, after checking the revision.
-    if (rel === null || rel.split('/').some((seg) => seg.startsWith('.') || /^(posts\.json|post-packages)$/i.test(seg))) {
+    if (
+      rel === null ||
+      (!isAudioCacheFile && segments.some((seg) => seg.startsWith('.') || /^(posts\.json|post-packages)$/i.test(seg)))
+    ) {
       res.writeHead(404).end();
       return true;
     }
