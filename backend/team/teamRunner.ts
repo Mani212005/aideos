@@ -21,7 +21,11 @@ import { readPackageFilm } from "../pipeline/filmStore";
 import { readReelFilm } from "../reelCut/store";
 import { isDesigned } from "../scriptToFilm";
 import type { StoryboardFrame } from "../../src/storyboard/storyboardTypes";
-import { readStoryboard, recordStoryboardFailure } from "../storyboard/storyboardStore";
+import {
+  interruptStoryboardDraw,
+  readStoryboard,
+  retryStoryboardInstructions,
+} from "../storyboard/storyboardStore";
 import { DISK_FULL_MESSAGE, isDiskFullError, saysRecorded, type RecordedAnswerOutcome } from "./recordedIntent";
 import { recordingsNote, refuseYes, scriptQuestion, scriptStop, markVoiceless } from "./scriptStop";
 import { resolveStoryboardFormat, storyboardQuestion, storyboardStop } from "./storyboardStop";
@@ -269,6 +273,22 @@ export class TeamRunner {
       if (stop.needs !== "nothing" && stop.takes?.length) {
         const outcome = await attach(film);
         if (outcome.status === "disk_full") throw new TeamRefusal(507, outcome.message);
+        if (outcome.status === "needs_approval") {
+          const work: Work = {
+            id: crypto.randomUUID(),
+            job,
+            seat,
+            state: "needs_you",
+            what,
+            script: stop,
+            question: outcome.message,
+            ...(solo ? { solo: true as const } : {}),
+            ...(options?.makes ? { makes: options.makes } : {}),
+          };
+          tasks.push({ film, work, seen: new Map(), scriptOpen: true, scriptAsked: true });
+          this.changed(film);
+          return { ...work };
+        }
         if (outcome.status === "attached" && scriptStop(film).needs === "nothing") scriptAccepted = true;
       }
     }
@@ -526,7 +546,7 @@ export class TeamRunner {
       if (outcome.status === "missing_lines") {
         task.work.result = outcome.message;
         task.work.question = outcome.message;
-      } else if (outcome.status === "needs_action") {
+      } else if (outcome.status === "needs_approval" || outcome.status === "needs_action") {
         task.work.result = outcome.message;
         task.work.question = outcome.message;
       } else {
@@ -713,9 +733,7 @@ export class TeamRunner {
                   return `- Picture ${f.order} (id "${f.id}"): "${f.comment?.text ?? ""}"${pin}`;
                 })
                 .join("\n")}`
-            : solo
-              ? `Retry drawing the storyboard for ${format === "reel" ? "the Short" : "the wide film"}.`
-              : `Retry drawing the storyboard for ${format === "reel" ? "the Short" : "the wide film"} with the pictures job.`;
+            : retryStoryboardInstructions(film, format, { solo });
 
     if (waiting) {
       waiting.next = [waiting.next, noteFor(waiting.work.solo === true)].filter(Boolean).join("\n\n");
@@ -733,7 +751,7 @@ export class TeamRunner {
       const started = await this.makeShape(film, format);
       if (started) {
         const task = this.find(started.id);
-        if (task && action === "revising") {
+        if (task && (action === "revising" || action === "retry")) {
           task.next = noteFor(task.work.solo === true);
         }
       }
@@ -1077,7 +1095,7 @@ export class TeamRunner {
         const doc = readStoryboard(film, fmt);
         if (!doc) continue;
         if (doc.state === "drawing" || doc.state === "revising") {
-          recordStoryboardFailure(film, fmt, "The Studio was closed while the storyboard was drawing. Press Try again to continue.");
+          interruptStoryboardDraw(film, fmt, "The Studio was closed while the storyboard was drawing.");
         } else if (doc.state === "review") {
           const lead = tasks.filter(({ work }) => work.job === "orchestrator" && shapeOf(film, work) === fmt).pop();
           if (lead?.work.state === "stopped" && lead.work.result?.startsWith(STUDIO_CLOSED)) {
@@ -1410,12 +1428,27 @@ export class TeamRunner {
   private end(task: Task, state: "done" | "failed" | "stopped", result?: string): void {
     const { work } = task;
     if (state === "failed" && work.job === "orchestrator") result = [result, this.leaveJobs(task)].filter(Boolean).join("\n");
-    if (state === "failed" && (work.job === "pictures" || work.job === "orchestrator")) {
+    if (work.job === "pictures" || work.job === "orchestrator") {
       const ownerLead = work.by ? this.find(work.by) : task;
       const shape = shapeOf(task.film, ownerLead?.work ?? work);
-      const sb = storyboardStop(task.film, shape);
-      if (sb.required && sb.needs === "draw" && (sb.state === "drawing" || sb.state === "revising" || sb.state === "idle")) {
-        recordStoryboardFailure(task.film, shape, result || "The storyboard could not be drawn.");
+      const stillWorking = this.of(task.film).some((other) => {
+        if (other === task) return false;
+        if (other.work.job !== "pictures" && other.work.job !== "orchestrator") return false;
+        if (other.work.state !== "working" && other.work.state !== "waiting") return false;
+        const otherLead = other.work.by ? this.find(other.work.by) : other;
+        return shapeOf(task.film, otherLead?.work ?? other.work) === shape;
+      });
+      if (!stillWorking) {
+        const sb = storyboardStop(task.film, shape);
+        if (sb.state === "drawing" || sb.state === "revising") {
+          const reason =
+            state === "failed"
+              ? (result || "The storyboard could not be drawn.")
+              : state === "stopped"
+                ? "Drawing was stopped before all pictures were finished."
+                : "Drawing stopped before all pictures were finished.";
+          interruptStoryboardDraw(task.film, shape, reason, { countFailure: state === "failed" });
+        }
       }
     }
     if (task.folder) fs.rmSync(task.folder, { recursive: true, force: true });

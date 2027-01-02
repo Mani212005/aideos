@@ -11,6 +11,12 @@ import { z } from "zod";
 import { boundTheme, boundThemeName, filmAccent } from "../../src/projectTheme";
 import { TYPEFACES } from "../../src/dl/tokens";
 import {
+  buildStoryboardSlots,
+  formatOrderRanges,
+  missingStoryboardOrders,
+  plainStoryboardError,
+} from "../../src/storyboard/storyboardSlots";
+import {
   MAX_STORYBOARD_COMMENT_CHARS,
   MAX_STORYBOARD_FRAMES,
   STORYBOARD_DIMENSIONS,
@@ -19,6 +25,7 @@ import {
   type StoryboardFormat,
   type StoryboardFrame,
   type StoryboardPin,
+  type StoryboardPlannedScene,
   type StoryboardStaleInfo,
 } from "../../src/storyboard/storyboardTypes";
 import { traceBus } from "../agentBridge/traceBus";
@@ -62,7 +69,7 @@ const commentSchema = z.object({
 
 const frameSchema = z.object({
   id: z.string().regex(SAFE_FRAME_ID),
-  order: z.number().int().min(1).max(MAX_STORYBOARD_FRAMES),
+  order: z.number().int().min(1),
   source: z.enum(["drawn", "owner"]),
   scriptLine: z.string(),
   fromSec: z.number().min(0),
@@ -71,6 +78,7 @@ const frameSchema = z.object({
   imageFile: z.string().min(1),
   sha256: z.string().min(1),
   round: z.number().int().min(1),
+  styleReference: z.boolean().optional(),
   comment: commentSchema.optional(),
 });
 
@@ -79,7 +87,7 @@ const docSchema = z.object({
   format: z.enum(["long", "reel"]),
   state: z.enum(["idle", "drawing", "review", "revising", "approved", "skipped", "failed"]),
   round: z.number().int().min(1),
-  plannedCount: z.number().int().min(1).max(MAX_STORYBOARD_FRAMES).optional(),
+  plannedCount: z.number().int().min(1).optional(),
   pendingRevisionIds: z.array(z.string()).optional(),
   scriptRev: z.string(),
   voiceRev: z.string(),
@@ -255,6 +263,17 @@ export function storyboardTimingState(
   return { scriptRev, voiceRev, moments, hasVoiceTiming: false };
 }
 
+/** Returns the film's planned scenes in 1-based order for filling empty storyboard slots and briefs. */
+export function plannedStoryboardScenes(filmId: string, format: StoryboardFormat): StoryboardPlannedScene[] {
+  const { moments } = storyboardTimingState(filmId, format);
+  return moments.map((m) => ({
+    order: m.index,
+    scriptLine: m.text,
+    fromSec: m.fromSec,
+    toSec: m.toSec,
+  }));
+}
+
 /** Reads a film shape's persisted storyboard document, or null when none exists yet. */
 export function readStoryboard(filmId: string, format: StoryboardFormat): StoryboardDoc | null {
   if (!isSafeId(filmId)) return null;
@@ -323,6 +342,7 @@ export interface WriteStoryboardFrameInput {
   svg?: string;
   ownerFile?: string;
   plannedCount?: number;
+  styleReference?: boolean;
 }
 
 /** Validates, rasterizes (for drawn frames), and saves one storyboard frame atomically. */
@@ -359,6 +379,13 @@ export async function writeStoryboardFrame(
         `Picture "${input.id}" was not commented on and must stay untouched. Only redraw: ${allowed.join(", ")}.`,
       );
     }
+    const atOrder = doc.frames.find((f) => f.order === input.order && f.id !== input.id);
+    if (atOrder && !allowed.includes(atOrder.id)) {
+      throw new StoryboardRefusal(
+        409,
+        `Picture ${input.order} ("${atOrder.id}") was not commented on and must stay untouched.`,
+      );
+    }
   }
 
   let frame: StoryboardFrame;
@@ -380,6 +407,7 @@ export async function writeStoryboardFrame(
       imageFile: matched.file,
       sha256: sha256Hex(bytes),
       round: doc.round,
+      ...(input.styleReference ? { styleReference: true } : {}),
     };
   } else {
     if (!input.svg || !input.svg.trim()) {
@@ -408,10 +436,13 @@ export async function writeStoryboardFrame(
       imageFile: pngFile,
       sha256: rendered.sha256,
       round: doc.round,
+      ...(input.styleReference ? { styleReference: true } : {}),
     };
   }
 
-  const nextFrames = [...doc.frames.filter((f) => f.id !== frame.id), frame].sort((a, b) => a.order - b.order);
+  const nextFrames = [...doc.frames.filter((f) => f.id !== frame.id && f.order !== frame.order), frame].sort(
+    (a, b) => a.order - b.order,
+  );
   const nextDoc = saveStoryboardDoc(filmId, {
     ...doc,
     ...(input.plannedCount ? { plannedCount: input.plannedCount } : {}),
@@ -464,14 +495,76 @@ export function recordStoryboardFailure(filmId: string, format: StoryboardFormat
     state: "failed",
     round: existing?.round ?? 1,
     ...(existing?.plannedCount ? { plannedCount: existing.plannedCount } : {}),
+    ...(existing?.pendingRevisionIds?.length ? { pendingRevisionIds: existing.pendingRevisionIds } : {}),
     scriptRev: existing?.scriptRev ?? timing.scriptRev,
     voiceRev: existing?.voiceRev ?? timing.voiceRev,
     failures: (existing?.failures ?? 0) + 1,
-    error: message.trim() || "The storyboard could not be drawn.",
+    error: plainStoryboardError(message),
     updatedAt: new Date().toISOString(),
     frames: existing?.frames ?? [],
   };
   return saveStoryboardDoc(filmId, next);
+}
+
+/**
+ * Transitions an active storyboard draw or revision to "failed" once nothing is working any more.
+ * Returns null if the storyboard is not currently in "drawing" or "revising" (idempotent).
+ */
+export function interruptStoryboardDraw(
+  filmId: string,
+  format: StoryboardFormat,
+  message: string,
+  options: { countFailure?: boolean } = {},
+): StoryboardDoc | null {
+  const existing = readStoryboard(filmId, format);
+  if (!existing || (existing.state !== "drawing" && existing.state !== "revising")) return null;
+  const next: StoryboardDoc = {
+    ...existing,
+    state: "failed",
+    failures: existing.failures + (options.countFailure === false ? 0 : 1),
+    error: plainStoryboardError(message),
+    updatedAt: new Date().toISOString(),
+  };
+  return saveStoryboardDoc(filmId, next);
+}
+
+/** Builds plain retry instructions that preserve safe pictures and ask only for the missing ones. */
+export function retryStoryboardInstructions(
+  filmId: string,
+  format: StoryboardFormat,
+  options: { solo?: boolean } = {},
+): string {
+  const shapeLabel = format === "reel" ? "the Short" : "the wide film";
+  const solo = options.solo === true;
+  const doc = readStoryboard(filmId, format);
+  if (doc?.pendingRevisionIds?.length) {
+    const ids = doc.pendingRevisionIds.join(", ");
+    return `Resume redrawing ONLY the requested storyboard ${doc.pendingRevisionIds.length === 1 ? "picture" : "pictures"} (${ids}) for ${shapeLabel}${solo ? "" : " with the pictures job"}, keeping every other picture untouched, then call aideos_finish_storyboard.`;
+  }
+  const plannedScenes = plannedStoryboardScenes(filmId, format);
+  const frames = doc?.frames ?? [];
+  if (frames.length === 0) {
+    return `Draw the storyboard for ${shapeLabel}${solo ? "" : " with the pictures job"}.`;
+  }
+  const slots = buildStoryboardSlots({
+    state: "drawing",
+    frames,
+    plannedCount: doc?.plannedCount,
+    plannedScenes,
+  });
+  const safeOrders = slots.filter((s) => s.kind === "frame").map((s) => s.order);
+  const missing = missingStoryboardOrders(slots);
+  const safeRange = formatOrderRanges(safeOrders);
+  if (missing.length > 0) {
+    const drawPart = solo
+      ? `Draw only the ${missing.length} missing ${missing.length === 1 ? "picture" : "pictures"} (${missing.join(", ")}) for ${shapeLabel}, then call aideos_finish_storyboard.`
+      : `Give ONLY the pictures job to draw the ${missing.length} missing ${missing.length === 1 ? "picture" : "pictures"} (${missing.join(", ")}) for ${shapeLabel}, then call aideos_finish_storyboard.`;
+    return `Keep the ${safeOrders.length} saved storyboard ${safeOrders.length === 1 ? "picture" : "pictures"} (${safeRange}) untouched. ${drawPart}`;
+  }
+  const checkPart = solo
+    ? "Check them and call aideos_finish_storyboard."
+    : "Give ONLY the pictures job to check them and call aideos_finish_storyboard.";
+  return `All ${safeOrders.length} storyboard pictures (${safeRange}) for ${shapeLabel} are already saved. ${checkPart}`;
 }
 
 /** Owner-only: saves or removes a comment (with optional pin) on one storyboard picture. */
@@ -671,7 +764,7 @@ export function storyboardBriefText(filmId: string, format: StoryboardFormat): s
   const owner = readOwnerStoryboard(filmId);
   const ownerSection =
     owner && owner.items.length > 0
-      ? `\n\n## The owner's own pictures\nPlace each of the owner's pictures in its order using source: "owner" and its ownerFile, and draw new SVG pictures to fill the gaps:\n${owner.items.map((item) => `- ${item.order}. ownerFile: "${item.file}" (${item.name})`).join("\n")}`
+      ? `\n\n## The owner's own pictures\nThe owner gave these pictures for the film. Place each picture at the moment where it fits the narration (or in the order the owner asked for) using source: "owner" and its ownerFile, and draw new SVG pictures for the other scenes:\n${owner.items.map((item) => `- ${item.order}. ownerFile: "${item.file}" (${item.name})`).join("\n")}`
       : "";
 
   const doc = readStoryboard(filmId, format);
@@ -685,6 +778,36 @@ export function storyboardBriefText(filmId: string, format: StoryboardFormat): s
           })
           .join("\n")}`
       : "";
+
+  let missingSection = "";
+  if (doc && doc.frames.length > 0 && doc.state !== "revising" && doc.state !== "approved" && doc.state !== "skipped") {
+    const plannedScenes = timing.moments.map((m) => ({
+      order: m.index,
+      scriptLine: m.text,
+      fromSec: m.fromSec,
+      toSec: m.toSec,
+    }));
+    const slots = buildStoryboardSlots({
+      state: "drawing",
+      frames: doc.frames,
+      plannedCount: doc.plannedCount,
+      plannedScenes,
+    });
+    const safeOrders = slots.filter((s) => s.kind === "frame").map((s) => s.order);
+    const missingSlots = slots.filter((s): s is Extract<typeof s, { kind: "empty" }> => s.kind === "empty");
+    if (missingSlots.length > 0) {
+      const missingList = missingSlots
+        .map((s) => {
+          const timeText =
+            typeof s.fromSec === "number" && typeof s.toSec === "number"
+              ? ` [${formatDurationSec(s.fromSec)} - ${formatDurationSec(s.toSec)}] (${s.fromSec}s..${s.toSec}s)`
+              : "";
+          return `- Picture ${s.order}${timeText}: ${s.scriptLine ? `"${s.scriptLine}"` : "(missing scene)"}`;
+        })
+        .join("\n");
+      missingSection = `\n\n## Already safe (do not redraw)\nPictures ${formatOrderRanges(safeOrders)} are already saved. Keep them untouched.\n\n## Missing pictures to draw now\nDraw ONLY these ${missingSlots.length} missing ${missingSlots.length === 1 ? "picture" : "pictures"}, then call \`aideos_finish_storyboard\`:\n${missingList}`;
+    }
+  }
 
   const safeNote =
     format === "reel"
@@ -709,7 +832,7 @@ Draw one clear, visual storyboard picture for each important moment of the scrip
 - Empty or nearly empty pictures and text running out of the frame are automatically refused.
 
 ## Script & timing (${timing.hasVoiceTiming ? "real voice" : "timed by script"})
-${momentsText}${ownerSection}${revisionSection}`;
+${momentsText}${ownerSection}${missingSection}${revisionSection}`;
 }
 
 /** Binding approved storyboard summary included in film briefs once the owner approves a shape. */

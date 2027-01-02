@@ -192,7 +192,20 @@ journey("Seamless Film Flow: Use take auto-starts team with zero toasts, plain c
     const takeId = "long-20261230T120000Z-abc123";
     const { metrics } = seedSilentTake(pkgDir, takeId);
 
-    // Intercept /api/voice-booth/process so uploading the silent WAV returns our deterministic silent fixture take.
+    // Intercept /api/voice-booth/save and /process so uploading the silent WAV shows the raw approval gate, then returns our deterministic silent fixture take.
+    await page.intercept("POST", "/api/voice-booth/save", () => ({
+      status: 200,
+      json: {
+        filmId,
+        takeId,
+        takeKind: "long",
+        source: "recording",
+        state: "raw",
+        createdAt: new Date().toISOString(),
+        rawUrl: `/api/voice-booth/audio/${filmId}/${takeId}/raw.wav`,
+        rawDurationSec: 12,
+      },
+    }));
     await page.intercept("POST", "/api/voice-booth/process", () => ({
       status: 200,
       json: {
@@ -218,6 +231,8 @@ journey("Seamless Film Flow: Use take auto-starts team with zero toasts, plain c
       input.dispatchEvent(new Event("change", { bubbles: true }));
     })()`);
 
+    await page.waitFor(`document.querySelector('[data-testid="pp-use-this-take"]')`, "raw take Use this take button");
+    await page.eval(`document.querySelector('[data-testid="pp-use-this-take"]').click()`);
     await page.waitFor(`document.querySelector('[data-testid="pp-use-take"]')`, "take bar Use button");
 
     // 2. Click Use -> MUST go straight to Film page (#cut) with zero covering toasts, pause at the visual storyboard review sheet, and start filming once the owner presses "No changes, make the film".

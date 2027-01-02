@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
-import { approveStoryboard, enableStoryboardGate, requestStoryboardRevision, setStoryboardComment } from "../storyboard/storyboardStore";
+import { approveStoryboard, enableStoryboardGate, readStoryboard, requestStoryboardRevision, retryStoryboardInstructions, setStoryboardComment } from "../storyboard/storyboardStore";
 import { voiceWav } from "../testSupport/designedFilm";
 import { rpc, teamDesk } from "../testSupport/teamDesk";
 import { jobPrompt } from "./jobPrompt";
@@ -351,4 +351,89 @@ test("Old films with saved multi-job team work still open cleanly alongside new 
   assert.equal(listed.length, 3);
   assert.equal(listed[0].id, "lead-old-1");
   assert.equal(listed[2].solo, true);
+});
+
+test("One worker: stopping or ending mid-storyboard settles the board and retry keeps saved pictures", async (t) => {
+  const filmId = "solo-board-interrupt";
+  const { folder, give, runner, until } = await teamDesk(t, filmId, { prompt: jobPrompt }, { solo: true });
+  const stored = readStoredFilm(filmId)!;
+  const { scene: _s, design: _d, ...plain } = stored.film;
+  writeFilm(filmId, plain, { owner: false, baseRev: stored.rev });
+  const lines = speakFilm(filmId, folder);
+  fs.writeFileSync(path.join(folder, "script.md"), scriptOf(...lines));
+  enableStoryboardGate(filmId);
+
+  const { work: started, turn } = await give(undefined, "Make the film.");
+  assert.equal(started.solo, true);
+
+  const saved = await rpc(turn.mcpUrl, "tools/call", {
+    name: "aideos_write_storyboard_frame",
+    arguments: {
+      filmId,
+      format: "long",
+      id: "f1",
+      order: 1,
+      source: "drawn",
+      svg: WIDE_SVG("Scene One"),
+      scriptLine: lines[0],
+      fromSec: 0,
+      toSec: 3,
+      plannedCount: 3,
+    },
+  });
+  assert.equal(saved.isError, false, saved.text);
+  assert.equal(readStoryboard(filmId, "long")?.state, "drawing");
+
+  // Owner stops the solo worker mid-draw: storyboard must settle truthfully to "failed" with 0 failure count and saved frame intact.
+  assert.equal(runner.stop(filmId, started.id), true);
+  await until((all) => all[0]?.state === "stopped");
+  const afterStop = readStoryboard(filmId, "long");
+  assert.equal(afterStop?.state, "failed");
+  assert.equal(afterStop?.failures, 0, "owner stop does not count as a draw failure");
+  assert.equal(afterStop?.frames.length, 1, "saved picture is preserved");
+
+  const retryNote = retryStoryboardInstructions(filmId, "long", { solo: true });
+  assert.doesNotMatch(retryNote, /pictures job/i);
+  assert.match(retryNote, /2 missing pictures \(2, 3\)/i);
+});
+
+test("One worker: needs_approval recording stop preserves solo mode", async (t) => {
+  const filmId = "solo-raw-approval";
+  const { folder, runner } = await teamDesk(
+    t,
+    filmId,
+    {
+      useRecording: async () => ({
+        status: "needs_approval",
+        takeId: "long-20270102T100000Z-raw111",
+        message: "Listen to your recording first, then press Use this take.",
+      }),
+    },
+    { solo: true },
+  );
+  const stored = readStoredFilm(filmId)!;
+  const { voiceover: _v, ...unspoken } = stored.film;
+  writeFilm(filmId, { ...unspoken, production: { narrator: "owner" } }, { owner: false, baseRev: stored.rev });
+  const lines = stored.film.shots.map((s) => s.scriptText!);
+  fs.writeFileSync(path.join(folder, "script.md"), scriptOf(...lines));
+  const rawId = "long-20270102T100000Z-raw111";
+  const rawDir = path.join(folder, "voice-booth", "takes", rawId);
+  fs.mkdirSync(rawDir, { recursive: true });
+  fs.writeFileSync(path.join(rawDir, "raw.wav"), voiceWav(4));
+  fs.writeFileSync(
+    path.join(rawDir, "take.json"),
+    JSON.stringify({
+      takeId: rawId,
+      takeKind: "long",
+      source: "recording",
+      state: "raw",
+      createdAt: "2027-01-02T10:00:00.000Z",
+      rawDurationSec: 4,
+    }),
+  );
+
+  const work = await runner.start(filmId, "orchestrator", "I already recorded the voice, make the film.");
+  assert.equal(work.state, "needs_you");
+  assert.equal(work.solo, true, "needs_approval stop keeps solo mode");
+  assert.match(work.question ?? "", /Use this take/);
 });

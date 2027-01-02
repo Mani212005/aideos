@@ -5,7 +5,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ChatMessage, ChatMoment, ChatPicture, ChatView, FilmComment } from "../../../backend/studioChat/types";
+import type { ChatMessage, ChatMoment, ChatPicture, ChatView, FilmComment, FilmOrder } from "../../../backend/studioChat/types";
 import { NotRunningError, send as sendRequest } from "./ask";
 
 /** How often the conversation is read while the agent works, and otherwise (ms). */
@@ -25,6 +25,8 @@ export interface FilmChat {
   filmId: string | null;
   /** Who takes the next message, null when nobody can, undefined until the first answer. */
   answers: ChatView["answers"] | undefined;
+  /** What the owner ordered on the first page, when this film was started with vision answers. */
+  order: FilmOrder | undefined;
   messages: ChatMessage[];
   /** The message the agent works on now. */
   working: ChatMessage | undefined;
@@ -84,6 +86,7 @@ export function useFilmChat(filmId: string | null): FilmChat {
 
   const messages = useMemo(() => (view && view.filmId === filmId ? view.messages : []), [view, filmId]);
   const answers = view && view.filmId === filmId ? view.answers : undefined;
+  const order = view && view.filmId === filmId ? view.order : undefined;
   const comments = useMemo(() => (view && view.filmId === filmId ? view.comments : []), [view, filmId]);
   const commentsUnreadable = (view?.filmId === filmId && view?.commentsUnreadable) || null;
   const working = messages.find((message) => message.state === "working");
@@ -122,5 +125,5 @@ export function useFilmChat(filmId: string | null): FilmChat {
   const setCommentDone = (id: string, done: boolean) => request(`/comments/${id}/${done ? "done" : "reopen"}`, { method: "POST" });
   const sendComments = (ids: string[], beside: { text?: string; references?: string[] } = {}) => request("/comments/send", json("POST", { id: newId("m"), comments: ids, ...beside }));
 
-  return { filmId, answers, messages, comments, commentsUnreadable, addComment, editComment, deleteComment, setCommentDone, sendComments, working, busy, unreadable, send, stop, undo, again, sayLine, leaveLine, putScript, clear, refresh };
+  return { filmId, answers, order, messages, comments, commentsUnreadable, addComment, editComment, deleteComment, setCommentDone, sendComments, working, busy, unreadable, send, stop, undo, again, sayLine, leaveLine, putScript, clear, refresh };
 }

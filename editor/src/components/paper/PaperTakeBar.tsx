@@ -13,6 +13,8 @@ import { formatClock, padLineNumber } from "./paperModel";
 
 interface PaperTakeBarProps {
   take: Pick<ProcessedTake, "takeId" | "rawUrl" | "masterUrl"> & { metrics: Pick<ProcessedTake["metrics"], "rawDurationSec" | "masterDurationSec"> };
+  /** True right after stopping a recording, before the owner allows processing. */
+  rawTake?: boolean;
   /** Set for a made voice: there is no recording to polish, and going back drops it. */
   voiceName?: string;
   /** Asked before this voice replaces the owner's own recording. */
@@ -55,6 +57,7 @@ function seedWaveBars(seed: string): Array<{ raw: number; master: number }> {
 /** Inline Take review bar inside the Paper Page's fixed-height footer. */
 export function PaperTakeBar({
   take,
+  rawTake = false,
   takeNumber,
   voiceName,
   replaceQuestion,
@@ -74,7 +77,7 @@ export function PaperTakeBar({
   const [duration, setDuration] = useState(() =>
     Math.max(0.5, take.metrics.masterDurationSec || take.metrics.rawDurationSec || 1),
   );
-  const src = compareMode === "master" ? take.masterUrl : take.rawUrl;
+  const src = rawTake || compareMode === "raw" ? take.rawUrl : take.masterUrl;
   const bars = useMemo(() => seedWaveBars(take.takeId), [take.takeId]);
 
   useEffect(() => {
@@ -164,7 +167,7 @@ export function PaperTakeBar({
 
       <div className={voiceName ? "pp-take-label pp-named" : "pp-take-label"}>
         <strong>{voiceName ?? `Take ${padLineNumber(takeNumber)}`}</strong>
-        <span>{attached ? "In use" : voiceName ? "Listen first" : "Polish"}</span>
+        <span>{attached ? "In use" : rawTake ? "Raw take" : voiceName ? "Listen first" : "Polish"}</span>
       </div>
 
       <div className="pp-seek">
@@ -183,7 +186,7 @@ export function PaperTakeBar({
             <i
               key={idx}
               className={idx / BAR_COUNT < progressRatio ? "pp-past" : undefined}
-              style={{ height: `${compareMode === "master" ? bar.master : bar.raw}px` }}
+              style={{ height: `${rawTake || compareMode === "raw" ? bar.raw : bar.master}px` }}
             />
           ))}
           <input
@@ -202,7 +205,7 @@ export function PaperTakeBar({
         </span>
       </div>
 
-      {voiceName ? <span /> : <div className="pp-selector" role="group" aria-label="Polish">
+      {voiceName || rawTake ? <span /> : <div className="pp-selector" role="group" aria-label="Polish">
         <button
           type="button"
           aria-pressed={compareMode === "raw"}
@@ -226,11 +229,12 @@ export function PaperTakeBar({
           className="pp-btn"
           disabled={attaching}
           onClick={onRetake}
-          aria-label={voiceName ? "Back" : "Retake"}
+          data-testid={rawTake ? "pp-record-again" : undefined}
+          aria-label={voiceName ? "Back" : rawTake ? "Record again" : "Retake"}
           title={voiceName ? "Go back to the script" : "Record another take (this one stays saved)"}
         >
           <RotateCcw className="h-4 w-4" aria-hidden />
-          <span className="pp-retake-label">{voiceName ? "Back" : "Retake"}</span>
+          <span className={rawTake ? undefined : "pp-retake-label"}>{voiceName ? "Back" : rawTake ? "Record again" : "Retake"}</span>
         </button>
 
         {attached ? (
@@ -242,6 +246,16 @@ export function PaperTakeBar({
           >
             <Check className="h-4 w-4" aria-hidden />
             <span>Back to film</span>
+          </button>
+        ) : rawTake ? (
+          <button
+            type="button"
+            className="pp-primary"
+            disabled={attaching}
+            onClick={onUse}
+            data-testid="pp-use-this-take"
+          >
+            <span>Use this take</span>
           </button>
         ) : (
           <button
