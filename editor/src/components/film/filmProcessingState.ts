@@ -321,8 +321,8 @@ function describeRunningActivity(wish: Wish): {
   const stuck = stuckWork
     ? {
         work: stuckWork,
-        jobLabel: JOB_LABEL[stuckWork.job],
-        reason: stuckWork.now ?? `${JOB_LABEL[stuckWork.job]} is waiting for its maker.`,
+        jobLabel: stuckWork.solo ? "All jobs" : JOB_LABEL[stuckWork.job],
+        reason: stuckWork.now ?? (stuckWork.solo ? "Waiting for its maker." : `${JOB_LABEL[stuckWork.job]} is waiting for its maker.`),
         alternatives: stuckWork.alternatives ?? [],
       }
     : undefined;
@@ -330,15 +330,15 @@ function describeRunningActivity(wish: Wish): {
   const asking = askingWork
     ? {
         work: askingWork,
-        jobLabel: JOB_LABEL[askingWork.job],
-        question: askingWork.question ?? "Your team has a question before going on.",
+        jobLabel: askingWork.solo ? "All jobs" : JOB_LABEL[askingWork.job],
+        question: askingWork.question ?? (askingWork.solo ? "Waiting for your answer before going on." : "Your team has a question before going on."),
         choices: askingWork.choices ?? [],
       }
     : undefined;
 
   if (asking) {
     return {
-      headline: `${asking.jobLabel} needs your answer`,
+      headline: asking.work.solo ? "Your turn" : `${asking.jobLabel} needs your answer`,
       detail: asking.choices.length > 0 ? "Choose an answer below, or write your own." : "Write your answer below.",
       activeJobLabel: asking.jobLabel,
       asking,
@@ -347,28 +347,30 @@ function describeRunningActivity(wish: Wish): {
   }
   if (stuck) {
     return {
-      headline: `${stuck.jobLabel} is waiting`,
+      headline: stuck.work.solo ? "Waiting to continue" : `${stuck.jobLabel} is waiting`,
       detail: "Pick another maker below, or manage your makers.",
       activeJobLabel: stuck.jobLabel,
       stuck,
     };
   }
   if (activeWork) {
-    const jobLabel = JOB_LABEL[activeWork.job];
-    const now = activeWork.now ?? (activeWork.job === "orchestrator" ? "Planning your film" : `Working on ${jobLabel.toLowerCase()}`);
+    const jobLabel = activeWork.solo ? "All jobs" : JOB_LABEL[activeWork.job];
+    const now = activeWork.now ?? (activeWork.solo ? "Making your film" : activeWork.job === "orchestrator" ? "Planning your film" : `Working on ${jobLabel.toLowerCase()}`);
     return {
       headline: now,
-      detail: activeWork.sceneId ? `${jobLabel}, scene ${activeWork.sceneId}` : `${jobLabel} is at work.`,
+      detail: activeWork.solo
+        ? activeWork.sceneId ? `Scene ${activeWork.sceneId}` : "Working on your film."
+        : activeWork.sceneId ? `${jobLabel}, scene ${activeWork.sceneId}` : `${jobLabel} is at work.`,
       activeJobLabel: jobLabel,
       activeSceneId: activeWork.sceneId,
       checkPercent,
     };
   }
-  const leadNow = wish.lead.now ?? "Starting your team";
+  const leadNow = wish.lead.now ?? (wish.lead.solo ? "Starting" : "Starting your team");
   return {
     headline: leadNow,
-    detail: "Your team is getting ready to build the scenes.",
-    activeJobLabel: JOB_LABEL[wish.lead.job],
+    detail: wish.lead.solo ? "Getting ready to build the scenes." : "Your team is getting ready to build the scenes.",
+    activeJobLabel: wish.lead.solo ? "All jobs" : JOB_LABEL[wish.lead.job],
   };
 }
 
@@ -416,8 +418,13 @@ export function deriveFilmScreen(input: FilmProcessingInput): FilmScreenState {
         : null;
   if (readyWish && readyDismissedForWishId !== readyWish.lead.id && formatReady) {
     const incomplete = failedJobNames(readyWish);
-    const reviewWork = newestForJob(readyWish.jobs, "review");
-    const reviewPassed = Boolean(reviewWork && reviewWork.state === "done" && reviewWork.check?.passed !== false);
+    const reviewWork = readyWish.lead.solo ? readyWish.lead : newestForJob(readyWish.jobs, "review");
+    const reviewPassed = Boolean(
+      reviewWork &&
+      (readyWish.lead.solo
+        ? reviewWork.check?.state === "done" && reviewWork.check.passed
+        : reviewWork.state === "done" && reviewWork.check?.passed !== false),
+    );
     const checked = !incomplete && reviewPassed;
     const steps = buildProcessingSteps({ activeFilm, formatReady, linesToRecordCount, wish: readyWish });
     const headline = incomplete

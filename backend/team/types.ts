@@ -130,6 +130,8 @@ export interface Work {
   makes?: Shape;
   /** Of such a Lead: the work of the other shape it comes after. It starts when that one is over. */
   after?: string;
+  /** True when every seat has the same maker and model, so one worker does the whole film in one session without a Lead or given jobs. */
+  solo?: true;
 }
 
 /** A shape of a film: the wide one, or the tall Short. */
@@ -140,3 +142,9 @@ export const JOB_LABEL: Record<Job, string> = { orchestrator: "Lead", script: "W
 
 /** The jobs in the order a film needs them. */
 export const JOBS = ["orchestrator", "script", "pictures", "flow", "review"] as const satisfies readonly Job[];
+
+/** True when every seat has the same maker and model, so one worker does everything in one session instead of a team with a Lead. */
+export function isOneWorkerTeam(team: Team): boolean {
+  const first = team[JOBS[0]];
+  return JOBS.every((job) => team[job].agent === first.agent && (team[job].model ?? "") === (first.model ?? ""));
+}

@@ -42,10 +42,13 @@ async function freePlaces(): Promise<number> {
   return 3 - waited;
 }
 
-// A film with a team of stand-ins.
+const REAL_TEAM: Team = { ...all({ agent: "claude", model: "opus" }), review: { agent: "claude", model: "sonnet" } };
+
+// A film with a team of stand-ins. Defaults to a two-model team so multi-job Lead tests exercise a real team.
 function team(t: test.TestContext, film: string, more: Partial<ConstructorParameters<typeof TeamRunner>[0]> = {}) {
   const folder = path.join(TEST_VIDEOS_DIR, film);
   fs.mkdirSync(folder);
+  fs.writeFileSync(path.join(folder, "team.json"), JSON.stringify({ team: REAL_TEAM }));
   const teams = new TeamStore({ usualFile: path.join(folder, "usual.json"), everyone: () => ({ agent: "claude" }), refuseChoice: async () => null });
   const turns: Turn[] = [];
   const refused = new Map<string, SeatRefusal>();
