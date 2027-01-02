@@ -90,6 +90,45 @@ async function openScriptPage(page: StudioPage, url: string): Promise<void> {
   await page.waitFor(`document.querySelector('[data-testid="paper-frame"]') && document.querySelector('textarea[aria-label="Line 1"]')`, "the Paper Page script editor");
 }
 
+journey("Paper Page microphone releases a late permission grant after leaving Script", async ({ workDir }) => {
+  const chrome = chromeForJourney("the Paper Page microphone journey");
+  if (!chrome) return;
+  const film = path.join(workDir, FILM);
+  fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), film, { recursive: true });
+  fs.writeFileSync(path.join(film, "voiceover.wav"), syntheticTake(220));
+  fs.writeFileSync(path.join(film, "script.md"), SCRIPT);
+  const server = await startEditor(workDir);
+  let page: StudioPage | undefined;
+  try {
+    page = await StudioPage.open(chrome);
+    await openScriptPage(page, server.url);
+    // Hold the microphone request until the reader leaves Script. Chrome still runs the real recorder.
+    await page.eval(`(() => {
+      const stream = new AudioContext().createMediaStreamDestination().stream;
+      window.lateTrack = stream.getAudioTracks()[0];
+      navigator.mediaDevices.getUserMedia = () => new Promise((resolve) => {
+        window.allowMicrophone = () => resolve(stream);
+      });
+      const start = MediaRecorder.prototype.start;
+      window.lateStarts = 0;
+      MediaRecorder.prototype.start = function (...args) {
+        window.lateStarts++;
+        return start.apply(this, args);
+      };
+    })()`);
+    await page.eval(`document.querySelector('[data-testid="pp-record-btn"]').click()`);
+    await page.waitFor('typeof window.allowMicrophone === "function"', "the pending microphone request");
+    await page.eval('location.hash = "#cut"');
+    await page.waitFor(`!document.querySelector('[data-testid="paper-frame"]')`, "leaving Script");
+    await page.eval("window.allowMicrophone()");
+    assert.deepEqual(await page.eval("[window.lateStarts, window.lateTrack.readyState]"), [0, "ended"]);
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await page?.close();
+    server.stop();
+  }
+});
+
 journey("Paper Page microphone records the active script and releases the stream on stop", async ({ workDir }) => {
   const chrome = chromeForJourney("the Paper Page microphone journey");
   if (!chrome) return;

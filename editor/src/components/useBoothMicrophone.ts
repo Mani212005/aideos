@@ -4,7 +4,7 @@
  * Used by: editor/src/components/useBoothVoiceFollowing.ts and editor/src/components/paper/PaperPage.tsx.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 export interface AudioInputDevice {
   deviceId: string;
@@ -40,6 +40,7 @@ export function useBoothMicrophone(open: boolean, stopVoiceTracking: () => void)
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
   const [hasMicDevice, setHasMicDevice] = useState<boolean>(true);
 
+  const requestIdRef = useRef(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -77,6 +78,8 @@ export function useBoothMicrophone(open: boolean, stopVoiceTracking: () => void)
 
   // Tears down active microphone stream, analyser RAF loop, speech recognition, and recording timer.
   const stopAudioHardware = useCallback(() => {
+    // A pending microphone request can still resolve after the page closes or reopens.
+    requestIdRef.current++;
     isRecordingRef.current = false;
     stopVoiceTracking();
     if (rafRef.current !== null) {
@@ -99,13 +102,14 @@ export function useBoothMicrophone(open: boolean, stopVoiceTracking: () => void)
   }, [stopVoiceTracking]);
 
   // Clean up mic hardware whenever page closes or unmounts.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) stopAudioHardware();
     return () => stopAudioHardware();
   }, [open, stopAudioHardware]);
 
   // Starts full-bandwidth 48 kHz studio mic capture with VU meter, room-noise check, and live voice tracking.
   const startCapture = useCallback(async (onStart: () => void, onTake: (blob: Blob) => void) => {
+    const requestId = ++requestIdRef.current;
     setMicError(null);
     try {
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
@@ -122,6 +126,10 @@ export function useBoothMicrophone(open: boolean, stopVoiceTracking: () => void)
         audioConstraints.deviceId = { exact: selectedDeviceId };
       }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+      if (requestId !== requestIdRef.current) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
       mediaStreamRef.current = stream;
       void refreshDevices();
 
@@ -184,6 +192,7 @@ export function useBoothMicrophone(open: boolean, stopVoiceTracking: () => void)
         setRecordElapsedSec((prev) => prev + 1);
       }, 1000);
     } catch (err) {
+      if (requestId !== requestIdRef.current) return;
       stopAudioHardware();
       setIsRecording(false);
       setMicError(plainMicError(err));
