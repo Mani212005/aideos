@@ -10,6 +10,9 @@ import { voiceErrorInWords } from "../../narrationCleanup";
 import fs from "node:fs";
 import path from "node:path";
 import { readStoredFilm } from "../../pipeline/filmStore";
+import { narratorForShape } from "../../../src/dl/productionControls";
+import { voiceForShape } from "../../../src/vision";
+import { readVision } from "../../vision/store";
 import { isNarrationDeliveryError, type ProduceAudioResult, publishAssembledNarration } from "../../audio";
 import { DEFAULT_PRONUNCIATION_LEXICON, narrationLineNotes } from "../../narrationPronunciation";
 import { drawnShortMismatch, keepOwnRecording, materializeShortFilm } from "../../audio/voiceBooth/attachTake";
@@ -25,7 +28,7 @@ import { isVcdStudioVoice, resolveVcdVoiceId, type VcdLanguagePreference, vcdStu
 import { extractSpokenBlocks as extractSpokenVoiceoverBlocks, plainTextToTaggedScript } from "../../scriptIntake";
 import { checkVoiceoverIntake } from "../../voiceoverIntake";
 import { probeDuration } from "../../media/probe";
-import { writeScriptWithLog, writeShortScriptWithLog } from "../../narrationLog";
+import { readScriptText, writeScriptWithLog, writeShortScriptWithLog } from "../../narrationLog";
 import { narratingVoiceKey, resampleLinear } from "../../voiceLines";
 import { narrationGapsAt } from "../../../src/dl/pacingProfile";
 import { assembleSegments, DEFAULT_ASSEMBLE_OPTIONS, deriveShotDurations, encodeWav, padShortScenes } from "../../pcm";
@@ -185,9 +188,16 @@ function readVoiceoverRequest(body: unknown, videosDir: string): { answer: Answe
     }
   }
 
-  // Another voice replaces the owner's own recording only on their clear word.
+  // Another voice replaces the owner's own recording (or a shape the owner chose to record themselves) only on their clear word.
   const preview = (body as GenerateVoiceoverBody).preview === true;
-  const replacesOwnRecording = !preview && ownVoiceState(pkgDir, format === "reel" ? "short" : "film") !== null;
+  const storedFilm = readStoredFilm(projectId)?.film ?? null;
+  const shapeNarrator = narratorForShape(storedFilm?.production, format);
+  const shapeVisionVoice = voiceForShape(readVision(projectId)?.answers, format);
+  const ownsThisShape =
+    ownVoiceState(pkgDir, format === "reel" ? "short" : "film") !== null ||
+    shapeNarrator === "owner" ||
+    shapeVisionVoice === "own-recording";
+  const replacesOwnRecording = !preview && ownsThisShape;
   if (replacesOwnRecording && (body as GenerateVoiceoverBody).replaceOwnRecording !== true) {
     return {
       answer: {
@@ -195,8 +205,8 @@ function readVoiceoverRequest(body: unknown, videosDir: string): { answer: Answe
         body: {
           code: 'own_recording',
           error: format === "reel"
-            ? 'This Short is spoken by your own recording. To keep it, record only the changed lines on the Script page.'
-            : 'This film is spoken by your own recording. To keep it, record only the changed lines in the Voice Booth.',
+            ? 'This Short is spoken by your own recording. Record it on the Script page instead.'
+            : 'This film is spoken by your own recording. Record it in the Voice Booth instead.',
         },
       },
     };
@@ -448,6 +458,45 @@ const generatingVoiceover = new Set<string>();
 /** True while /api/generate-voiceover is actively synthesizing narration for `filmId`. */
 export function isGeneratingVoiceover(filmId: string): boolean {
   return generatingVoiceover.has(filmId);
+}
+
+/**
+ * Synthesizes and attaches a computer voice automatically for an Auto-mode pasted script (cloned or Studio voice).
+ * Never runs for a shape whose owner chose "own-recording" or "no-voice".
+ */
+export async function synthesizeAutoVoice(
+  projectId: string,
+  format: "long" | "reel",
+  voiceAnswer: "cloned-voice" | "other-voice",
+): Promise<void> {
+  const videosDir = getVideosDir();
+  const pkgDir = path.join(videosDir, projectId);
+  const script = (format === "reel" && readScriptText(path.join(pkgDir, "reel")).trim()) || readScriptText(pkgDir);
+  if (!script.trim()) throw new Error("Cannot synthesize voice: script.md is empty.");
+  const film = readStoredFilm(projectId)?.film ?? null;
+  const brandVoice = brandVoiceKey(film);
+  const voice =
+    voiceAnswer === "cloned-voice"
+      ? "vcd-my-voice"
+      : brandVoice && !isVcdStudioVoice(brandVoice)
+        ? brandVoice
+        : DEFAULT_VOICE_KEY;
+  const read = readVoiceoverRequest({ projectId, format, script, voice }, videosDir);
+  if ("answer" in read) {
+    const errBody = read.answer.body as { error?: string };
+    throw new Error(errBody.error || `Could not synthesize voice (${read.answer.status}).`);
+  }
+  generatingVoiceover.add(projectId);
+  try {
+    const made = await makeNarration(read.request);
+    const done = await finishVoiceover(read.request, made);
+    if (done.status !== 200) {
+      const errBody = done.body as { error?: string };
+      throw new Error(errBody.error || `Could not finish voiceover (${done.status}).`);
+    }
+  } finally {
+    generatingVoiceover.delete(projectId);
+  }
 }
 
 /** Answers /api/generate-voiceover and returns true, or returns false when the request is for another handler. */

@@ -758,7 +758,7 @@ export class ConnectionManager {
     this.cache.set(id, next);
   }
 
-  /** Clears allowance_empty, sign_in_needed, or a stale probe problem after a successful run. */
+  /** Clears allowance_empty, sign_in_needed, or a transient probe problem after a successful run. */
   recordRunSuccess(id: AgentId): void {
     const current = this.cache.get(id);
     if (!current) return;

@@ -1590,12 +1590,12 @@ rl.on("line", (line) => {
     });
   });
 
-  it("clears a stale probe problem back to connected after a real run succeeds", async () => {
+  it("clears a transient probe problem back to connected after a real run succeeds", async () => {
     await withTempDir(async (dir) => {
       writeExecutable(dir, "opencode", "exit 0");
       const manager = new ConnectionManager({
         configFile: path.join(dir, "connections.json"),
-        env: { PATH: dir },
+        env: { PATH: `${dir}:${process.env.PATH}` },
         probe: async (id) =>
           id === "opencode"
             ? { state: "problem", message: "OpenCode did not answer in time.", models: [] }

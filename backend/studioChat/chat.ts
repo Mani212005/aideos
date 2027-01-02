@@ -101,6 +101,8 @@ interface Live {
   usageBeforeTurn?: TokenUsage;
   /** Official tokens reported so far for this message. */
   usage?: TokenUsage;
+  /** True once aideos_undo_step reverted an earlier chat message during this turn. */
+  undidEarlier?: boolean;
 }
 
 let live: Live | null = null;
@@ -279,12 +281,13 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
     // A stopped or failed run must not leave half-written design edits or unbuilt pins behind.
     // Only files this run wrote (matching the agent's own bytes) go back, so owner edits and earlier good steps stay untouched.
     run?.writes.takeUnbuiltBack();
-    const inFilm = run?.writes.ownerEdited ? ownChange(run.writes.steps) : message.startedAt ? findChange(filmId, messageId) : undefined;
-    const change = message.startedAt ? withScript(filmId, messageId, inFilm) : inFilm;
+    const pureEarlierUndo = Boolean(run?.undidEarlier && run.writes.steps.length === 0 && Object.keys(run.scripts).length === 0);
+    const inFilm = pureEarlierUndo ? undefined : run?.writes.ownerEdited ? ownChange(run.writes.steps) : message.startedAt ? findChange(filmId, messageId) : undefined;
+    const change = pureEarlierUndo ? undefined : message.startedAt ? withScript(filmId, messageId, inFilm) : inFilm;
     const text = (answer || run?.said || "").trim();
     const finalUsage = result.usage ? addTokenUsage(run?.usageBeforeTurn, result.usage) : run?.usage;
     // An ok turn with no words and no change is not an answer: ask once more in the same session, then fail plainly.
-    if (result.ok && !result.cancelled && !text && !change) {
+    if (result.ok && !result.cancelled && !text && !change && !pureEarlierUndo) {
       if (!emptyRetries.has(messageId)) {
         emptyRetries.add(messageId);
         message.state = "waiting";
@@ -309,6 +312,7 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
       endedAt: result.endedAt,
       ...(result.ok ? { answer: text } : {}),
       ...(change ? { change } : {}),
+      ...(pureEarlierUndo ? { undid: true as const } : {}),
       ...(!result.ok && !result.cancelled ? { error: result.hint ?? result.summary } : {}),
       ...(result.alternatives?.length ? { alternatives: result.alternatives.slice(0, 4) } : {}),
       ...(finalUsage ? { usage: finalUsage } : {}),
@@ -345,10 +349,27 @@ export function watchFilm(filmId: string, moment: "before" | "after", outcome: {
   return false;
 }
 
-/** Reverts the last change made by the running chat turn for this film. */
+/** Reverts the last change made by the running chat turn, or (when this turn has not written yet) the newest un-undone earlier chat message. */
 export function undoChatStep(filmId: string): AgentUndoResult {
   if (live?.filmId !== filmId) return { ok: false, error: "There is no earlier change from this run to undo." };
-  return live.writes.undoLastStep();
+  const step = live.writes.undoLastStep();
+  if (step.ok) return step;
+  if (live.writes.steps.length > 0) return step;
+  const { messages } = readConversation(filmId);
+  const currentIdx = messages.findIndex((one) => one.id === live?.messageId);
+  const earlier = currentIdx >= 0 ? messages.slice(0, currentIdx) : messages;
+  const target = [...earlier].reverse().find((one) => one.change && !one.change.undone);
+  if (!target?.change) return step;
+  try {
+    revertStoredMessage(filmId, target.id, live.messageId);
+    live.undidEarlier = true;
+    // Reset AgentWrites against the restored film revision so any later step in the same turn tracks cleanly.
+    live.writes = new AgentWrites(filmId, unbuiltOfChat(filmId));
+    const remaining = earlier.filter((one) => one.id !== target.id && one.change && !one.change.undone).length;
+    return { ok: true, tool: "aideos_undo_step", summary: target.change.title, remaining };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 /** The message being worked on in a film, for the tools that need its pictures or put a question to the owner. */
@@ -663,20 +684,19 @@ function holdsAsLeft(filmId: string, messageId: string, now: Film): boolean {
   return after !== null && changedParts(parseFilm(dropLegacyFilmBlocks(after)), parseFilm(now)).length === 0;
 }
 
-/** Puts the film back to how it was before a message. Refuses when the film was edited since, because that edit would be lost. */
-export function undoMessage(filmId: string, messageId: string): void {
+// Shared safe revert of one stored chat message (used by owner Undo and by agent aideos_undo_step across turns).
+function revertStoredMessage(filmId: string, messageId: string, ignoreLiveMessageId?: string): void {
   const { messages } = readConversation(filmId);
   const at = messages.findIndex((one) => one.id === messageId);
   const message = messages[at];
   if (!message?.change || message.change.undone) throw new ChatRefusal(409, "There is nothing to undo here.");
-  if (live?.filmId === filmId) throw new ChatRefusal(409, "Your agent is changing the film right now. Undo when it is ready, or stop it first.");
   if (speaking.has(filmId)) throw new ChatRefusal(409, "A new line is being spoken right now. Undo when it is ready.");
   leaveToTeam(filmId);
   const before = readSnapshot(filmId, messageId);
   const now = readStoredFilm(filmId);
   if (!before || !now) throw new ChatRefusal(409, "The film from before this change is no longer kept.");
   // A changed drawing leaves the film's revision as it was, so later messages are asked too.
-  const changedLater = messages.slice(at + 1).some((one) => one.change && !one.change.undone) || changedByTeam(filmId, message.endedAt);
+  const changedLater = messages.slice(at + 1).some((one) => one.id !== ignoreLiveMessageId && one.change && !one.change.undone) || changedByTeam(filmId, message.endedAt);
   if (changedLater) throw new ChatRefusal(409, "The film was changed again after this, and undoing it here would lose that. Undo the later change first.");
   const scripts = (message.change.script ? message.change.scriptParts ?? ["full" as const] : []).map((part) => ({ part, note: readScriptNote(filmId, messageId, part) }));
   if (scripts.some(({ note }) => !note)) throw new ChatRefusal(409, "The script from before this change is no longer kept.");
@@ -695,6 +715,12 @@ export function undoMessage(filmId: string, messageId: string): void {
   putFilmBack(filmId, before, now.rev);
   putScriptsBack();
   update(filmId, messageId, { change: { ...message.change, undone: true } });
+}
+
+/** Puts the film back to how it was before a message. Refuses when the film was edited since, because that edit would be lost. */
+export function undoMessage(filmId: string, messageId: string): void {
+  if (live?.filmId === filmId) throw new ChatRefusal(409, "Your agent is changing the film right now. Undo when it is ready, or stop it first.");
+  revertStoredMessage(filmId, messageId);
 }
 
 /** Forgets a film's conversation, so the next message starts a new one. */

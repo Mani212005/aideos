@@ -172,22 +172,35 @@ journey("Seamless Film Flow: Use take auto-starts team with zero toasts, plain c
     await page.goto(`${server.url}#films`);
     await page.waitFor(`document.querySelector('[data-testid="films-home"]')`, "Films home");
 
-    // 1. Start a new film with own voice in One-agent mode so it opens on Script.
-    await page.focus("#start-story");
-    await page.typeText(LINES.join("\n\n"));
-    await page.waitFor(`document.querySelector('#vision-channel')`, "Vision form");
-    await page.choose("#vision-channel", "No channel");
-    await page.choose("#vision-voice", "I will record it myself");
-    await page.eval(`document.querySelector('[data-testid="team-button"]')?.click()`);
-    await page.waitFor(`document.querySelector('[data-testid="fish-tank"]')`, "Fish tank");
-    await page.eval(`[...document.querySelectorAll('[data-testid="fish-tank"] button')].find((b) => b.textContent?.includes("One agent"))?.click()`);
-    await page.key("Escape");
-    await page.waitFor(`!document.querySelector('[data-testid="fish-tank"]')`, "Fish tank closed");
-    await page.clickButton("Start", { exact: true });
+    // 1. Create a new own-voice film with no running team yet and open it on Script so step 2 tests Use auto-starting a fresh team.
+    const created = await page.eval<{ status: number; filmId: string; error?: string }>(`fetch("/api/projects/new", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "The harbor is quiet before",
+        id: "harbor-quiet",
+        script: ${JSON.stringify(LINES.join("\n\n"))},
+        autoCompile: true,
+        vision: {
+          channel: "none",
+          voice: "own-recording",
+          shape: "Wide film (16:9)",
+          style: "Cinematic 3D",
+          audience: "You decide",
+          feeling: "You decide",
+          music: "You decide",
+          extra: "You decide",
+        },
+      }),
+    }).then(async (r) => {
+      const data = await r.json().catch(() => ({}));
+      return { status: r.status, filmId: data.film?.id ?? "", error: data.error };
+    })`);
+    assert.equal(created.status, 200, `expected /api/projects/new to create the own-voice film: ${created.error ?? ""}`);
+    const filmId = created.filmId;
+    assert.ok(filmId, "expected created film id");
+    await page.goto(`${server.url}?film=${encodeURIComponent(filmId)}#script`);
     await page.waitFor(`document.querySelector('[data-testid="paper-page"]')`, "Paper page");
-
-    const filmId = await page.eval<string>(`localStorage.getItem("aideos_active_film_id")`);
-    assert.ok(filmId, "expected active film id");
     const pkgDir = path.join(videosDir, filmId);
     const takeId = "long-20261230T120000Z-abc123";
     const { metrics } = seedSilentTake(pkgDir, takeId);
@@ -235,16 +248,25 @@ journey("Seamless Film Flow: Use take auto-starts team with zero toasts, plain c
     await page.eval(`document.querySelector('[data-testid="pp-use-this-take"]').click()`);
     await page.waitFor(`document.querySelector('[data-testid="pp-use-take"]')`, "take bar Use button");
 
-    // 2. Click Use -> MUST go straight to Film page (#cut) with zero covering toasts, pause at the visual storyboard review sheet, and start filming once the owner presses "No changes, make the film".
+    // 2. Click Use -> MUST go straight to Film page (#cut) with zero covering toasts, NEVER auto-jump away from Film while the storyboard is ready, show the quiet mark on the Storyboard tab, open the storyboard when the owner clicks Storyboard, and return to Film once approved.
     await page.eval(`document.querySelector('[data-testid="pp-use-take"]').click()`);
     await page.waitFor(
-      `location.hash === "#cut" && document.querySelector('[data-testid="storyboard-view"]')?.getAttribute('data-storyboard-state') === 'review'`,
-      "storyboard review sheet on Film page after Use",
+      `location.hash === "#cut" && Boolean(document.querySelector('[data-testid="tab-mark-storyboard"]')) && Boolean(document.querySelector('[data-testid="processing-open-storyboard"]'))`,
+      "quiet Storyboard tab mark on Film page without auto-jumping after Use",
     );
+    const tabLabels = await page.eval<string[]>(
+      `[...document.querySelectorAll('[aria-label="Pages of this film"] [role="tab"]')].map((el) => el.textContent?.trim() ?? "")`,
+    );
+    assert.deepEqual(tabLabels, ["Script", "Storyboard", "Film"], "top-bar tabs must be in the order Script, Storyboard, Film");
     const toastTexts = await page.eval<string[]>(
       `[...document.querySelectorAll('[aria-live="polite"].fixed [role="status"]')].map((el) => el.textContent?.trim() ?? "")`,
     );
     assert.deepEqual(toastTexts, [], `no toast may cover the screen after Use, got: ${JSON.stringify(toastTexts)}`);
+    await page.eval(`document.querySelector('[data-testid="tab-storyboard"]').click()`);
+    await page.waitFor(
+      `location.hash === "#storyboard" && document.querySelector('[data-testid="storyboard-view"]')?.getAttribute('data-storyboard-state') === 'review' && !document.querySelector('[data-testid="tab-mark-storyboard"]')`,
+      "storyboard review sheet on Storyboard tab with quiet mark cleared",
+    );
     await page.eval(`document.querySelector('[data-testid="storyboard-primary-action"]').click()`);
     await page.waitFor(
       `location.hash === "#cut" && document.querySelector('[data-processing-kind="working"]') && document.querySelector('[data-step-id="pictures"]')?.getAttribute('data-step-state') === 'active'`,

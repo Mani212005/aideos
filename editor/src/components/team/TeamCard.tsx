@@ -50,6 +50,8 @@ export interface TeamCardProps {
   onAgain: (missing: string) => void;
   /** Shows the words that wait for a yes. */
   onWords: () => void;
+  /** Opens the Storyboard tab when a storyboard is ready to review. */
+  onOpenStoryboard?: () => void;
   /** Opens the Voice Booth. */
   onRecord: () => void;
   onExport: () => void;
@@ -79,7 +81,7 @@ function wordsOf(work: Work): string {
 }
 
 /** The team on one wish. */
-export function TeamCard({ filmId, wish, activity = null, whole, busy, shownElsewhereWorkIds, filmUsage, connections = [], onAnswer, onAgree, onStop, onUndo, onWatch, onInstead, onAgain, onWords, onRecord, onExport }: TeamCardProps) {
+export function TeamCard({ filmId, wish, activity = null, whole, busy, shownElsewhereWorkIds, filmUsage, connections = [], onAnswer, onAgree, onStop, onUndo, onWatch, onInstead, onAgain, onWords, onOpenStoryboard, onRecord, onExport }: TeamCardProps) {
   const { lead, jobs } = wish, all = [lead, ...jobs], open = isOpen(lead);
   const wishUsage = sumTokenUsage(all.map((work) => work.usage));
   const totalFilmUsage = filmUsage ?? wishUsage;
@@ -186,7 +188,7 @@ export function TeamCard({ filmId, wish, activity = null, whole, busy, shownElse
         // What the Lead last said or asked stands with the words.
         if (work.storyboard) return (
           <Ask key={work.id} job="pictures" title="Your storyboard is ready" text={work.question}>
-            <Button size="sm" tone="primary" onClick={onWords}>Open storyboard</Button>
+            <Button size="sm" tone="primary" onClick={onOpenStoryboard ?? onWords}>Open storyboard</Button>
           </Ask>
         );
         if (work.script) return needsReading(work) ? (
