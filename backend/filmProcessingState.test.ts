@@ -400,3 +400,23 @@ test("solo film never says Checked and ready without a passed full check, and fi
   assert.equal(ready.view.steps.find((s) => s.id === "pictures")?.detail, "Done");
   assert.equal(ready.view.steps.find((s) => s.id === "review")?.detail, "Checked");
 });
+
+test("a work item waiting for disk space surfaces needsRoom instead of maker-stuck", () => {
+  const wish: Wish = {
+    lead: work({
+      state: "waiting",
+      solo: true,
+      needsRoom: true,
+      now: "Free about 0.8 GB on this Mac to run the final check; your film is safe.",
+    }),
+    jobs: [],
+  };
+  const screen = deriveFilmScreen(baseInput({ openWish: wish, latestWish: wish }));
+  assert.equal(screen.mode, "processing");
+  assert.equal(screen.view.kind, "working");
+  assert.equal(screen.view.stuck, undefined, "disk wait must not show Manage makers");
+  assert.equal(screen.view.headline, "Not enough disk space");
+  assert.equal(screen.view.detail, "Free about 0.8 GB on this Mac to run the final check; your film is safe.");
+  assert.equal(screen.view.needsRoom?.work.id, "w-lead");
+  assert.match(screen.view.needsRoom?.reason ?? "", /0\.8 GB.*film is safe/i);
+});

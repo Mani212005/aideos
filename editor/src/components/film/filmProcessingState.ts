@@ -57,6 +57,11 @@ interface ProcessingStuck {
   alternatives: AgentAlternative[];
 }
 
+interface ProcessingNeedsRoom {
+  work: Work;
+  reason: string;
+}
+
 export interface FilmProcessingView {
   kind: FilmProcessingKind;
   headline: string;
@@ -84,6 +89,8 @@ export interface FilmProcessingView {
   asking?: ProcessingQuestion;
   /** Real maker hold with alternative makers the owner can pick. */
   stuck?: ProcessingStuck;
+  /** Final check paused because this Mac needs more disk space. */
+  needsRoom?: ProcessingNeedsRoom;
   /** Wish associated with this screen (open, ready, failed, or stopped). */
   wish: Wish | null;
   /** Number of script lines still missing the owner's voice. */
@@ -210,6 +217,7 @@ function mapJobStep(
     return { id, label, state: "needs_you", detail: "Needs your answer" };
   }
   if (work.state === "waiting") {
+    if (work.needsRoom) return { id, label, state: "needs_you", detail: "Waiting for disk space" };
     if (work.alternatives) return { id, label, state: "needs_you", detail: work.now ?? "Waiting for maker" };
     return { id, label, state: "pending", detail: work.now ?? "Starts soon" };
   }
@@ -358,15 +366,24 @@ function describeRunningActivity(wish: Wish): {
   checkPercent?: number;
   asking?: ProcessingQuestion;
   stuck?: ProcessingStuck;
+  needsRoom?: ProcessingNeedsRoom;
 } {
   const all = [wish.lead, ...wish.jobs];
-  const stuckWork = all.find((w) => w.state === "waiting" && w.alternatives);
+  const roomWork = all.find((w) => w.state === "waiting" && w.needsRoom);
+  const stuckWork = all.find((w) => w.state === "waiting" && w.alternatives && !w.needsRoom);
   const askingWork = all.find((w) => w.state === "needs_you" && !w.readyToExport && !w.script);
   const activeWork = [...wish.jobs, wish.lead].find((w) => w.state === "working");
   const checkPercent =
     activeWork?.check?.state === "running" && typeof activeWork.check.percent === "number"
       ? activeWork.check.percent
       : undefined;
+
+  const needsRoom = roomWork
+    ? {
+        work: roomWork,
+        reason: roomWork.now ?? "Free some space on this Mac to run the final check; your film is safe.",
+      }
+    : undefined;
 
   const stuck = stuckWork
     ? {
@@ -401,6 +418,15 @@ function describeRunningActivity(wish: Wish): {
       activeJobLabel: asking.jobLabel,
       asking,
       stuck,
+      needsRoom,
+    };
+  }
+  if (needsRoom) {
+    return {
+      headline: "Not enough disk space",
+      detail: needsRoom.reason,
+      activeJobLabel: needsRoom.work.solo ? "All jobs" : JOB_LABEL[needsRoom.work.job],
+      needsRoom,
     };
   }
   if (stuck) {
@@ -553,6 +579,7 @@ export function deriveFilmScreen(input: FilmProcessingInput): FilmScreenState {
         checkPercent: activity.checkPercent,
         asking: activity.asking,
         stuck: activity.stuck,
+        needsRoom: activity.needsRoom,
         wish: openWish,
       },
     };

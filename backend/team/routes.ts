@@ -103,6 +103,7 @@ const ADDRESSES: Address[] = [
     },
   },
   { path: /^\/api\/films\/([^/]+)\/work\/([^/]+)\/undo$/, methods: { POST: ({ film, id, runner }) => [200, { work: runner().undo(film, id) }] } },
+  { path: /^\/api\/films\/([^/]+)\/work\/([^/]+)\/check-again$/, methods: { POST: ({ film, id, runner }) => [200, { work: runner().checkAgain(film, id) }] } },
 ];
 
 /** Handles the team addresses; returns false for any other URL so the server keeps routing. */

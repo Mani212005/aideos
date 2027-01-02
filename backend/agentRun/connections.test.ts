@@ -1422,6 +1422,85 @@ process.stdin.on("data", (d) => {
     });
   });
 
+  it("never offers retired OpenCode models like crux-alpha-free, forgets gone models after a day or on refresh, and ignores plain file-missing errors", async () => {
+    await withTempDir(async (dir) => {
+      const configFile = path.join(dir, "connections.json");
+      let clockMs = Date.parse("2027-01-02T10:00:00.000Z");
+      const staleModels = [
+        { id: "opencode/crux-alpha-free", name: "OpenCode / Crux Alpha Free", efforts: [], free: true as const },
+        { id: "opencode/vanished-free", name: "OpenCode / Vanished Free", efforts: [], free: true as const },
+        { id: "opencode/deepseek-v4.1-flash-free", name: "OpenCode / DeepSeek V4.1 Flash Free", efforts: [], free: true as const },
+      ];
+      const makeManager = () =>
+        new ConnectionManager({
+          configFile,
+          env: { PATH: dir },
+          now: () => new Date(clockMs).toISOString(),
+          nowMs: () => clockMs,
+          probe: (id) =>
+            Promise.resolve(
+              id === "opencode"
+                ? { state: "connected", message: "Connected (free models).", models: staleModels }
+                : { state: "not_installed", models: [] },
+            ),
+        });
+
+      const manager = makeManager();
+      const before = (await manager.list()).find((c) => c.id === "opencode")!;
+      assert.ok(
+        !before.models.some((m) => m.id === "opencode/crux-alpha-free"),
+        "retired crux-alpha-free must never be offered even if OpenCode returns it from a stale cache",
+      );
+      assert.ok(before.models.some((m) => m.id === "opencode/vanished-free"));
+
+      // Plain "does not exist" (such as a missing file) must never hide the model.
+      const fileMissing = manager.recordRunFailure(
+        "opencode",
+        undefined,
+        "ENOENT: visuals/missing.svg does not exist",
+        { model: "opencode/vanished-free" },
+      );
+      assert.equal(fileMissing, undefined);
+      assert.ok(
+        manager.snapshot().find((c) => c.id === "opencode")!.models.some((m) => m.id === "opencode/vanished-free"),
+        "plain file-missing error must not drop a model",
+      );
+
+      // A genuine gone-model refusal hides it immediately and across restarts within 24 hours.
+      const advice = manager.recordRunFailure(
+        "opencode",
+        undefined,
+        "vanished-free is no longer available on OpenCode.",
+        { model: "opencode/vanished-free" },
+      );
+      assert.match(advice?.message ?? "", /no longer available on OpenCode/i);
+      assert.equal(advice?.alternatives?.[0]?.model, "opencode/deepseek-v4.1-flash-free");
+      assert.ok(!manager.snapshot().find((c) => c.id === "opencode")!.models.some((m) => m.id === "opencode/vanished-free"));
+
+      const restartedSameDay = makeManager();
+      const sameDay = (await restartedSameDay.list()).find((c) => c.id === "opencode")!;
+      assert.ok(!sameDay.models.some((m) => m.id === "opencode/vanished-free"));
+
+      // After 24 hours, when the maker's live list names the model again, it is offered again.
+      clockMs += 24 * 60 * 60 * 1000 + 1000;
+      const restartedNextDay = makeManager();
+      const nextDay = (await restartedNextDay.list()).find((c) => c.id === "opencode")!;
+      assert.ok(nextDay.models.some((m) => m.id === "opencode/vanished-free"), "gone model is forgotten after a day");
+
+      // Explicit refresh (check) also forgets the gone mark immediately when the maker's live list names it.
+      restartedNextDay.recordRunFailure(
+        "opencode",
+        undefined,
+        "The model opencode/vanished-free does not exist.",
+        { model: "opencode/vanished-free" },
+      );
+      assert.ok(!restartedNextDay.snapshot().find((c) => c.id === "opencode")!.models.some((m) => m.id === "opencode/vanished-free"));
+      const refreshed = await restartedNextDay.check("opencode");
+      assert.ok(refreshed.models.some((m) => m.id === "opencode/vanished-free"), "explicit refresh forgets gone models");
+      assert.ok(!refreshed.models.some((m) => m.id === "opencode/crux-alpha-free"), "retired crux-alpha-free stays hidden");
+    });
+  });
+
   it("parses official agy usage --json into Gemini allowance windows and detects empty allowance", () => {
     const sample = JSON.stringify({
       command: {

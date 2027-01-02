@@ -508,6 +508,7 @@ export function FilmChat({ chat, team, shownElsewhereWorkIds, onOpenTank, onUndo
                 onUndo={onUndoWork}
                 onWatch={onWatch}
                 onInstead={(job, agent, model) => void run(team.instead(job, agent, model))}
+                onCheckAgain={(work) => void run(team.checkAgain(work.id))}
                 onAgain={(missing) => void run(again(entry.wish, missing))}
                 onWords={onWords}
                 onOpenStoryboard={onOpenStoryboard}

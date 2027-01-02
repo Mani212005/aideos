@@ -31,6 +31,8 @@ export interface FilmTeam {
   /** Stops a piece of work, and with a Lead the jobs it gave. */
   stop: (id: string) => Promise<string | null>;
   undo: (id: string) => Promise<string | null>;
+  /** Re-checks disk room for work paused by low disk space, spending no model time while space is still short. */
+  checkAgain: (id: string) => Promise<string | null>;
   /** Chooses the owner's usual team for a film that was just made. */
   adopt: (film: string) => Promise<string | null>;
   /** Puts somebody into a seat of the owner's team, for this film and every other. */
@@ -136,6 +138,7 @@ export function useFilmTeam(film: string | null, local: boolean, makers: string)
     agree: (id, scriptRev) => post(`/${id}/answer`, { done: true, ...(scriptRev ? { scriptRev } : {}) }),
     stop: (id) => post(`/${id}/stop`),
     undo: (id) => post(`/${id}/undo`),
+    checkAgain: (id) => post(`/${id}/check-again`),
     seat: (job, seat) => refusalOf((async () => {
       const myWrite = ++writeSeq.current;
       writing.current += 1;

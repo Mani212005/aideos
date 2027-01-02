@@ -44,6 +44,7 @@ export interface FilmProcessingScreenProps {
   onStopTeam: (lead: Work) => void;
   onAnswer: (work: Work, text: string) => void;
   onInstead: (job: Job, agent: AgentId, model?: string) => void;
+  onCheckAgain?: (work: Work) => void;
   onConnectMaker: () => void;
   startingTeam: boolean;
   /** Who will do the jobs, shown wherever a button starts them; null until the makers are known. */
@@ -131,6 +132,7 @@ export function FilmProcessingScreen({
   onStopTeam,
   onAnswer,
   onInstead,
+  onCheckAgain,
   onConnectMaker,
   startingTeam,
   crew,
@@ -138,9 +140,9 @@ export function FilmProcessingScreen({
   const readOnly = useStudioReadOnly();
   const [reelOpen, setReelOpen] = useState(false);
   const roomShort = useRoomShort();
-  const working = view.kind === "working" && !view.asking && !view.stuck;
-  const elapsed = useElapsed(view.startedAt, view.kind === "working");
-  const showElapsed = view.kind === "working" && Boolean(view.startedAt);
+  const working = view.kind === "working" && !view.asking && !view.stuck && !view.needsRoom;
+  const elapsed = useElapsed(view.startedAt, working);
+  const showElapsed = working && Boolean(view.startedAt);
 
   return (
     <div
@@ -183,6 +185,20 @@ export function FilmProcessingScreen({
                 {ownClip && <strong className="block">Adds to your video</strong>}
                 {view.detail}
               </p>
+
+              {view.needsRoom && onCheckAgain ? (
+                <div className="mt-3 flex min-w-0 flex-wrap gap-2" data-testid="processing-needs-room">
+                  <Button
+                    size="sm"
+                    tone="primary"
+                    disabled={readOnly}
+                    data-testid="processing-check-again"
+                    onClick={() => onCheckAgain(view.needsRoom!.work)}
+                  >
+                    Check again
+                  </Button>
+                </div>
+              ) : null}
 
               {/* Only shown when a real running FilmCheck reports a measured percent; never invented. */}
               {view.checkPercent !== undefined ? (
