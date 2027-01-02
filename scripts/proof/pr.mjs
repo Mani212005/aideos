@@ -49,8 +49,8 @@ function inspectVideoBytes(bytes, head, base = "origin/main") {
     "-count_packets", "-show_entries", "stream=duration,codec_name,pix_fmt,nb_read_packets:format_tags=comment,description", "-of", "json", "pipe:0",
   ], { input: bytes, encoding: "utf8", timeout: 15000 }));
   const video = info.streams?.[0];
-  if (!Number(video?.nb_read_packets) || video.codec_name !== "h264" || video.pix_fmt !== "yuv420p" || !(video.duration >= 10 && video.duration <= 60)) {
-    throw Error("Expected a 10-60 second H.264 recording (yuv420p).");
+  if (!Number(video?.nb_read_packets) || video.codec_name !== "h264" || video.pix_fmt !== "yuv420p" || !(video.duration >= 10 && video.duration <= 600)) {
+    throw Error("Expected a 10-600 second H.264 recording (yuv420p).");
   }
   const recorded = info.format?.tags?.comment;
   if (!currentRecording(recorded, head, base)) throw Error("Record again from the current head " + head);

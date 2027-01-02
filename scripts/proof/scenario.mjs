@@ -238,7 +238,7 @@ export function checkHowItShowsLines(body, durationSec) {
     if (timestamps.length === 0) {
       throw Error(`Each line under "How this film shows the change:" must name a time in m:ss (missing time in: "${entry}").`);
     }
-    const textWithoutTimes = entry.replace(/(?<![\d:])\d+:[0-5]\d(?![\d:])/g, "").replace(/[-–—:,.\s]/g, "");
+    const textWithoutTimes = entry.replace(/(?<![\d:])\d+:[0-5]\d(?![\d:])/g, "").replace(/[-\u2013\u2014:,.\s]/g, "");
     if (!textWithoutTimes) {
       throw Error(`Each line under "How this film shows the change:" must say what happens at that time ("${entry}").`);
     }

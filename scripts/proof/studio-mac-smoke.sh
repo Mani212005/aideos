@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# File Description: Minimal honest Studio walkthrough on macOS or Linux verifying that the Mac CDP recorder captures an isolated test Studio page with its Stand-in and commit banner.
+# File Description: Short honest Studio walkthrough on macOS verifying the 48 px bottom strip (no overlap with chat box or timeline) and marked wait-only speed-up (proof-wait start/end).
 # Stand-in: none
-# Inputs and outputs: Isolated hello-scene copy in AIDEOS_VIDEOS_DIR -> 12s test Studio walkthrough on Chrome CDP.
+# Inputs and outputs: Isolated hello-scene copy in AIDEOS_VIDEOS_DIR -> 1280x768 Studio recording with 1x real-speed actions and one marked 4x wait segment.
 # Used by: scripts/proof/record-mac.mjs verification on fm/honest-proof.
 set -euo pipefail
 
@@ -54,7 +54,7 @@ fi
   --user-data-dir="$CHROME_PROFILE" \
   --window-position=0,0 \
   --window-size=1280,720 \
-  "http://127.0.0.1:$PORT/#films" \
+  "http://127.0.0.1:$PORT/?film=hello-scene#cut" \
   >/dev/null 2>&1 &
 CHROME_PID=$!
 
@@ -67,9 +67,13 @@ for _ in $(seq 1 60); do
 done
 
 PORT="$PORT" CDP_PORT="$CDP_PORT" node <<'NODE'
+const { execFileSync } = require("node:child_process");
 const port = process.env.PORT;
 const cdpPort = process.env.CDP_PORT;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const proofWait = (...args) => {
+  if (process.env.PROOF_WAIT_FILE) execFileSync("proof-wait", args, { stdio: "inherit" });
+};
 
 async function connect() {
   for (let i = 0; i < 60; i++) {
@@ -121,21 +125,21 @@ async function connect() {
   const { ws, send, evalJs } = await connect();
   try {
     await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
-    // Hold on Your films page (~4s), open hello-scene (~4s), then open Script tab (~4s) so the video is ~12-14s.
-    for (let i = 0; i < 60; i++) {
-      if (await evalJs(`document.body?.innerText?.includes("Hello Scene")`).catch(() => false)) break;
-      await wait(150);
-    }
-    await wait(3500);
-    await send("Page.navigate", { url: `http://127.0.0.1:${port}/?film=hello-scene#cut` });
-    await wait(600);
     for (let i = 0; i < 60; i++) {
       if (await evalJs(`Boolean(document.querySelector('[data-testid="film-chat"]'))`).catch(() => false)) break;
       await wait(150);
     }
-    await wait(4500);
+    // 1x real speed (~4s): shows Hello Scene with bottom-left chat box & model button fully uncovered above the 48px strip.
+    await wait(4000);
+
+    // Marked wait stretch: 8s real wait plays at 4x (~2s video) with yellow "Speed: 4x (waiting)" badge in the bottom strip.
+    proofWait("start", "4");
+    await wait(8000);
+    proofWait("end");
+
+    // Back to 1x real speed (~5s): label disappears, opens Script tab cleanly.
     await evalJs(`Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Script')?.click()`);
-    await wait(4500);
+    await wait(5000);
   } finally {
     ws.close();
   }

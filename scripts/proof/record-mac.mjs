@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * File Description: Record a test Studio proof video on macOS directly from Chrome CDP (never capturing the host desktop or owner's Studio), burning the Stand-in line, commit SHA (mac), and marked speed label into the picture while keeping temporary files tiny.
- * Inputs and outputs: Committed scenario script path and optional output MP4 path -> continuous 1280x720 H.264 MP4 stamped with HEAD and truthful Mac metadata.
+ * File Description: Record a test Studio proof video on macOS directly from Chrome CDP (never capturing the host desktop or owner's Studio), placing the Stand-in line, commit SHA (mac), and active wait-speed label in a 48 px strip below the 1280x720 page so nothing on the page is covered.
+ * Inputs and outputs: Optional --keep-home flag, committed scenario script path, and optional output MP4 path -> continuous 1280x768 H.264 MP4 stamped with HEAD and truthful Mac metadata.
  * Used by: Contributors recording feature proofs locally on macOS before running `node scripts/proof/pr.mjs open`.
  */
 
@@ -13,11 +13,35 @@ import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { checkScenarioSource } from "./scenario.mjs";
 
-const WIDTH = 1280;
-const HEIGHT = 720;
+const PAGE_WIDTH = 1280;
+const PAGE_HEIGHT = 720;
+const STRIP_HEIGHT = 48;
+const OUT_HEIGHT = PAGE_HEIGHT + STRIP_HEIGHT;
 const FPS = 10;
-const MAX_REAL_SPEED_SEC = 58;
-const COMPRESSED_TARGET_SEC = 48;
+const MODEL_CLIS = ["claude", "codex", "opencode", "agy"];
+
+function printHelp() {
+  console.log([
+    "Usage: node scripts/proof/record-mac.mjs [--keep-home] <scripts/proof/scenario.sh> [out/proof.mp4]",
+    "",
+    "Records ONLY the test Studio Chrome tab on macOS (1280x720) with a 48 px info strip underneath",
+    "(1280x768 total) showing the Stand-in line, commit SHA (mac), and speed label during marked waits.",
+    "",
+    "Options:",
+    "  --keep-home   Keep the real HOME (and XDG dirs) for model CLIs (claude, codex, opencode, agy) only,",
+    "                so existing sign-ins work without reading or copying credential files. Studio's own",
+    "                HOME, videos, settings, channels, delivery, and farm stay in isolated temp folders.",
+    "",
+    "Environment:",
+    "  PROOF_TIMEOUT_SEC=<sec>   Max seconds before stopping the scenario (default: 180).",
+    "                            Raise for long real-model runs, e.g. PROOF_TIMEOUT_SEC=1200.",
+    "  PROOF_CHROME_BIN=<path>   Override the Chrome binary path.",
+    "",
+    "Marking waits inside a scenario (only waits speed up; everything else stays at 1x real speed):",
+    "  proof-wait start [factor]   Start speeding up frames (default factor: 8) and show Speed label.",
+    "  proof-wait end              Return to 1x real speed and hide Speed label immediately.",
+  ].join("\n"));
+}
 
 function git(...args) {
   return execFileSync("git", args, { encoding: "utf8" }).trimEnd();
@@ -49,6 +73,10 @@ function findFreePort() {
   });
 }
 
+function shellQuote(value) {
+  return `'${String(value).replaceAll("'", "'\"'\"'")}'`;
+}
+
 function escapeHtml(text) {
   return text
     .replaceAll("&", "&amp;")
@@ -57,26 +85,106 @@ function escapeHtml(text) {
     .replaceAll('"', "&quot;");
 }
 
-/** Renders a crisp transparent 1280x720 RGBA PNG overlay using headless Chrome (works even when ffmpeg lacks drawtext). */
-async function renderBannerPng(chromeBin, tmpDir, outPng, { sha = "", standIn = "", speedLabel = "" }) {
-  const profileDir = path.join(tmpDir, `banner-chrome-${Date.now()}`);
+function findExecutable(name, searchDirs) {
+  for (const dir of searchDirs) {
+    if (!dir) continue;
+    const candidate = path.join(dir, name);
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      if (fs.statSync(candidate).isFile()) return candidate;
+    } catch {
+      // Keep searching.
+    }
+  }
+  return null;
+}
+
+/**
+ * Installs pass-through wrappers for real model CLIs that restore only the real HOME/XDG vars
+ * for the model binary itself, leaving Studio's HOME and all ~/.aideos state isolated in temp folders.
+ * Never reads or copies any credential or sign-in files.
+ */
+function installKeepHomeModelWrappers(wrapperDir, realHome, realEnv) {
+  fs.mkdirSync(wrapperDir, { recursive: true });
+  const searchDirs = [
+    ...(realEnv.PATH || "").split(":"),
+    path.join(realHome, ".local", "bin"),
+    path.join(realHome, ".opencode", "bin"),
+    path.join(realHome, ".npm-global", "bin"),
+    path.join(realHome, ".bun", "bin"),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+  ];
+  const wrapped = [];
+  for (const name of MODEL_CLIS) {
+    const realBin = findExecutable(name, searchDirs);
+    if (!realBin) continue;
+    const xdgLines = [
+      ["XDG_CONFIG_HOME", realEnv.XDG_CONFIG_HOME || path.join(realHome, ".config")],
+      ["XDG_DATA_HOME", realEnv.XDG_DATA_HOME || path.join(realHome, ".local", "share")],
+      ["XDG_STATE_HOME", realEnv.XDG_STATE_HOME || path.join(realHome, ".local", "state")],
+      ["XDG_CACHE_HOME", realEnv.XDG_CACHE_HOME || path.join(realHome, ".cache")],
+    ]
+      .map(([k, v]) => `export ${k}=${shellQuote(v)}`)
+      .join("\n");
+    const script = [
+      "#!/usr/bin/env bash",
+      `export HOME=${shellQuote(realHome)}`,
+      xdgLines,
+      `exec ${shellQuote(realBin)} "$@"`,
+      "",
+    ].join("\n");
+    const target = path.join(wrapperDir, name);
+    fs.writeFileSync(target, script, { mode: 0o755 });
+    wrapped.push(name);
+  }
+  return wrapped;
+}
+
+/** Installs the tiny `proof-wait` helper on PATH so scenarios mark only their waiting stretches. */
+function installWaitHelper(helperDir, waitStateFile) {
+  fs.mkdirSync(helperDir, { recursive: true });
+  const script = [
+    "#!/usr/bin/env bash",
+    "set -euo pipefail",
+    `STATE=${shellQuote(waitStateFile)}`,
+    'case "${1:-}" in',
+    "  start)",
+    '    factor="${2:-8}"',
+    '    printf "%s\\n" "$factor" > "$STATE"',
+    "    ;;",
+    "  end|stop)",
+    '    rm -f "$STATE"',
+    "    ;;",
+    "  *)",
+    '    echo "Usage: proof-wait start [factor] | proof-wait end" >&2',
+    "    exit 2",
+    "    ;;",
+    "esac",
+    "",
+  ].join("\n");
+  fs.writeFileSync(path.join(helperDir, "proof-wait"), script, { mode: 0o755 });
+}
+
+/** Renders a 1280x48 PNG info strip placed below the 1280x720 Studio page (nothing on the page is covered). */
+async function renderStripPng(chromeBin, tmpDir, outPng, { sha, standIn, speedLabel }) {
+  const profileDir = path.join(tmpDir, `strip-chrome-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
   const cdpPort = await findFreePort();
-  const bottomLeft = sha && standIn
-    ? `<div class="bl">
-      <div class="pill standin">Stand-in: ${escapeHtml(standIn)}</div>
-      <div class="pill sha">aideos  ${escapeHtml(sha)}  (mac)</div>
-    </div>`
-    : "";
   const html = `<!doctype html><html><head><meta charset="utf-8"><style>
-    html,body{margin:0;padding:0;width:${WIDTH}px;height:${HEIGHT}px;background:transparent;overflow:hidden;font-family:Menlo,"SF Mono","Courier New",monospace;}
-    .bl{position:fixed;left:16px;bottom:14px;display:flex;flex-direction:column;gap:6px;align-items:flex-start;max-width:${WIDTH - 32}px;}
-    .pill{background:rgba(0,0,0,0.85);color:#fff;padding:5px 10px;border-radius:4px;white-space:pre-wrap;word-break:break-word;line-height:1.25;}
-    .standin{font-size:15px;}
-    .sha{font-size:17px;}
-    .tr{position:fixed;right:16px;top:14px;background:rgba(0,0,0,0.85);color:#fde047;padding:5px 10px;border-radius:4px;font-size:15px;}
+    html,body{margin:0;padding:0;width:${PAGE_WIDTH}px;height:${STRIP_HEIGHT}px;background:#111318;overflow:hidden;font-family:Menlo,"SF Mono","Courier New",monospace;}
+    .bar{box-sizing:border-box;width:${PAGE_WIDTH}px;height:${STRIP_HEIGHT}px;border-top:1px solid #2b303c;padding:5px 16px;display:flex;align-items:center;justify-content:space-between;gap:16px;color:#f3f4f6;}
+    .left{min-width:0;display:flex;flex-direction:column;gap:2px;}
+    .line1{font-size:12px;color:#d1d5db;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+    .line2{font-size:13px;color:#ffffff;font-weight:600;white-space:nowrap;}
+    .speed{flex-shrink:0;background:#facc15;color:#111318;font-size:13px;font-weight:700;padding:4px 10px;border-radius:4px;white-space:nowrap;}
   </style></head><body>
-    ${speedLabel ? `<div class="tr">${escapeHtml(speedLabel)}</div>` : ""}
-    ${bottomLeft}
+    <div class="bar">
+      <div class="left">
+        <div class="line1">Stand-in: ${escapeHtml(standIn)}</div>
+        <div class="line2">aideos  ${escapeHtml(sha)}  (mac)</div>
+      </div>
+      ${speedLabel ? `<div class="speed">${escapeHtml(speedLabel)}</div>` : ""}
+    </div>
   </body></html>`;
 
   const proc = spawn(
@@ -89,7 +197,7 @@ async function renderBannerPng(chromeBin, tmpDir, outPng, { sha = "", standIn = 
       "--disable-extensions",
       `--remote-debugging-port=${cdpPort}`,
       `--user-data-dir=${profileDir}`,
-      `--window-size=${WIDTH},${HEIGHT}`,
+      `--window-size=${PAGE_WIDTH},${STRIP_HEIGHT}`,
       `data:text/html;charset=utf-8,${encodeURIComponent(html)}`,
     ],
     { stdio: "ignore" },
@@ -108,7 +216,7 @@ async function renderBannerPng(chromeBin, tmpDir, outPng, { sha = "", standIn = 
       }
       await wait(80);
     }
-    if (!page) throw Error("Could not render proof banner PNG via Chrome.");
+    if (!page) throw Error("Could not render proof info strip PNG via Chrome.");
     ws = new WebSocket(page.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => {
       ws.addEventListener("open", resolve, { once: true });
@@ -131,16 +239,15 @@ async function renderBannerPng(chromeBin, tmpDir, outPng, { sha = "", standIn = 
         pending.set(id, { resolve, reject });
         ws.send(JSON.stringify({ id, method, params }));
       });
-    await send("Emulation.setDeviceMetricsOverride", { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
-    await send("Emulation.setDefaultBackgroundColorOverride", { color: { r: 0, g: 0, b: 0, a: 0 } });
-    await wait(80);
+    await send("Emulation.setDeviceMetricsOverride", { width: PAGE_WIDTH, height: STRIP_HEIGHT, deviceScaleFactor: 1, mobile: false });
+    await wait(60);
     const { data } = await send("Page.captureScreenshot", { format: "png", fromSurface: true });
     fs.writeFileSync(outPng, Buffer.from(data, "base64"));
   } finally {
     try { ws?.close(); } catch { /* ignore */ }
     try { proc.kill("SIGTERM"); } catch { /* ignore */ }
     await wait(120);
-    fs.rmSync(profileDir, { recursive: true, force: true });
+    fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 });
   }
 }
 
@@ -158,14 +265,62 @@ async function waitForCdpPage(cdpPort, isScenarioDone) {
   return null;
 }
 
+/** Reads the active wait speed factor from the scenario's wait-state file (1 = real speed). */
+function readWaitFactor(waitStateFile) {
+  try {
+    const raw = fs.readFileSync(waitStateFile, "utf8").trim();
+    if (!raw) return 1;
+    const parsed = Math.round(Number(raw));
+    if (!Number.isFinite(parsed) || parsed < 2) return 2;
+    return Math.min(30, parsed);
+  } catch {
+    return 1;
+  }
+}
+
+function startSegmentEncoder(segmentPath, stripPng) {
+  const proc = spawn(
+    "ffmpeg",
+    [
+      "-loglevel", "error", "-nostdin", "-y",
+      "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", String(FPS), "-i", "-",
+      "-loop", "1", "-framerate", String(FPS), "-i", stripPng,
+      "-filter_complex",
+      `[0:v]scale=${PAGE_WIDTH}:${PAGE_HEIGHT}:force_original_aspect_ratio=decrease,pad=${PAGE_WIDTH}:${PAGE_HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=black[page];[page][1:v]vstack=inputs=2:shortest=1,scale=in_range=full:out_range=tv,format=yuv420p[v]`,
+      "-map", "[v]",
+      "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-color_range", "tv", "-movflags", "+faststart",
+      segmentPath,
+    ],
+    { stdio: ["pipe", "ignore", "inherit"] },
+  );
+  proc.stdin.on("error", () => { /* ignore EPIPE if ffmpeg exits early */ });
+  const done = new Promise((resolve, reject) => {
+    proc.on("error", reject);
+    proc.on("exit", (code) => (code === 0 ? resolve() : reject(Error(`ffmpeg segment exited with code ${code}`))));
+  });
+  return { proc, done, path: segmentPath, frames: 0 };
+}
+
 async function main() {
-  const args = process.argv.slice(2);
-  const scenarioArg = args[0];
-  const outArg = args[1] || "out/proof.mp4";
-  if (!scenarioArg || scenarioArg === "-h" || scenarioArg === "--help") {
-    console.log("Usage: node scripts/proof/record-mac.mjs <scripts/proof/scenario.sh> [out/proof.mp4]");
-    console.log("Records a test Studio Chrome tab on macOS with the Stand-in line, commit SHA (mac), and speed label burned in.");
-    process.exit(scenarioArg ? 0 : 2);
+  const rawArgs = process.argv.slice(2);
+  if (rawArgs.length === 0 || rawArgs.includes("-h") || rawArgs.includes("--help")) {
+    printHelp();
+    process.exit(rawArgs.length === 0 ? 2 : 0);
+  }
+
+  let keepHome = false;
+  const positional = [];
+  for (const arg of rawArgs) {
+    if (arg === "--keep-home") keepHome = true;
+    else if (arg.startsWith("-")) throw Error(`Unknown option: ${arg}. Run with --help for usage.`);
+    else positional.push(arg);
+  }
+
+  const scenarioArg = positional[0];
+  const outArg = positional[1] || "out/proof.mp4";
+  if (!scenarioArg) {
+    printHelp();
+    process.exit(2);
   }
 
   const root = git("rev-parse", "--show-toplevel");
@@ -188,28 +343,53 @@ async function main() {
   const chromeBin = findChrome();
   const cdpPort = await findFreePort();
 
+  const realHome = process.env.HOME || os.homedir();
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-proof-mac-"));
   const homeDir = path.join(tmpDir, "home");
   const videosDir = path.join(homeDir, "videos");
   const settingsDir = path.join(homeDir, ".aideos", "settings");
   const channelsDir = path.join(homeDir, ".aideos", "channels");
+  const deliveryDir = path.join(homeDir, "Movies", "AIDeos");
+  const farmDir = path.join(homeDir, ".aideos", "farm");
+  const helperBinDir = path.join(tmpDir, "helper-bin");
+  const modelBinDir = path.join(tmpDir, "model-bin");
+  const waitStateFile = path.join(tmpDir, "wait-factor.txt");
   fs.mkdirSync(videosDir, { recursive: true });
   fs.mkdirSync(settingsDir, { recursive: true });
   fs.mkdirSync(channelsDir, { recursive: true });
+  fs.mkdirSync(deliveryDir, { recursive: true });
+  fs.mkdirSync(farmDir, { recursive: true });
   fs.cpSync(path.join(root, "examples", "hello-scene"), path.join(videosDir, "hello-scene"), { recursive: true });
+  installWaitHelper(helperBinDir, waitStateFile);
 
-  const bannerPng = path.join(tmpDir, "banner.png");
-  const rawMp4 = path.join(tmpDir, "raw.mp4");
+  const pathPrefix = [helperBinDir, path.join(root, "bin")];
+  if (keepHome) {
+    const wrapped = installKeepHomeModelWrappers(modelBinDir, realHome, process.env);
+    pathPrefix.unshift(modelBinDir);
+    console.log(`--keep-home active: real HOME kept only for model CLIs (${wrapped.join(", ") || "none found"}); Studio state stays in ${homeDir}`);
+  }
+
   const outMp4 = path.resolve(outArg);
   fs.mkdirSync(path.dirname(outMp4), { recursive: true });
 
+  const stripCache = new Map();
+  const getStripPng = async (factor) => {
+    if (stripCache.has(factor)) return stripCache.get(factor);
+    const pngPath = path.join(tmpDir, `strip-${factor}x.png`);
+    const speedLabel = factor > 1 ? `Speed: ${factor}x (waiting)` : "";
+    await renderStripPng(chromeBin, tmpDir, pngPath, { sha, standIn, speedLabel });
+    stripCache.set(factor, pngPath);
+    return pngPath;
+  };
+
   let scenarioProc;
-  let ffmpegProc;
+  let currentSeg = null;
   let ws;
   let pumpTimer;
 
   try {
-    await renderBannerPng(chromeBin, tmpDir, bannerPng, { sha, standIn, speedLabel: "" });
+    // Pre-render the normal 1x strip and common 8x wait strip so toggling wait speed is instant.
+    const normalStrip = await getStripPng(1);
 
     const env = {
       ...process.env,
@@ -218,6 +398,8 @@ async function main() {
       AIDEOS_VIDEOS_DIR: videosDir,
       AIDEOS_SETTINGS_DIR: settingsDir,
       AIDEOS_CHANNELS_DIR: channelsDir,
+      AIDEOS_DELIVERY_DIR: deliveryDir,
+      AIDEOS_FARM_DIR: farmDir,
       XDG_CONFIG_HOME: path.join(homeDir, ".config"),
       XDG_DATA_HOME: path.join(homeDir, ".local", "share"),
       XDG_STATE_HOME: path.join(homeDir, ".local", "state"),
@@ -225,7 +407,8 @@ async function main() {
       PROOF_MAC: "1",
       PROOF_CDP_PORT: String(cdpPort),
       PROOF_CHROME_BIN: chromeBin,
-      PATH: `${path.join(root, "bin")}:${process.env.PATH ?? ""}`,
+      PROOF_WAIT_FILE: waitStateFile,
+      PATH: `${pathPrefix.join(":")}:${process.env.PATH ?? ""}`,
     };
 
     const timeoutSec = Number(process.env.PROOF_TIMEOUT_SEC || 180);
@@ -256,25 +439,6 @@ async function main() {
       );
     }
 
-    ffmpegProc = spawn(
-      "ffmpeg",
-      [
-        "-loglevel", "error", "-nostdin", "-y",
-        "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", String(FPS), "-i", "-",
-        "-i", bannerPng,
-        "-filter_complex", `[0:v]scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=decrease,pad=${WIDTH}:${HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=black[bg];[bg][1:v]overlay=0:0,scale=in_range=full:out_range=tv,format=yuv420p[v]`,
-        "-map", "[v]",
-        "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-color_range", "tv", "-movflags", "+faststart",
-        rawMp4,
-      ],
-      { stdio: ["pipe", "ignore", "inherit"] },
-    );
-    ffmpegProc.stdin.on("error", () => { /* ignore EPIPE if ffmpeg exits early */ });
-    const ffmpegDone = new Promise((resolve, reject) => {
-      ffmpegProc.on("error", reject);
-      ffmpegProc.on("exit", (code) => (code === 0 ? resolve() : reject(Error(`ffmpeg exited with code ${code}`))));
-    });
-
     ws = new WebSocket(page.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => {
       ws.addEventListener("open", resolve, { once: true });
@@ -283,44 +447,113 @@ async function main() {
 
     let seq = 0;
     let latestFrame = null;
-    let framesWritten = 0;
+    let screencastSeen = false;
     ws.addEventListener("message", (ev) => {
       const msg = JSON.parse(String(ev.data));
       if (msg.method === "Page.screencastFrame") {
+        screencastSeen = true;
         latestFrame = Buffer.from(msg.params.data, "base64");
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ id: ++seq, method: "Page.screencastFrameAck", params: { sessionId: msg.params.sessionId } }));
         }
+      } else if (msg.result?.data && !screencastSeen) {
+        latestFrame = Buffer.from(msg.result.data, "base64");
       }
     });
     ws.send(JSON.stringify({ id: ++seq, method: "Page.enable" }));
-    ws.send(JSON.stringify({ id: ++seq, method: "Emulation.setDeviceMetricsOverride", params: { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false } }));
-    ws.send(JSON.stringify({ id: ++seq, method: "Page.startScreencast", params: { format: "jpeg", quality: 82, maxWidth: WIDTH, maxHeight: HEIGHT, everyNthFrame: 1 } }));
+    ws.send(JSON.stringify({ id: ++seq, method: "Emulation.setDeviceMetricsOverride", params: { width: PAGE_WIDTH, height: PAGE_HEIGHT, deviceScaleFactor: 1, mobile: false } }));
+    ws.send(JSON.stringify({ id: ++seq, method: "Page.startScreencast", params: { format: "jpeg", quality: 82, maxWidth: PAGE_WIDTH, maxHeight: PAGE_HEIGHT, everyNthFrame: 1 } }));
+    // If the page is initially static and emits no screencast frame within 600ms, seed one screenshot cleanly.
+    const seedTimer = setTimeout(() => {
+      if (!latestFrame && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ id: ++seq, method: "Page.captureScreenshot", params: { format: "jpeg", quality: 82 } }));
+      }
+    }, 600);
+    seedTimer.unref();
+
+    const finishedSegments = [];
+    const usedWaitFactors = new Set();
+    let segIndex = 0;
+    let activeFactor = 1;
+    let waitTick = 0;
+    let switching = false;
+    let totalFrames = 0;
+
+    const openSegment = async (factor) => {
+      const stripPng = factor === 1 ? normalStrip : await getStripPng(factor);
+      const segPath = path.join(tmpDir, `seg-${String(segIndex++).padStart(4, "0")}.mp4`);
+      currentSeg = startSegmentEncoder(segPath, stripPng);
+      activeFactor = factor;
+      waitTick = 0;
+      if (factor > 1) usedWaitFactors.add(`${factor}x`);
+    };
+
+    const closeSegment = async () => {
+      if (!currentSeg) return;
+      const seg = currentSeg;
+      currentSeg = null;
+      seg.proc.stdin.end();
+      if (seg.frames > 0) {
+        await seg.done;
+        finishedSegments.push(seg.path);
+      } else {
+        await seg.done.catch(() => { /* empty segment ignored */ });
+        fs.rmSync(seg.path, { force: true });
+      }
+    };
+
+    await openSegment(1);
 
     pumpTimer = setInterval(() => {
-      if (!latestFrame || !ffmpegProc.stdin.writable) return;
-      ffmpegProc.stdin.write(latestFrame);
-      framesWritten++;
+      if (!latestFrame || switching || !currentSeg) return;
+      const desiredFactor = readWaitFactor(waitStateFile);
+      if (desiredFactor !== activeFactor) {
+        switching = true;
+        void (async () => {
+          try {
+            await closeSegment();
+            await openSegment(desiredFactor);
+            if (latestFrame && currentSeg?.proc.stdin.writable) {
+              currentSeg.proc.stdin.write(latestFrame);
+              currentSeg.frames++;
+              totalFrames++;
+            }
+          } finally {
+            switching = false;
+          }
+        })();
+        return;
+      }
+      if (activeFactor > 1) {
+        const emit = waitTick % activeFactor === 0;
+        waitTick++;
+        if (!emit) return;
+      }
+      if (currentSeg.proc.stdin.writable) {
+        currentSeg.proc.stdin.write(latestFrame);
+        currentSeg.frames++;
+        totalFrames++;
+      }
     }, Math.round(1000 / FPS));
 
     const result = await scenarioFinished;
-    // Hold the final frame for 0.8s so the ending state stays readable.
-    await wait(800);
+    // Ensure wait mode is off for the 0.8s closing hold so the final state is readable at 1x.
+    fs.rmSync(waitStateFile, { force: true });
+    await wait(900);
     clearInterval(pumpTimer);
     pumpTimer = null;
+    while (switching) await wait(30);
     try { ws.close(); } catch { /* ignore */ }
-    ffmpegProc.stdin.end();
-    await ffmpegDone;
+    await closeSegment();
 
     if (timedOut) {
-      throw Error(`Scenario ${scenarioRel} timed out after ${timeoutSec}s.`);
+      throw Error(`Scenario ${scenarioRel} timed out after ${timeoutSec}s. Set PROOF_TIMEOUT_SEC for longer runs.`);
     }
-
     if (result.code !== 0) {
       throw Error(`Scenario ${scenarioRel} failed with exit code ${result.code ?? result.signal}.`);
     }
-    if (framesWritten < 10) {
-      throw Error(`Captured only ${framesWritten} frame(s) from Chrome on port ${cdpPort}.`);
+    if (totalFrames < 10 || finishedSegments.length === 0) {
+      throw Error(`Captured only ${totalFrames} frame(s) from Chrome on port ${cdpPort}.`);
     }
 
     // Refuse if the scenario modified tracked files while running.
@@ -330,32 +563,28 @@ async function main() {
       throw Error("Scenario modified tracked files during recording.", { cause: error });
     }
 
-    const duration = Number(
-      execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", rawMp4], { encoding: "utf8" }).trim(),
-    );
+    const metaDesc = JSON.stringify({
+      source: "mac",
+      demo: scenarioRel,
+      standIn,
+      ...(usedWaitFactors.size > 0 ? { waitSpeed: [...usedWaitFactors].join(",") } : {}),
+    });
 
-    if (duration > MAX_REAL_SPEED_SEC) {
-      const factor = (duration / COMPRESSED_TARGET_SEC).toFixed(2);
-      const speedLabel = `Speed: ${factor}x (real wait compressed from ${Math.round(duration)}s)`;
-      const speedBannerPng = path.join(tmpDir, "banner-speed.png");
-      await renderBannerPng(chromeBin, tmpDir, speedBannerPng, { speedLabel });
-      const metaDesc = JSON.stringify({ source: "mac", demo: scenarioRel, standIn, speed: `${factor}x` });
+    if (finishedSegments.length === 1) {
       execFileSync("ffmpeg", [
         "-loglevel", "error", "-nostdin", "-y",
-        "-i", rawMp4,
-        "-i", speedBannerPng,
-        "-filter_complex", `[0:v]setpts=PTS/${factor}[fast];[fast][1:v]overlay=0:0,scale=in_range=full:out_range=tv,format=yuv420p[v]`,
-        "-map", "[v]", "-r", String(FPS),
-        "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-color_range", "tv", "-movflags", "+faststart",
+        "-i", finishedSegments[0],
+        "-c", "copy", "-movflags", "+faststart",
         "-metadata", `comment=${sha}`,
         "-metadata", `description=${metaDesc}`,
         outMp4,
       ], { stdio: "inherit" });
     } else {
-      const metaDesc = JSON.stringify({ source: "mac", demo: scenarioRel, standIn });
+      const concatList = path.join(tmpDir, "segments.txt");
+      fs.writeFileSync(concatList, finishedSegments.map((seg) => `file '${seg.replaceAll("'", "'\\''")}'`).join("\n") + "\n");
       execFileSync("ffmpeg", [
         "-loglevel", "error", "-nostdin", "-y",
-        "-i", rawMp4,
+        "-f", "concat", "-safe", "0", "-i", concatList,
         "-c", "copy", "-movflags", "+faststart",
         "-metadata", `comment=${sha}`,
         "-metadata", `description=${metaDesc}`,
@@ -364,12 +593,12 @@ async function main() {
     }
 
     execFileSync("node", [path.join(root, "scripts/proof/pr.mjs"), "inspect", outMp4], { cwd: root, stdio: "inherit" });
-    console.log(`Saved Mac proof recording to ${outMp4}`);
+    console.log(`Saved Mac proof recording (${PAGE_WIDTH}x${OUT_HEIGHT}) to ${outMp4}`);
   } finally {
     if (pumpTimer) clearInterval(pumpTimer);
     try { ws?.close(); } catch { /* ignore */ }
     try { scenarioProc?.kill("SIGTERM"); } catch { /* ignore */ }
-    try { ffmpegProc?.stdin?.end(); } catch { /* ignore */ }
+    try { currentSeg?.proc?.stdin?.end(); } catch { /* ignore */ }
     await wait(250);
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
