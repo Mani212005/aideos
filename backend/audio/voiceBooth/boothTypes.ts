@@ -63,6 +63,8 @@ export interface VoiceBoothSavedTake {
   filmId: string;
   takeId: string;
   takeKind: "long" | "short";
+  /** Real 1-based ordinal among all recording takes of this shape (kept across reloads). */
+  takeNumber?: number;
   source: "recording";
   state: "raw";
   createdAt: string;
@@ -75,12 +77,19 @@ export interface VoiceBoothProcessResult {
   filmId: string;
   takeId: string;
   takeKind: "long" | "short";
+  /** Real 1-based ordinal among all recording takes of this shape (kept across reloads). */
+  takeNumber?: number;
   /** Where the raw audio came from: a recording or upload, or a copy of the film's current narration. */
   source: "recording" | "film-narration";
   rawUrl: string;
   masterUrl: string;
   metrics: VoiceBoothProcessMetrics;
 }
+
+/** One take in the Script page's per-shape take list (either still raw or polished and waiting for approval). */
+export type VoiceBoothShapeTake =
+  | (VoiceBoothSavedTake & { takeNumber: number })
+  | (VoiceBoothProcessResult & { state: "processed"; createdAt: string; takeNumber: number });
 
 /** What attaching did to the timing: "retimed" timed the whole film to the recording; "saved" only wrote word timings and captions.vtt, because the recording does not say the film's script; "kept" changed nothing because the timing did not change; "out-of-date" could not hear the words; "waiting" keeps the film's voice until every line is recorded. */
 export interface VoiceBoothCaptionStatus {
