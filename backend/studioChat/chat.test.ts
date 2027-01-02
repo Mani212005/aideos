@@ -486,3 +486,29 @@ test("a script that was only shown is written by its button, exactly as shown, a
     fs.rmSync(file);
   }
 });
+
+test("aideos_undo_step in a follow-up chat message reverts the agent's previous message byte for byte and refuses if the owner edited since", async (t) => {
+  const { film, pkg, say, runner } = await desk(t);
+  const file = path.join(pkg, "film.json");
+  const before = fs.readFileSync(file, "utf8");
+
+  const changed = await say("make it orange");
+  assert.ok(changed.change, "first message changed the film");
+  assert.notEqual(fs.readFileSync(file, "utf8"), before);
+
+  // Follow-up message asks the agent to undo via aideos_undo_step: must revert the earlier message byte-for-byte.
+  const undone = await say(tools(["aideos_undo_step", { slug: film }]));
+  assert.equal(undone.state, "answered");
+  assert.equal(fs.readFileSync(file, "utf8"), before, "film.json must match byte-for-byte after follow-up aideos_undo_step");
+  const messagesAfter = viewChat(film, runner).messages;
+  assert.equal(messagesAfter.find((m) => m.id === changed.id)?.change?.undone, true, "reverted message must be marked undone");
+  assert.equal(undone.change, undefined, "a pure undo message must not create a second change card");
+
+  // If the owner hand-edited film.json after the agent's change, follow-up aideos_undo_step must refuse cleanly without clobbering.
+  await say("make it orange");
+  const now = readStoredFilm(film)!;
+  writeFilm(film, { ...now.film, title: "Owner hand edit" }, { owner: true, baseRev: now.rev });
+  const refused = await say(tools(["aideos_undo_step", { slug: film }]));
+  assert.match(refused.answer ?? "", /changed again after this|no earlier change/i);
+  assert.equal(readStoredFilm(film)!.film.title, "Owner hand edit");
+});
