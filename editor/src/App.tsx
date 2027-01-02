@@ -110,6 +110,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const { film, commit, notify } = project;
   const [scriptUndo, setScriptUndo] = useState<PaperScriptUndo | null>(null);
   const [filmsView, setFilmsView] = useState<"list" | "calendar">("list");
+  const [filmsResetSeq, setFilmsResetSeq] = useState(0);
   const openRecord = useCallback(() => setStage("script"), [setStage]);
 
   // If the Studio loaded with zero films while pointed at a film stage, land cleanly on the empty start page.
@@ -527,6 +528,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
             onOpen={(next) => {
               setSettingsOpen(false);
               if (next !== "cut") testSwim.setOpen(false);
+              if (next === "films") setFilmsResetSeq((n) => n + 1);
               setStage(next);
             }}
             onFrontPage={() => void project.settleBeforeLeaving().then((settled) => settled && openFrontPage())}
@@ -814,6 +816,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         onOpen={(id) => void openFilm(id)}
                         onSyncFilms={project.syncFilmList}
                         filmListVersion={project.filmListVersion}
+                        resetSeq={filmsResetSeq}
                         notify={notify}
                         agent={seat ? name : null}
                         who={startWho}
@@ -823,11 +826,20 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         trouble={trouble}
                         connections={makers.connections ?? []}
                         onOpenTeam={() => openTank({ step: "team", mode: startMode, onMode: setStartWho })}
-                        onStarted={async (newFilm, forTeam, source) => {
+                        onStarted={async (newFilm, forTeam, source, options) => {
                           if (!(await project.registerFilm(newFilm))) return false;
                           // A team of several models works on a film only when the owner picked the team for it.
                           const unpicked = forTeam === null || !teamPicked ? null : await team.adopt(newFilm.id);
-                          const refused = forTeam === null ? null : unpicked ?? await team.start(`Make a film from this:\n\n${forTeam}`, newFilm.id);
+                          const refused =
+                            forTeam === null
+                              ? null
+                              : unpicked ??
+                                (await team.start(
+                                  `Make a film from this:\n\n${forTeam}`,
+                                  newFilm.id,
+                                  undefined,
+                                  options?.scriptAccepted ? { scriptAccepted: true } : undefined,
+                                ));
                           if (refused) notify("danger", refused);
                           if (forTeam !== null) showChat(true);
                           setStage(forTeam === null || refused ? "script" : "cut");

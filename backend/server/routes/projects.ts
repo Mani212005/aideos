@@ -26,7 +26,7 @@ import {
   restoreDeletedFilm,
 } from "../../pipeline/filmTrash";
 import { getVideosDir, listVideoPackages, resolvePackageDir } from "../../videoPackageLoader";
-import { checkVision, saveVision } from "../../vision/store";
+import { checkVision, readVision, saveVision } from "../../vision/store";
 import { listChannelProfiles } from "../../channels/store";
 import { settleFilm } from "../../filmSettings";
 import { withoutVoice } from "../../../src/dl/productionControls";
@@ -42,7 +42,7 @@ import { DEFAULT_KOKORO_SPEED } from "../../tts";
 import { traceBus } from "../../agentBridge/index";
 import { REPO_ROOT } from "../../paths";
 import { OwnerStoryboardRefusal, parseOwnerStoryboardUploads, saveOwnerStoryboard } from "../../storyboard/ownerStoryboard";
-import { enableStoryboardGate } from "../../storyboard/storyboardStore";
+import { disableStoryboardGate, enableStoryboardGate } from "../../storyboard/storyboardStore";
 import { SAFE_ID as FILM_ID } from "../../studioRequest";
 
 // Media sources in a film are relative to public/ (what staticFile() resolves against).
@@ -60,6 +60,7 @@ interface NewProjectBody {
   autoCompile?: unknown;
   vision?: unknown;
   storyboard?: unknown;
+  storyboardMode?: unknown;
 }
 
 /** Answers the channels list, a new project or the active film and returns true, or returns false when the request is for another handler. */
@@ -67,9 +68,32 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
   // The folder is read on each request, after the Studio has loaded .env.
   const videosDir = getVideosDir();
 
-  // The channels the Start box offers when it asks what the owner wants.
+  // The channels the Start box offers when it asks what the owner wants, with look hints and sample film ids for previews.
   if (url === '/api/vision/channels' && req.method === 'GET') {
-    sendJson(res, 200, { channels: listChannelProfiles().map(({ slug, displayName }) => ({ slug, displayName })) });
+    const filmsByChannel = new Map<string, string[]>();
+    for (const id of listVideoPackages()) {
+      if (!hasFilm(id)) continue;
+      try {
+        const channel = readVision(id)?.answers.channel;
+        if (!channel || channel === 'none') continue;
+        const list = filmsByChannel.get(channel) ?? [];
+        if (list.length < 6) list.push(id);
+        filmsByChannel.set(channel, list);
+      } catch {
+        // Ignore a film with an unreadable vision file while listing channels.
+      }
+    }
+    sendJson(res, 200, {
+      channels: listChannelProfiles().map((profile) => ({
+        slug: profile.slug,
+        displayName: profile.displayName,
+        description: profile.description,
+        look: profile.brand?.look ?? null,
+        darkroomPreset: profile.visual.darkroomPreset,
+        colours: profile.brand?.colours ?? null,
+        sampleFilmIds: filmsByChannel.get(profile.slug) ?? [],
+      })),
+    });
     return true;
   }
 
@@ -87,6 +111,7 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
         autoCompile = false,
         vision,
         storyboard,
+        storyboardMode,
       } = (body as NewProjectBody | null) || {};
 
       if (!title || !title.trim()) {
@@ -145,7 +170,8 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
 
       fs.mkdirSync(newPkgDir, { recursive: true });
       saveVision(cleanId, answers, 'the owner in the Studio');
-      enableStoryboardGate(cleanId);
+      if (storyboardMode === 'auto') disableStoryboardGate(cleanId);
+      else enableStoryboardGate(cleanId);
       fs.writeFileSync(path.join(newPkgDir, 'script.md'), storyScript, 'utf8');
       syncNarrationLog(newPkgDir, 'user');
       const savedStoryboard = storyboardItems.length > 0 ? saveOwnerStoryboard(cleanId, storyboardItems) : null;

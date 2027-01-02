@@ -368,21 +368,35 @@ journey("J3 studio: a new project's script saves to disk and is still there afte
     await openProject(page, url, AI_SLUG, "cut");
     await page.waitFor(`document.querySelector('[data-film-preview]')`, "the preview player");
 
-    // Start a film from the one Start box on the Films home. The film is named from the first words of the story.
+    // Start a film from the Start box on the Films home, then answer the conversational start page.
     await page.clickButton("Films", { exact: true });
     await page.waitFor(`document.querySelector('#start-story')`, "the Start box");
     await page.focus("#start-story");
     await page.typeText("Journey new project");
-    // The owner says what the film should be first: Start waits for a channel and a voice.
-    await page.waitFor(`document.querySelector('#vision-voice')`, "the questions about the film");
-    await assert.rejects(page.clickButton("Start", { exact: true }), /no enabled button/, "Start was open before the channel and the voice were picked");
-    await page.choose("#vision-channel", "No channel");
-    await page.choose("#vision-voice", "I will record it myself");
     await page.clickButton("Start", { exact: true });
+    await page.waitFor(`document.querySelector('[data-testid="start-conversation"]')`, "the start conversation");
+    await page.eval(`document.querySelector('[data-testid="start-shape-wide"]')?.click()`);
+    await page.eval(`document.querySelector('[data-testid="start-continue-btn"]')?.click()`);
+    await page.waitFor(`document.querySelector('[data-testid="start-take-time-btn"]')`, "the length wheel");
+    await page.eval(`document.querySelector('[data-testid="start-take-time-btn"]')?.click()`);
+    await page.waitFor(`document.querySelector('[data-testid="start-voice-own"]')`, "the voice choices");
+    await page.eval(`document.querySelector('[data-testid="start-voice-own"]')?.click()`);
+    await page.waitFor(`document.querySelector('[data-testid="start-channel-none"]')`, "the channel choices");
+    await page.eval(`document.querySelector('[data-testid="start-channel-none"]')?.click()`);
+    await page.waitFor(`document.querySelector('[data-testid="start-look-cine"]')`, "the look choices");
+    await page.eval(`document.querySelector('[data-testid="start-look-cine"]')?.click()`);
+    await page.waitFor(`document.querySelector('[data-testid="start-guess-ok-btn"]')`, "the filled-in defaults");
+    await page.eval(`document.querySelector('[data-testid="start-guess-ok-btn"]')?.click()`);
+    await page.waitFor(`document.querySelector('[data-testid="start-mode-show"]')`, "the storyboard-or-auto choice");
+    await page.eval(`document.querySelector('[data-testid="start-mode-show"]')?.click()`);
+    await page.waitFor(`document.querySelector('[data-testid="start-make-film-btn"]')`, "the order card");
+    await page.eval(`document.querySelector('[data-testid="start-make-film-btn"]')?.click()`);
     await page.waitFor(`document.querySelector('textarea[aria-label="Line 1"]')`, "the story of the new project on the Script page");
     assert.ok(fs.existsSync(path.join(videosDir, NEW_SLUG, "script.md")), "creating the project did not write script.md");
     const { answers } = JSON.parse(fs.readFileSync(path.join(videosDir, NEW_SLUG, "vision.json"), "utf8"));
-    assert.deepEqual([answers.channel, answers.voice, answers.music], ["none", "own-recording", "You decide"], "the owner's answers were not saved with the film");
+    assert.deepEqual([answers.channel, answers.voice], ["none", "own-recording"], "the owner's answers were not saved with the film");
+    assert.match(answers.shape, /Wide film/i, "the chosen shape was not saved with the film");
+    assert.match(answers.style, /Cinematic 3D/i, "the chosen look was not saved with the film");
 
     // Write the story over the first line and let Paper Page autosave it (and flush with Cmd/Ctrl+S).
     const written = "A cache keeps recent answers close so that repeated questions skip the slow database.";
